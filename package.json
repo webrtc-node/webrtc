@@ -79,7 +79,7 @@
     "detect-libc": "^2.1.2"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.8",
+    "@biomejs/biome": "2.6.9",
     "@types/node": "^20.19.43",
     "cmake-js": "^8.0.0",
     "node-addon-api": "^8.9.0",
