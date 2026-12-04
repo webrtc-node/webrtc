@@ -33,29 +33,42 @@ Node.js, backed by a selected WPT conformance suite.
 
 ## Running WPT
 
+Build the addon with the [development setup](development.md#setup) before
+running WPT selection or smoke checks. WPT uses the ignored `wpt/` cache by
+default. Set `WPT_DIR` to use another checkout at the pinned revision.
+
 ```sh
 npm run wpt:ensure
 npm run wpt:selection:check
 npm run wpt:smoke
 npm run wpt:smoke:check
+```
+
+For focused debugging, pass a file or an exact `file#subtest` selector.
+
+```sh
+npm run wpt:test -- webrtc/RTCDataChannel-close.html
 npm run wpt:test -- "webrtc/RTCDataChannel-send.html#Datachannel should be able to send simple string and receive as string"
 ```
 
-Use focused targets and smoke checks locally. Leave the full selected suite to
-the GitHub Actions Conformance workflow, which runs manually, weekly, and on
-version tags. Full local runs require an explicit request.
+A bare file uses every selected query variant with its manifest filters. Add
+the query, such as `?interop-2026`, to select one variant.
 
-`wpt:test` writes `wpt-results.json`. In full CI runs, `wpt:check:strict` requires
-every selected subtest to pass and fails if a worker retry was needed.
+`wpt:test` writes `wpt-results.json`. The runner applies the browser shims
+listed in the manifest to the pinned WPT tests.
 
-The runner supplies the browser-environment shims listed in the manifest,
-including an initially null `Window.onmessage` binding for strict-mode WPT
-scripts. It leaves the pinned external WPT checkout unchanged.
+## GitHub Actions
 
-Hosted Conformance uses `npm run wpt:test:sharded` with three deterministic
-weighted shards running concurrently inside each OS/Node job. Ordinary WPT
-files stay within one process so file-level setup and ordering are preserved;
-files already marked for per-test isolation distribute those isolated tests
-individually. The shard outputs are merged into the same complete
-`wpt-results.json`; the strict checker still requires all 620 unique subtests
-with no failures or retries.
+Run the full selected suite in the
+[Conformance workflow](../.github/workflows/conformance.yml), which runs
+manually, weekly, and on version tags. Use focused targets and smoke checks for
+local validation. Full local runs require an explicit request.
+
+Each OS/Node job runs three shards and merges their results. Files that share
+setup run in one process. `wpt:check:strict` requires all selected subtests to
+pass without worker retries.
+
+For runner-specific debugging, set `selector` to a file or `file#subtest` and
+choose the runner, Node version, and number of attempts. The job stops at the
+first failure and uploads the attempt results. Leave `selector` empty for the
+full matrix.

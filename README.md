@@ -83,31 +83,6 @@ such as `@webrtc-node/webrtc-linux-x64-glibc`, and no install script runs.
 For other platforms, build from source as described in
 [docs/development.md](docs/development.md#native-binaries).
 
-## Performance
-
-Compared with [node-datachannel](https://github.com/murat-dogan/node-datachannel),
-sending between two Node.js processes on one Windows desktop:
-
-|                            | `@webrtc-node/webrtc` | `node-datachannel` |
-| -------------------------- | --------------------: | -----------------: |
-| Small messages per second  |                44,200 |             40,500 |
-| CPU per small message sent |                 45 µs |              51 µs |
-| Sender's main thread busy  |                    4% |               100% |
-| Large transfers            |              65 MiB/s |           65 MiB/s |
-| Round-trip time            |               0.13 ms |            0.12 ms |
-| CPU per round trip         |                128 µs |             100 µs |
-
-To run the comparison yourself:
-
-```sh
-npm run benchmark:compare -- --library=webrtc-node --scenario=rate
-npm install --no-save node-datachannel
-npm run benchmark:compare -- --library=node-datachannel --scenario=rate
-```
-
-Scenarios are `rate`, `text`, `bulk`, and `pingpong`. Results depend on the
-machine and workload.
-
 ## Documentation
 
 - [Architecture](docs/architecture.md): native threading, send backlog, and
