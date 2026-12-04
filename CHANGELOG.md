@@ -4,7 +4,7 @@ Notable changes to `@webrtc-node/webrtc`. Each release links to its GitHub
 release notes, which include the validation evidence for that version. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [0.3.3] - 2026-12-04
+## [0.3.3] - 2026-12-05
 
 ### Fixed
 
@@ -17,6 +17,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Performance
 
 - Cache the ICE socket address family to avoid a lookup on each send.
+
+### Documentation
+
+- Shorten the README and contributor guide and consolidate WPT instructions in
+  `docs/conformance.md`.
 
 ## [0.3.2] - 2026-11-24
 

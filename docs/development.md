@@ -43,38 +43,27 @@ workaround requires validating an optimized build with a data-channel exchange.
 
 ## Local Checks
 
+Run `npm run check` for documentation-only changes. For runtime, native, API,
+package, or test changes, run these checks after [setup](#setup).
+
 ```sh
 npm run check
 npm test
 npm run api:check
 npm run types:check
-npm run e2e:chrome
-npm run wpt:selection:check
-npm run wpt:smoke
-npm run wpt:smoke:check
 ```
 
-Use focused WPT targets and the smoke subset locally. Full selected WPT runs
-belong in GitHub Actions; run them locally only when explicitly requested. Use
-the Conformance workflow's strict results before claiming full selected-suite
-conformance.
+Use the [WPT smoke checks](conformance.md#running-wpt) for WebRTC facade or WPT
+harness changes.
 
-The default `CI` workflow keeps pull requests fast by always running the
-Quality job, then classifying changed files into native, package-artifact, WPT,
-and Chrome E2E buckets. Native changes run the OS/Node matrix with unit tests. Runtime,
-native, package, or Chrome E2E changes run the strict Chrome interoperability
-suite on Ubuntu Node 24. Native or WPT changes run a small WPT smoke subset on
-Ubuntu Node 24. Native or package artifact changes run a clean packed-source
-build check.
-
-The workflow file owns the current path classifier. Check
-`.github/workflows/ci.yml` before changing CI gating or assuming a path will
-skip the heavier jobs.
+The [CI workflow](../.github/workflows/ci.yml) always runs lint and type checks.
+It uses changed paths to select the native test matrix, packed-source build,
+WPT smoke checks, and Chrome tests.
 
 ## Chrome Interoperability
 
-WPT remains the JavaScript compatibility contract. The Chrome E2E suite checks
-wire interoperability with a real browser:
+Run the Chrome E2E suite for browser interoperability, signaling, ICE,
+buffering, message, or close-propagation changes.
 
 ```sh
 npm run build
@@ -89,33 +78,6 @@ trickle ICE, repeated connections, and ICE restart behavior. Scenarios run in
 fresh processes so unrelated tests do not share libdatachannel's process-global
 transport state. One lifetime scenario deliberately cycles negotiated,
 partial-reliability, buffered, and ordinary channels in the same process.
-
-The full selected WPT matrix is in the `Conformance` workflow, which runs on
-manual dispatch, a weekly schedule, and version tags. Each OS/Node job runs three
-deterministic weighted WPT shards concurrently, preserving file-level execution
-where tests share setup, then merges them into one strict 620-subtest result
-artifact.
-
-For a runner-specific failure, the same workflow accepts a `selector` containing
-a file or `file#subtest`. Focused mode uses the selected runner and Node version,
-can repeat the target up to 100 times, and stops on the first failure. It disables
-worker retries and cleanup delays to exercise teardown races and uploads each
-attempt's result plus the native addon (with Windows debug symbols). Leaving
-`selector` empty runs the full matrix with its normal cleanup delays.
-
-By default, WPT is fetched into the ignored `wpt/` cache. Set `WPT_DIR` to use a
-different pinned checkout.
-
-For focused debugging:
-
-```sh
-npm run wpt:test -- webrtc/RTCDataChannel-close.html
-npm run wpt:test -- "webrtc/RTCDataChannel-send.html#Sending in ondatachannel should work"
-```
-
-Bare file targets use all selected query variants and their include/exclude
-rules. Add `?rest` or `?interop-2026` to select one variant. A `file#subtest`
-selector runs one exact WPT subtest.
 
 ## Send-burst latency
 
@@ -152,27 +114,6 @@ with throughput, CPU per message, event-loop utilization, and receiver peak RSS,
 or round-trip percentiles for `pingpong`. Alternate the libraries across several
 runs on a quiet machine before comparing.
 
-## Real-time room
-
-`npm run benchmark:room` models a multiplayer game room: one host process and
-several player processes, each player with a reliable ordered, a reliable
-unordered, and an unreliable channel. Players send small inputs at a fixed
-rate, the host relays each one to every other player and sends a periodic
-sync, and only the host is measured.
-
-```sh
-npm run benchmark:room
-npm run benchmark:room -- --players=20 --input-rate=30 --seconds=30
-npm run benchmark:room -- --library=node-datachannel
-```
-
-The defaults are 12 players sending 60 inputs of 16 bytes per second and a
-20 Hz sync of 64 bytes. Each run prints one JSON line with the host's CPU,
-CPU per message, event-loop utilization, event-loop delay, and peak RSS. The
-delay is how long queued work waits behind other callbacks, so it is not
-limited by timer resolution. `--library` also accepts a path to another
-checkout, which makes A/B comparisons between branches straightforward.
-
 ## CPU and connection lifecycle
 
 Run the CPU benchmark from a source checkout with a built native addon.
@@ -206,9 +147,8 @@ npm run format
 ```
 
 `npm run check` is the Biome gate used by GitHub Actions. The full Quality job
-also runs `npm run types:check`. WPT selection checks run after the native addon
-is built because the WPT harness loads the public WebRTC facade. Use
-`npm run format` before sending a pull request.
+also runs `npm run types:check`. Use `npm run format` before sending a pull
+request.
 
 ## Native Binaries
 

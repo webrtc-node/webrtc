@@ -7,58 +7,16 @@ as the compatibility contract.
 
 ## Development Setup
 
-```sh
-npm ci
-npm run native:check
-npm run build
-```
-
-See [docs/development.md](docs/development.md) for platform notes and targeted
-WPT usage.
+Follow the [development setup](docs/development.md#setup) to install dependencies
+and build the addon.
 
 ## Validation
 
-Run checks that match the risk of the change. For documentation-only changes,
-`npm run check` is usually enough.
-
-For runtime, native, public API, package, or test changes, use the common local
-path:
-
-```sh
-npm run check
-npm run native:check
-npm run build
-npm test
-npm run api:check
-npm run types:check
-npm run wpt:selection:check
-```
-
-Run Chrome E2E for browser interoperability, signaling, ICE, buffering,
-message, or close-propagation changes:
-
-```sh
-npm run e2e:chrome
-```
-
-Run WPT smoke for WebRTC facade or WPT harness changes:
-
-```sh
-npm run wpt:selection:check
-npm run wpt:smoke
-npm run wpt:smoke:check
-```
-
-Run the full selected WPT suite before claiming conformance changes or after
-public WebRTC behavior changes:
-
-```sh
-npm run wpt:test
-npm run wpt:check:strict
-```
-
-For targeted debugging, pass either a WPT file or a `file#subtest` selector to
-`npm run wpt:test` before running the full selected suite.
+Choose the [local checks](docs/development.md#local-checks) that match your
+change. For WebRTC facade or WPT harness changes, run the
+[WPT smoke checks](docs/conformance.md#running-wpt). Use the
+[Conformance workflow](docs/conformance.md#github-actions) to validate the full
+selected suite.
 
 ## Pull Requests
 
