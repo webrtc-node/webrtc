@@ -4,6 +4,20 @@ Notable changes to `@webrtc-node/webrtc`. Each release links to its GitHub
 release notes, which include the validation evidence for that version. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.3] - 2026-12-04
+
+### Fixed
+
+- Update libdatachannel to v0.25.0 with fixes for concurrent SCTP initialization,
+  closing a peer during remote description handling, and DTLS setup ordering.
+- Improve TURN authentication when servers repeat an authentication challenge,
+  and fix UDP handling on Windows.
+
+### Performance
+
+- Avoid a payload copy during native data-channel receive handoff and reduce
+  per-packet socket overhead.
+
 ## [0.3.2] - 2026-11-24
 
 ### Fixed
@@ -185,6 +199,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[0.3.3]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.3
 [0.3.2]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.2
 [0.3.1]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.1
 [0.3.0]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.0

@@ -45,8 +45,8 @@ execute_process(
 string(REPLACE "\"" "" NODE_ADDON_API_DIR "${NODE_ADDON_API_DIR}")
 string(REPLACE "\\" "/" NODE_ADDON_API_DIR "${NODE_ADDON_API_DIR}")
 
-# Released libdatachannel v0.24.6.
-set(LIBDATACHANNEL_PINNED_COMMIT "6b1e2e620f1e37f0eafeee702eaea0043cb305fd" CACHE STRING
+# Released libdatachannel v0.25.0.
+set(LIBDATACHANNEL_PINNED_COMMIT "af4d275e6a61ba3da7ed83dec8d2edb63f51a2bc" CACHE STRING
     "Audited libdatachannel commit for this binding.")
 
 set(LIBDATACHANNEL_REPOSITORY "https://github.com/paullouisageneau/libdatachannel.git" CACHE STRING

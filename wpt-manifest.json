@@ -1,6 +1,6 @@
 {
   "libdatachannelRepository": "https://github.com/paullouisageneau/libdatachannel.git",
-  "libdatachannelCommit": "6b1e2e620f1e37f0eafeee702eaea0043cb305fd",
+  "libdatachannelCommit": "af4d275e6a61ba3da7ed83dec8d2edb63f51a2bc",
   "wptCommit": "03169f171c797d0953b21d7388561b454fde0ad4",
   "expectedSelectedSubtests": 620,
   "selectedSubtestsSha256": "967896888c9496738e4911ec1eff073a1d0fff701352729c3de2e51665e8bb97",

@@ -20,8 +20,8 @@ what the package entry points, tests, and examples load. `npm run build`
 compiles it before the native addon; after changing only TypeScript, run
 `npm run build:ts`.
 
-The native dependency is released libdatachannel v0.24.6
-(`6b1e2e620f1e37f0eafeee702eaea0043cb305fd`). The CMake pin and
+The native dependency is released libdatachannel v0.25.0
+(`af4d275e6a61ba3da7ed83dec8d2edb63f51a2bc`). The CMake pin and
 `wpt-manifest.json` dependency metadata must stay in sync. Dependency upgrades
 must pass the packed-source build on the oldest supported Linux toolchain as
 well as the native runtime checks.
