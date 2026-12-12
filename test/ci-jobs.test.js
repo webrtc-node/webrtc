@@ -58,8 +58,24 @@ function results(plan) {
   for (const [name, required] of Object.entries(plan)) {
     jobs[name] = { result: required ? "success" : "skipped" };
   }
+  for (const name of ["package-static", "package-debian", "package-host"]) {
+    jobs[name] = { result: plan["package-artifact"] ? "success" : "skipped" };
+  }
   return jobs;
 }
+
+test("container-only changes require the source package and all three Linux builds", () => {
+  const plan = selectJobs(["build-containers/Dockerfile.debian"]);
+  assert.deepEqual(plan, { ...docs, "package-artifact": true });
+  verifyJobs(results(plan));
+  for (const name of ["package-artifact", "package-static", "package-debian", "package-host"]) {
+    for (const result of ["skipped", "failure", "cancelled"]) {
+      const jobs = results(plan);
+      jobs[name].result = result;
+      assert.throws(() => verifyJobs(jobs), new RegExp(name));
+    }
+  }
+});
 
 test("the CLI reads NUL-delimited paths and writes the plan consumed by the gate", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ci-jobs-"));

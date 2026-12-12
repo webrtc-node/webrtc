@@ -62,11 +62,13 @@ jobs:
       - run: npm run types:check
 
   package-artifact:
-    name: Package artifact
+    name: Package source
     runs-on: ubuntu-latest
-    needs: [changes, quality]
+    needs: changes
     if: fromJSON(needs.changes.outputs.plan)['package-artifact']
-    timeout-minutes: 30
+    timeout-minutes: 10
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
 
     steps:
       - uses: actions/checkout@v7
@@ -76,43 +78,89 @@ jobs:
           node-version: 24
           cache: npm
 
-      - uses: ./.github/actions/setup-native-build
-
       - run: npm ci
-
-      - name: Verify static Linux addon build
-        shell: bash
-        run: |
-          docker build \
-            -f build-containers/Dockerfile.debian \
-            --build-arg NODE_VERSION=20 \
-            --build-arg DEBIAN_VERSION=bullseye \
-            -t webrtc-node-ci-debian .
-          docker run --rm \
-            -v "$PWD:/usr/app" \
-            -w /usr/app \
-            webrtc-node-ci-debian \
-            sh -lc "npm ci --ignore-scripts && npm run build -- --CDWEBRTC_NODE_STATIC_OPENSSL=ON"
-          # The container runs as root; give the runner back its workspace so
-          # prepack can rewrite dist/ when packing below.
-          sudo chown -R "$(id -u):$(id -g)" .
 
       - name: Pack source artifact
         id: pack
         shell: bash
         run: |
-          set -euo pipefail
-          tarball="$(npm pack --json | node -e "let input = ''; process.stdin.on('data', chunk => input += chunk); process.stdin.on('end', () => process.stdout.write(JSON.parse(input)[0].filename));")"
-          echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
+          dest="$(mktemp -d)"
+          npm pack --pack-destination "$dest"
+          mv "$dest"/*.tgz "$RUNNER_TEMP/source.tgz"
+          digest="$(sha256sum "$RUNNER_TEMP/source.tgz")"
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-source
+          path: ${{ runner.temp }}/source.tgz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  package-static:
+    name: Package static OpenSSL / Node 20 Bullseye
+    runs-on: ubuntu-latest
+    needs: [changes, quality]
+    if: fromJSON(needs.changes.outputs.plan)['package-artifact']
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - &bullseye
+        name: Build Node 20 Bullseye image
+        shell: bash
+        run: |
+          docker build \
+            --build-arg NODE_VERSION=20 \
+            --build-arg DEBIAN_VERSION=bullseye \
+            -t webrtc-node-ci-debian - < build-containers/Dockerfile.debian
+
+      - name: Verify static Linux addon build
+        shell: bash
+        run: |
+          docker run --rm \
+            -v "$PWD:/source:ro" \
+            webrtc-node-ci-debian sh -ec '
+              cp -R /source/. .
+              npm ci --ignore-scripts
+              npm run build -- --CDWEBRTC_NODE_STATIC_OPENSSL=ON
+            '
+
+  package-debian:
+    name: Package install / Node 20 Bullseye
+    runs-on: ubuntu-latest
+    needs: [changes, quality, package-artifact]
+    if: fromJSON(needs.changes.outputs.plan)['package-artifact']
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - &download-source
+        uses: actions/download-artifact@v8
+        with:
+          name: package-source
+          path: ${{ runner.temp }}
+
+      - &verify-source
+        name: Verify source checksum
+        shell: bash
+        env:
+          SHA256: ${{ needs.package-artifact.outputs.sha256 }}
+        run: |
+          printf '%s  %s\n' "$SHA256" "$RUNNER_TEMP/source.tgz" | sha256sum --check
+
+      - *bullseye
 
       - name: Verify packed source on Node 20 and Debian Bullseye
         shell: bash
-        env:
-          TARBALL: ${{ steps.pack.outputs.tarball }}
         run: |
-          set -euo pipefail
           docker run --rm \
-            -v "$PWD/$TARBALL:/tmp/source.tgz:ro" \
+            -v "$RUNNER_TEMP/source.tgz:/tmp/source.tgz:ro" \
             webrtc-node-ci-debian sh -ec '
               tar -xzf /tmp/source.tgz
               cd package
@@ -121,12 +169,32 @@ jobs:
               node -e "const { RTCPeerConnection } = require(\"./\"); new RTCPeerConnection().close()"
             '
 
+  package-host:
+    name: Package install / Node 24 Ubuntu
+    runs-on: ubuntu-latest
+    needs: [changes, quality, package-artifact]
+    if: fromJSON(needs.changes.outputs.plan)['package-artifact']
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - *download-source
+      - *verify-source
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: ./.github/actions/setup-native-build
+
       - name: Verify packed source build
         shell: bash
         run: |
           set -euo pipefail
           workdir="$(mktemp -d)"
-          tar -xzf "${{ steps.pack.outputs.tarball }}" -C "$workdir"
+          tar -xzf "$RUNNER_TEMP/source.tgz" -C "$workdir"
           cd "$workdir/package"
           npm install
           npm run build
@@ -271,6 +339,9 @@ jobs:
       - changes
       - quality
       - package-artifact
+      - package-static
+      - package-debian
+      - package-host
       - build-test
       - wpt-smoke
       - chrome-e2e

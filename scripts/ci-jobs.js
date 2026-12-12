@@ -66,6 +66,9 @@ function verifyJobs(jobs) {
     if (typeof plan[name] !== "boolean") throw new Error(`Missing CI decision for ${name}`);
     expected[name] = plan[name];
   }
+  for (const name of ["package-static", "package-debian", "package-host"]) {
+    expected[name] = plan["package-artifact"];
+  }
   for (const [name, required] of Object.entries(expected)) {
     const result = jobs[name]?.result;
     if (result === "success" || (!required && result === "skipped")) continue;
