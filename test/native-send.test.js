@@ -9,6 +9,20 @@ const vm = require("node:vm");
 const { runBurst, MARKER } = require("./fixtures/peer-close-burst");
 const { connectRemotePeer } = require("./fixtures/remote-datachannel");
 
+test("retired bindings release late Worker payloads while a sibling channel stays open", () => {
+  const child = spawnSync(
+    process.execPath,
+    ["--expose-gc", path.join(__dirname, "fixtures", "retired-bindings.js")],
+    {
+      encoding: "utf8",
+      timeout: 45000,
+      windowsHide: true,
+    },
+  );
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stdout + child.stderr);
+});
+
 test("worker setup failures report both peers without exposing SDP", async (t) => {
   const { RTCPeerConnection } = require("..");
   const failure = new Error("forced answer failure");

@@ -2500,11 +2500,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
       const channel = this._channels.get(event.channelId);
       if (channel) {
         channel._handleNativeEvent(event);
-      } else if (event.channelId) {
-        const events = this._pendingNativeDataChannelEvents.get(event.channelId) || [];
-        events.push(event);
-        this._pendingNativeDataChannelEvents.set(event.channelId, events);
-      }
+      } else this._pendingChannelEvents(event.channelId)?.push(event);
       return;
     }
 
@@ -2529,6 +2525,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
             break;
           }
           if (this._remoteAnnouncedDataChannelIds.has(id)) {
+            this._pendingNativeDataChannelEvents.delete(event.channelId);
             channel.close();
             break;
           }
@@ -2688,9 +2685,21 @@ export class RTCPeerConnection extends SimpleEventTarget {
       return;
     }
 
-    const pending = this._pendingNativeDataChannelEvents.get(channelId) || [];
+    const pending = this._pendingChannelEvents(channelId);
+    if (!pending) return;
     for (const event of messages) pending.push(event);
-    this._pendingNativeDataChannelEvents.set(channelId, pending);
+  }
+
+  _pendingChannelEvents(bindingId: number) {
+    // A retired binding has no future announcement, even if its SCTP stream
+    // is reused. Only native can distinguish it from an incoming binding.
+    if (!this._native?.isDataChannelPending(bindingId)) return;
+    let pending = this._pendingNativeDataChannelEvents.get(bindingId);
+    if (!pending) {
+      pending = [];
+      this._pendingNativeDataChannelEvents.set(bindingId, pending);
+    }
+    return pending;
   }
 
   _registerDataChannelId(channel: RTCDataChannel, id = channel._effectiveId()) {
