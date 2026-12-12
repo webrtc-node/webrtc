@@ -66,11 +66,11 @@
     "types:check": "tsc -p tsconfig.types.json && tsc -p tsconfig.declarations.json",
     "wpt:ensure": "node scripts/ensure-wpt.js",
     "wpt:smoke": "node scripts/run-wpt-smoke.js",
-    "wpt:smoke:check": "node scripts/check-wpt-results.js --fail-on-retries --expected-total 4",
+    "wpt:smoke:check": "node scripts/check-wpt-results.js --suite smoke",
     "wpt:test": "node scripts/run-wpt-subset.js",
     "wpt:test:sharded": "node scripts/run-wpt-sharded.js",
     "wpt:check": "node scripts/check-wpt-results.js",
-    "wpt:check:strict": "node scripts/check-wpt-results.js --fail-on-retries",
+    "wpt:check:strict": "node scripts/check-wpt-results.js --suite selected",
     "wpt:selection:check": "node scripts/check-wpt-selection.js",
     "wpt:report": "node scripts/write-wpt-report.js"
   },

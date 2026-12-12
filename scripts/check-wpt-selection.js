@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { wptSelectionDigest } = require("./wpt-sharding");
+const { testIdentity, wptSelectionDigest } = require("./wpt-sharding");
 
 const root = path.resolve(__dirname, "..");
 const manifestPath = path.join(root, "wpt-manifest.json");
@@ -77,9 +77,18 @@ try {
     fail(`selected ${payload.tests.length} subtests, expected ${expectedTotal}`);
   }
 
-  const identities = payload.tests.map((test) => `${test.file}\0${test.name}`).sort();
-  if (new Set(identities).size !== identities.length) {
+  const identities = payload.tests.map(({ file, name }) => testIdentity(file, name));
+  const selected = new Set(identities);
+  if (selected.size !== identities.length) {
     fail("list mode artifact contains duplicate test identities");
+  }
+  if (!Array.isArray(manifest.smokeTests) || !manifest.smokeTests.length) {
+    fail("smokeTests must list the smoke subtests");
+  }
+  for (const { file, name } of manifest.smokeTests) {
+    if (!selected.delete(testIdentity(file, name))) {
+      fail(`unknown or duplicate smoke subtest: ${file} :: ${name}`);
+    }
   }
   const digest = wptSelectionDigest(identities);
   if (digest !== expectedDigest) {

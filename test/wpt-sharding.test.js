@@ -272,6 +272,77 @@ test("WPT selection digest is deterministic and identity-sensitive", () => {
   assert.notEqual(first, wptSelectionDigest(["a\0first", "b\0changed"]));
 });
 
+function checkArtifact(t, results, args) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "webrtc-node-wpt-check-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, "results.json");
+  const total = results.length;
+  fs.writeFileSync(file, JSON.stringify({ total, pass: total, fail: 0, results }));
+  const child = spawnSync(
+    process.execPath,
+    [path.join(root, "scripts/check-wpt-results.js"), "--results", file, ...args],
+    {
+      env: { ...process.env, WPT_ALLOW_RETRIES: "1", WPT_EXPECTED_TOTAL: String(total) },
+      windowsHide: true,
+      encoding: "utf8",
+      timeout: 10000,
+    },
+  );
+  assert.equal(child.error, undefined);
+  return child;
+}
+
+test("smoke checks match each file, query and name exactly once in any order", (t) => {
+  const results = require("../wpt-manifest.json")
+    .smokeTests.map((test) => ({ ...test, status: "PASS" }))
+    .reverse();
+  const check = (rows) => checkArtifact(t, rows, ["--suite", "smoke"]);
+  const valid = check(results);
+  assert.equal(valid.status, 0, valid.stderr);
+  const duplicate = check([results[1], ...results.slice(1)]);
+  assert.equal(duplicate.status, 1);
+  assert.match(duplicate.stderr, /duplicate WPT result/);
+  const changed = check([
+    { ...results[0], file: `${results[0].file}?different` },
+    ...results.slice(1),
+  ]);
+  assert.equal(changed.status, 1);
+  assert.match(changed.stderr, /identities do not match/);
+});
+
+test("full WPT checks reject replacement results and local count overrides", (t) => {
+  const { expectedSelectedSubtests } = require("../wpt-manifest.json");
+  const results = Array.from({ length: expectedSelectedSubtests }, (_, i) => ({
+    file: "webrtc/fixture.html",
+    name: `case ${i}`,
+    status: "PASS",
+  }));
+  const replaced = checkArtifact(t, results, ["--suite", "selected"]);
+  assert.equal(replaced.status, 1);
+  assert.match(replaced.stderr, /identities do not match/);
+  const partial = checkArtifact(t, results.slice(0, 1), ["--suite", "selected"]);
+  assert.equal(partial.status, 1);
+  assert.match(partial.stderr, /does not match expected/);
+  assert.equal(checkArtifact(t, results.slice(0, 1), ["--expected-total", "1"]).status, 0);
+});
+
+test("strict WPT checks reject retries even when diagnostics allow them", (t) => {
+  const results = require("../wpt-manifest.json").smokeTests.map((test) => ({
+    ...test,
+    status: "PASS",
+  }));
+  const args = ["--suite", "smoke", "--allow-retries"];
+  results[0].retries = 1;
+  const retried = checkArtifact(t, results, args);
+  assert.equal(retried.status, 1);
+  assert.match(retried.stderr, /worker retries were recorded/);
+  results[0].retries = 0;
+  results[0].retryAttempts = [{}];
+  const inconsistent = checkArtifact(t, results, args);
+  assert.equal(inconsistent.status, 1);
+  assert.match(inconsistent.stderr, /invalid worker retry metadata/);
+});
+
 test("sharded WPT runner rejects an empty merged selection", () => {
   const result = runShardedFixture("empty");
   assert.notEqual(result.status, 0);
