@@ -33,7 +33,11 @@ if (!Number.isInteger(shardIndex) || shardIndex < 0 || shardIndex >= shardCount)
 const shardPlan = process.env.WPT_SHARD_PLAN;
 if (!isWorker && (!shardPlan || listTestsOnly)) ensureWpt({ quiet: true });
 
-const { assignWptSpecGroups, shardForTest, validateWptSelectionTotal } = require("./wpt-sharding");
+const {
+  assignWptSpecGroups,
+  planIsolatedTests,
+  validateWptSelectionTotal,
+} = require("./wpt-sharding");
 
 const perTestIsolatedFiles = new Set([
   "webrtc/RTCPeerConnection-createDataChannel.html",
@@ -1030,6 +1034,12 @@ async function runSharded(specsToRun) {
   });
   const initialLoads = Array.from({ length: shardCount }, () => 0);
   const specGroups = [];
+  const isolatedTests = discoveries
+    .filter(({ spec }) => perTestIsolatedFiles.has(spec.file))
+    .flatMap(({ spec, tests }) =>
+      tests.map((name) => ({ file: `${spec.file}${spec.search || ""}`, name })),
+    );
+  const isolatedShard = planIsolatedTests(isolatedTests, shardCount);
 
   for (const discovery of discoveries) {
     if (discovery.failure) {
@@ -1038,9 +1048,8 @@ async function runSharded(specsToRun) {
     }
     if (perTestIsolatedFiles.has(discovery.spec.file)) {
       for (const name of discovery.tests) {
-        initialLoads[
-          shardForTest(`${discovery.spec.file}${discovery.spec.search || ""}`, name, shardCount)
-        ] += 1;
+        initialLoads[isolatedShard(`${discovery.spec.file}${discovery.spec.search || ""}`, name)] +=
+          1;
       }
       continue;
     }
@@ -1056,7 +1065,7 @@ async function runSharded(specsToRun) {
     if (perTestIsolatedFiles.has(discovery.spec.file)) {
       const selectedTests = discovery.tests.filter(
         (name) =>
-          shardForTest(`${discovery.spec.file}${discovery.spec.search || ""}`, name, shardCount) ===
+          isolatedShard(`${discovery.spec.file}${discovery.spec.search || ""}`, name) ===
           shardIndex,
       );
       for (let testIndex = 0; testIndex < selectedTests.length; ++testIndex) {

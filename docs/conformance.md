@@ -67,6 +67,8 @@ local validation. Full local runs require an explicit request.
 Each OS/Node job discovers tests once, verifies the selected identities against
 the manifest and shares that temporary list across three shards. Files that
 share setup run in one process. Isolated subtests keep separate workers.
+The scheduler distributes the long GC probes and large send-and-close cases
+by relative cost before balancing the remaining file groups by test count.
 The report includes discovery time and each shard's count and elapsed time.
 
 The harness awaits asynchronous cleanup callbacks and yields to the event loop

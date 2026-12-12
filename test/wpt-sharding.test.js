@@ -9,6 +9,7 @@ const test = require("node:test");
 const {
   assignWptSpecGroups,
   mergeWptSummaries,
+  planIsolatedTests,
   shardForTest,
   validateWptSelectionTotal,
   wptSelectionDigest,
@@ -286,6 +287,19 @@ test("WPT shard assignment is deterministic and exhaustive", () => {
     620,
   );
   assert.ok(Math.max(...assignments) - Math.min(...assignments) < 40);
+});
+
+test("isolated send-close cases avoid shards occupied by the long GC probes", () => {
+  const gc = ["control", "live"].map((name) => ({ file: "webrtc/RTCDataChannel-GC.html", name }));
+  const sends = Array.from({ length: 6 }, (_, index) => ({
+    file: `webrtc/RTCDataChannel-send-close-${index}.window.js`,
+    name: "send",
+  }));
+  const plan = planIsolatedTests([...sends, ...gc], 3);
+  const occupied = new Set(gc.map(({ file, name }) => plan(file, name)));
+  assert.equal(occupied.size, 2);
+  for (const { file, name } of sends) assert.equal(occupied.has(plan(file, name)), false);
+  assert.equal(plan("other", "test"), shardForTest("other", "test", 3));
 });
 
 test("WPT spec groups stay intact and are assigned by weight", () => {
