@@ -70,8 +70,11 @@ Use the [WPT smoke checks](conformance.md#running-wpt) for WebRTC facade or WPT
 harness changes.
 
 The [CI workflow](../.github/workflows/ci.yml) always runs lint and type checks.
-It uses changed paths to select the native test matrix, packed-source build,
-WPT smoke checks, and Chrome tests.
+[The job selector](../scripts/ci-jobs.js) uses both paths of a rename to select
+the native matrix, packed-source build, WPT smoke checks and Chrome tests.
+An unavailable base commit triggers all four jobs. The required check rejects
+missing results and any skipped job that the selector requested. Run
+`node --test test/ci-jobs.test.js` to check the selection and skip rules.
 
 ## Chrome Interoperability
 
