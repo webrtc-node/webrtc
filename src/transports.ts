@@ -20,6 +20,22 @@ import type {
 
 export type EventHandler = ((event: unknown) => unknown) | null;
 
+function watchTransportEvents(
+  target: RTCIceTransport | RTCDtlsTransport | RTCSctpTransport,
+  types: string[],
+) {
+  const peer = target._pc;
+  target._watchEventHandlers(types, () => {
+    const sctp = peer._sctpTransport;
+    const attached =
+      target === sctp || target === sctp?.transport || target === sctp?.transport.iceTransport;
+    peer._nativeEvents.retain(
+      target,
+      !peer._closed && attached && types.some((type) => target._hasEventConsumer(type)),
+    );
+  });
+}
+
 export class RTCIceTransport extends SimpleEventTarget {
   _pc: RTCPeerConnection;
   _stateOverride: RTCIceTransportState | null;
@@ -41,6 +57,11 @@ export class RTCIceTransport extends SimpleEventTarget {
     this.onstatechange = null;
     this.ongatheringstatechange = null;
     this.onselectedcandidatepairchange = null;
+    watchTransportEvents(this, [
+      "statechange",
+      "gatheringstatechange",
+      "selectedcandidatepairchange",
+    ]);
   }
 
   get role(): RTCIceRole {
@@ -192,6 +213,7 @@ export class RTCDtlsTransport extends SimpleEventTarget {
     this.iceTransport = new RTCIceTransport(kInternalConstruct, peerConnection);
     this.onstatechange = null;
     this.onerror = null;
+    watchTransportEvents(this, ["statechange", "error"]);
   }
 
   get state(): RTCDtlsTransportState {
@@ -233,6 +255,7 @@ export class RTCSctpTransport extends SimpleEventTarget {
     this._maxMessageSize = null;
     this._maxChannels = null;
     this.onstatechange = null;
+    watchTransportEvents(this, ["statechange"]);
   }
 
   get transport(): RTCDtlsTransport {

@@ -160,11 +160,21 @@ export class SyntheticNativeDataChannel implements NativeDataChannel {
 export class RTCDataChannel extends SimpleEventTarget {
   _pc: RTCPeerConnection;
   _native: NativeDataChannel;
-  _readyState: RTCDataChannelState;
+  private _state: RTCDataChannelState;
+
+  get _readyState() {
+    return this._state;
+  }
+
+  set _readyState(state: RTCDataChannelState) {
+    this._state = state;
+    this._refreshEventInterest?.();
+  }
   _binaryType: BinaryType;
   _bufferedAmount: number;
   _bufferedAmountLowThreshold: number;
   _pendingBufferedAmountDecrease: number;
+  _emptySendPending = false;
   _bufferedAmountDecreaseScheduled: boolean;
   _sendTail: Promise<unknown>;
   _pendingSendCount: number;
@@ -236,7 +246,7 @@ export class RTCDataChannel extends SimpleEventTarget {
     super();
     this._pc = peerConnection;
     this._native = nativeChannel;
-    this._readyState =
+    this._state =
       initialReadyState ||
       (nativeChannel.isOpen ? "open" : nativeChannel.isClosed ? "closed" : "connecting");
     this._binaryType = "arraybuffer";
@@ -280,6 +290,17 @@ export class RTCDataChannel extends SimpleEventTarget {
     this.onerror = null;
     this.onclosing = null;
     this.onbufferedamountlow = null;
+    this._watchEventHandlers(["open", "message", "closing", "error", "close"], () => {
+      const state = this._readyState;
+      const observable =
+        this._hasPendingSends() ||
+        this._hasEventConsumer("error") ||
+        this._hasEventConsumer("close") ||
+        (state === "connecting" && this._hasEventConsumer("open")) ||
+        (state !== "closing" &&
+          (this._hasEventConsumer("message") || this._hasEventConsumer("closing")));
+      this._pc._nativeEvents.retain(this, !this._pc._closed && state !== "closed" && observable);
+    });
   }
 
   get label() {
@@ -348,6 +369,7 @@ export class RTCDataChannel extends SimpleEventTarget {
     this._onmessage =
       typeof callback === "function" ? (callback as (event: unknown) => unknown) : null;
     this._messageHandlerNeedsTaskYield = this._messageContinuationNeedsTaskYield(this._onmessage);
+    this._refreshEventInterest?.();
     if (this._onmessage) this._releaseMessageConsumerGate();
   }
 
@@ -438,17 +460,16 @@ export class RTCDataChannel extends SimpleEventTarget {
   }
 
   _increaseBufferedAmount(size: number): void {
-    if (!size) return;
     this._bufferedAmount += size;
     this._queueBufferedAmountDecrease(size);
   }
 
   _queueBufferedAmountDecrease(size: number): void {
-    if (!size) return;
     if (this._usesSyntheticPairDelivery()) {
       setImmediate(() => this._decreaseBufferedAmount(size));
       return;
     }
+    if (!size) this._emptySendPending = true;
     this._pendingBufferedAmountDecrease += size;
     this._scheduleBufferedAmountDecrease();
   }
@@ -471,7 +492,7 @@ export class RTCDataChannel extends SimpleEventTarget {
   // Native drain and low-water events call this directly; the timer is a
   // fallback for partial progress between those events.
   _flushBufferedAmountDecrease() {
-    if (this._pendingBufferedAmountDecrease <= 0) return;
+    if (!this._pendingBufferedAmountDecrease && !this._emptySendPending) return;
     const nativeBufferedAmount =
       this._readyState === "closed" ? 0 : Number(this._native?.bufferedAmount || 0);
     const drained = Math.max(0, this._pendingBufferedAmountDecrease - nativeBufferedAmount);
@@ -479,7 +500,17 @@ export class RTCDataChannel extends SimpleEventTarget {
       this._pendingBufferedAmountDecrease -= drained;
       this._decreaseBufferedAmount(drained);
     }
-    if (this._pendingBufferedAmountDecrease > 0) this._scheduleBufferedAmountDecrease(true);
+    // A scheduled poll keeps the channel and its peer alive through handoff,
+    // including queued empty messages that contribute no buffered bytes.
+    if (
+      this._emptySendPending &&
+      (this._readyState === "closed" || !this._native.hasPendingSends)
+    ) {
+      this._emptySendPending = false;
+    }
+    if (this._pendingBufferedAmountDecrease > 0 || this._emptySendPending) {
+      this._scheduleBufferedAmountDecrease(true);
+    }
   }
 
   _hasPendingSends() {
@@ -535,6 +566,7 @@ export class RTCDataChannel extends SimpleEventTarget {
 
   _enqueueSend(operation: SendOperation, size: number): void {
     this._pendingSendCount += 1;
+    if (this._pendingSendCount === 1) this._refreshEventInterest?.();
     this._bufferedAmount += size;
     const run = async () => {
       try {
@@ -553,6 +585,7 @@ export class RTCDataChannel extends SimpleEventTarget {
         this._pendingSendCount -= 1;
         this._queueBufferedAmountDecrease(size);
       }
+      if (!this._pendingSendCount) this._refreshEventInterest?.();
     };
     this._sendTail = this._sendTail.then(run, run);
   }

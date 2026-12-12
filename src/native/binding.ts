@@ -89,6 +89,7 @@ export interface NativeDataChannel {
   readonly maxRetransmits: number | null;
   readonly bufferedAmount: number;
   readonly isOpen: boolean;
+  readonly hasPendingSends?: boolean;
   readonly isClosed: boolean;
   readonly maxMessageSize: number;
 }

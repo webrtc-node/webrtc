@@ -726,6 +726,11 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 		return pending + dataChannel->bufferedAmount();
 	}
 
+	bool HasPendingSends() {
+		std::lock_guard lock(sendMutex);
+		return backlogBytes != 0;
+	}
+
 	void Close() {
 		if (closeRequested.exchange(true) || !handoff->Accepting())
 			return;
@@ -1030,6 +1035,7 @@ public:
 		        InstanceAccessor("isOpen", &NativeDataChannel::GetIsOpen, nullptr),
 		        InstanceAccessor("isClosed", &NativeDataChannel::GetIsClosed, nullptr),
 		        InstanceAccessor("maxMessageSize", &NativeDataChannel::GetMaxMessageSize, nullptr),
+		        InstanceAccessor("hasPendingSends", &NativeDataChannel::HasPendingSends, nullptr),
 		    });
 		env.GetInstanceData<EnvironmentState>()->dataChannelConstructor = Napi::Persistent(func);
 		exports.Set("NativeDataChannel", func);
@@ -1161,6 +1167,10 @@ private:
 
 	Napi::Value GetIsClosed(const Napi::CallbackInfo &info) {
 		return Napi::Boolean::New(info.Env(), binding_->dataChannel->isClosed());
+	}
+
+	Napi::Value HasPendingSends(const Napi::CallbackInfo &info) {
+		return Napi::Boolean::New(info.Env(), binding_->HasPendingSends());
 	}
 
 	Napi::Value GetMaxMessageSize(const Napi::CallbackInfo &info) {
