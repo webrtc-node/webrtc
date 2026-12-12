@@ -192,9 +192,15 @@ test("native close waits behind queued sends, including empty messages", async (
   const { channel } = remote;
   const payload = Buffer.alloc(4096, 0x5a);
   const messages = 1000;
+  const capacity = 64 * 1024 * 1024;
+  assert.equal(channel._native.availableSendBytes, capacity);
   for (let index = 0; index < messages; index++) {
     payload.writeUInt32LE(index, 0);
     assert.equal(channel._native.sendBinary(payload), true);
+    const occupied = capacity - channel._native.availableSendBytes;
+    // The worker may already have drained part or all of the batch.
+    assert.ok(occupied >= 0 && occupied <= (index + 1) * (payload.length + 64));
+    assert.equal(occupied % (payload.length + 64), 0);
   }
   channel._native.sendString("");
   channel._native.sendString("last");
@@ -204,8 +210,37 @@ test("native close waits behind queued sends, including empty messages", async (
   assert.equal(received.count, messages + 2);
   assert.equal(received.bytes, messages * payload.byteLength + 4);
   const deadline = Date.now() + 5000;
-  while (channel._native.bufferedAmount > 0 && Date.now() < deadline) await delay(5);
+  while (
+    (channel._native.bufferedAmount > 0 || channel._native.availableSendBytes !== capacity) &&
+    Date.now() < deadline
+  ) {
+    await delay(5);
+  }
   assert.equal(channel._native.bufferedAmount, 0);
+  assert.equal(channel._native.availableSendBytes, capacity);
+});
+
+test("deferred sends share the per-channel native backlog limit, including empty messages", async (t) => {
+  const remote = await connectRemotePeer();
+  t.after(() => remote.close());
+  const { channel, peerConnection } = remote;
+  const blob = new Blob([new Uint8Array(65536)]);
+  // 1023 * (65536 + 64) leaves exactly one empty message in a 64 MiB queue.
+  for (let i = 0; i < 1023; ++i) channel.send(blob);
+  const bytes = 1023 * blob.size;
+  assert.equal(channel.bufferedAmount, bytes);
+  assert.equal(channel._native.bufferedAmount, 0);
+  for (const data of [blob, "a", Uint8Array.of(1)]) {
+    assert.throws(() => channel.send(data), { name: "OperationError" });
+    assert.equal(channel.bufferedAmount, bytes);
+  }
+  channel.send("");
+  assert.throws(() => channel.send(new Blob()), { name: "OperationError" });
+  assert.equal(channel.bufferedAmount, bytes);
+  peerConnection.close();
+  await channel._sendTail;
+  assert.equal(channel._deferredSendCost, 0);
+  assert.equal(channel.bufferedAmount, bytes);
 });
 
 test("a send exceeding native queue capacity fails without changing bufferedAmount", async (t) => {

@@ -54,7 +54,9 @@ export interface NormalizedDataChannelInit {
   id?: number;
 }
 
-type SendOperation = () => unknown;
+// Match ChannelBinding::BacklogCost, including a charge for empty messages.
+const SEND_MESSAGE_OVERHEAD = 64;
+const SYNTHETIC_SEND_CAPACITY = 64 * 1024 * 1024;
 
 // The channel options a backend reports back to RTCDataChannel.
 export interface DataChannelBackendOptions {
@@ -169,6 +171,7 @@ export class RTCDataChannel extends SimpleEventTarget {
   _sendTail: Promise<unknown>;
   _cancelBlobRead?: () => void;
   _pendingSendCount: number;
+  _deferredSendCost = 0;
   _nativeCloseScheduled: boolean;
   _openEventPending: boolean;
   _openEventDispatched: boolean;
@@ -364,44 +367,32 @@ export class RTCDataChannel extends SimpleEventTarget {
       const payload = data;
       const size = byteLength(payload);
       this._assertWithinMaxMessageSize(size);
-      if (this._hasPendingSends() || !this._nativeReadyForSend()) {
-        this._enqueueSend(() => this._sendNativeString(payload), size);
+      if (
+        this._hasPendingSends() ||
+        !this._nativeReadyForSend() ||
+        !this._sendNativeString(payload)
+      ) {
+        this._enqueueSend(payload, size);
       } else {
-        if (this._sendNativeString(payload)) {
-          this._increaseBufferedAmount(size);
-        } else {
-          this._enqueueSend(() => this._sendNativeString(payload), size);
-        }
+        this._increaseBufferedAmount(size);
       }
       return;
     }
 
     if (typeof Blob !== "undefined" && data instanceof Blob) {
-      const blob = data;
-      this._assertWithinMaxMessageSize(blob.size);
-      this._enqueueSend(async () => {
-        // A Blob read can outlive its peer. Detach the send queue even if the
-        // read never settles, and check again before handing bytes to native.
-        const buffer = await this._readBlob(blob);
-        if (!buffer || this._readyState === "closed") return true;
-        return this._sendNativeBinary(new Uint8Array(buffer));
-      }, blob.size);
+      const size = data.size;
+      this._assertWithinMaxMessageSize(size);
+      this._enqueueSend(data, size);
       return;
     }
 
     const view = toUint8Array(data);
     const size = view.byteLength;
     this._assertWithinMaxMessageSize(size);
-    if (this._hasPendingSends() || !this._nativeReadyForSend()) {
-      const payload = new Uint8Array(view);
-      this._enqueueSend(() => this._sendNativeBinary(payload), size);
+    if (this._hasPendingSends() || !this._nativeReadyForSend() || !this._sendNativeBinary(view)) {
+      this._enqueueSend(view, size);
     } else {
-      if (this._sendNativeBinary(view)) {
-        this._increaseBufferedAmount(size);
-      } else {
-        const payload = new Uint8Array(view);
-        this._enqueueSend(() => this._sendNativeBinary(payload), size);
-      }
+      this._increaseBufferedAmount(size);
     }
   }
 
@@ -550,14 +541,21 @@ export class RTCDataChannel extends SimpleEventTarget {
     }
   }
 
-  _enqueueSend(operation: SendOperation, size: number): void {
+  _enqueueSend(data: string | Uint8Array | Blob, size: number): void {
+    const cost = size + SEND_MESSAGE_OVERHEAD;
+    const available = this._native.availableSendBytes ?? SYNTHETIC_SEND_CAPACITY;
+    if (!Number.isSafeInteger(size) || size < 0 || cost > available - this._deferredSendCost) {
+      throw makeDOMException("Native send queue is full", "OperationError");
+    }
+    // Take the caller's snapshot only after admission. Native can only drain
+    // while this channel's sends are serialized behind the current operation.
+    const payload = data instanceof Uint8Array ? new Uint8Array(data) : data;
+    this._deferredSendCost += cost;
     this._pendingSendCount += 1;
     this._bufferedAmount += size;
     const run = async () => {
       try {
-        if (this._readyState === "closed") return;
-        await this._waitForNativeSendReady();
-        await this._waitForNativeSendAccepted(operation);
+        await this._sendDeferred(payload, size);
       } catch (error) {
         if (this._readyState === "closed") return;
         this.dispatchEvent(
@@ -591,14 +589,41 @@ export class RTCDataChannel extends SimpleEventTarget {
     }
   }
 
-  async _waitForNativeSendAccepted(operation: SendOperation): Promise<void> {
-    const deadline = Date.now() + DATA_CHANNEL_OPEN_REPAIR_TIMEOUT_MS;
-    while (this._readyState !== "closed" && Date.now() < deadline) {
-      if (await operation()) return;
-      await delay(DATA_CHANNEL_OPEN_REPAIR_INTERVAL_MS);
+  _sendCancelled() {
+    return this._readyState === "closed";
+  }
+
+  async _sendDeferred(payload: string | Uint8Array | Blob, size: number): Promise<void> {
+    try {
+      if (this._sendCancelled()) return;
       await this._waitForNativeSendReady();
+      if (this._sendCancelled()) return;
+      let message: string | Uint8Array;
+      if (typeof payload === "string" || payload instanceof Uint8Array) {
+        message = payload;
+      } else {
+        const buffer = await this._readBlob(payload);
+        if (!buffer) return;
+        message = new Uint8Array(buffer);
+        if (message.byteLength !== size) throw new Error("Blob size changed during read");
+      }
+      const deadline = Date.now() + DATA_CHANNEL_OPEN_REPAIR_TIMEOUT_MS;
+      while (Date.now() < deadline) {
+        if (this._sendCancelled()) return;
+        const sent =
+          typeof message === "string"
+            ? this._sendNativeString(message)
+            : this._sendNativeBinary(message);
+        if (sent) return;
+        await delay(DATA_CHANNEL_OPEN_REPAIR_INTERVAL_MS);
+        await this._waitForNativeSendReady();
+      }
+      throw makeDOMException("RTCDataChannel send was not accepted", "OperationError");
+    } finally {
+      // At handoff native owns the charge. Failure and cancellation also
+      // release it here, before any listener or subsequent send can run.
+      this._deferredSendCost -= size + SEND_MESSAGE_OVERHEAD;
     }
-    throw makeDOMException("RTCDataChannel send was not accepted", "OperationError");
   }
 
   _sendNativeString(data: string): boolean {

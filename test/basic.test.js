@@ -613,6 +613,37 @@ test("peer close cancels pending sends without late errors, sends or low events"
   }
 });
 
+test("deferred admission accounts for native work and recovers on failure and handoff", async (t) => {
+  const peer = new RTCPeerConnection();
+  t.after(() => peer.close());
+  const native = fakeNativeDataChannel();
+  native.availableSendBytes = 65;
+  const sent = [];
+  native.sendBinary = (data) => sent.push(data[0]);
+  const channel = RTCDataChannel._fromNative(peer, native);
+  const failed = new Blob(["x"]);
+  failed.arrayBuffer = async () => {
+    throw new Error("read failed");
+  };
+  const errors = [];
+  channel.onerror = ({ error }) => errors.push([error.errorDetail, channel._deferredSendCost]);
+  channel.send(failed);
+  assert.throws(() => channel.send(""), { name: "OperationError" });
+  await channel._sendTail;
+  assert.deepEqual(errors, [["data-channel-failure", 0]]);
+  native.availableSendBytes = 130;
+  channel.send(new Blob(["A"]));
+  const copy = Uint8Array.of(66);
+  channel.send(copy);
+  copy[0] = 0;
+  assert.throws(() => channel.send(""), { name: "OperationError" });
+  await channel._sendTail;
+  assert.equal(channel._deferredSendCost, 0);
+  channel.send(new Blob(["C"]));
+  await channel._sendTail;
+  assert.deepEqual(sent, [65, 66, 67]);
+});
+
 test("channel close drains mixed sends in order and reports a failed Blob read", async (t) => {
   const peer = new RTCPeerConnection();
   t.after(() => peer.close());
