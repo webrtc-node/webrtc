@@ -790,6 +790,22 @@ test("close resets iceGatheringState to new", () => {
   assert.equal(pc.iceGatheringState, "new");
 });
 
+test("local channels start connecting even when native creation completes synchronously", (t) => {
+  const pc = new RTCPeerConnection();
+  t.after(() => pc.close());
+  pc._createNativeDataChannel = fakeNativeDataChannel;
+  const channel = pc.createDataChannel("late");
+  assert.equal(channel.readyState, "connecting");
+  assert.throws(() => channel.send("early"), { name: "InvalidStateError" });
+
+  let opens = 0;
+  channel.onopen = () => opens++;
+  channel._handleNativeEvent({ type: "open" });
+  assert.equal(channel.readyState, "open");
+  channel._handleNativeEvent({ type: "open" });
+  assert.equal(opens, 1);
+});
+
 test("createDataChannel rejects duplicate negotiated ids until the channel closes", async (t) => {
   const pc = new RTCPeerConnection();
   t.after(() => closeAllAndWait(pc));
