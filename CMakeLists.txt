@@ -32,18 +32,9 @@ endif()
 set(WEBRTC_NODE_STATIC_OPENSSL OFF CACHE BOOL
     "Prefer static OpenSSL libraries when building release prebuilds.")
 
-if(NOT DEFINED CMAKE_JS_INC)
-  message(FATAL_ERROR "This project is intended to be built through cmake-js.")
+if(NOT NODE_API_INCLUDE_DIR OR NOT NODE_ADDON_API_DIR)
+  message(FATAL_ERROR "Use npm run build to configure the Node-API headers.")
 endif()
-
-execute_process(
-  COMMAND node -p "require('node-addon-api').include_dir"
-  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-  OUTPUT_VARIABLE NODE_ADDON_API_DIR
-  OUTPUT_STRIP_TRAILING_WHITESPACE
-)
-string(REPLACE "\"" "" NODE_ADDON_API_DIR "${NODE_ADDON_API_DIR}")
-string(REPLACE "\\" "/" NODE_ADDON_API_DIR "${NODE_ADDON_API_DIR}")
 
 # Released libdatachannel v0.24.9.
 set(LIBDATACHANNEL_PINNED_COMMIT "bdd115e4f8f303591cb8d1932efed4375036a112" CACHE STRING
@@ -135,19 +126,17 @@ target_link_libraries(webrtc_node_certificate PRIVATE
   OpenSSL::Crypto
 )
 
-add_library(${PROJECT_NAME} SHARED
-  src/native/addon.cc
-  ${CMAKE_JS_SRC}
-)
+add_library(${PROJECT_NAME} SHARED src/native/addon.cc)
 
 set_target_properties(${PROJECT_NAME} PROPERTIES
   PREFIX ""
   SUFFIX ".node"
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>"
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE
-  ${CMAKE_JS_INC}
-  ${NODE_ADDON_API_DIR}
+  "${NODE_API_INCLUDE_DIR}"
+  "${NODE_ADDON_API_DIR}"
 )
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE
@@ -158,7 +147,6 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
 )
 
 target_link_libraries(${PROJECT_NAME} PRIVATE
-  ${CMAKE_JS_LIB}
   LibDataChannel::LibDataChannelStatic
   webrtc_node_certificate
 )
@@ -174,8 +162,21 @@ if(UNIX AND NOT APPLE)
 endif()
 
 if(MSVC)
+  # Build the import library from the same Node-API definitions as the headers.
+  set(node_lib "${CMAKE_BINARY_DIR}/node-api.lib")
+  execute_process(
+    COMMAND "${CMAKE_AR}" /NOLOGO "/DEF:${NODE_API_DEF}" "/OUT:${node_lib}"
+            "/MACHINE:${MSVC_CXX_ARCHITECTURE_ID}"
+    COMMAND_ERROR_IS_FATAL ANY
+  )
+  target_sources(${PROJECT_NAME} PRIVATE src/native/win_delay_load.cc)
+  target_link_libraries(${PROJECT_NAME} PRIVATE "${node_lib}" delayimp)
+  target_link_options(${PROJECT_NAME} PRIVATE /DELAYLOAD:NODE.EXE)
   target_compile_options(${PROJECT_NAME} PRIVATE /EHsc /bigobj)
 else()
+  if(APPLE)
+    target_link_options(${PROJECT_NAME} PRIVATE "LINKER:-undefined,dynamic_lookup")
+  endif()
   target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 

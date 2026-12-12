@@ -3,7 +3,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const libc = require("detect-libc");
-const tar = require("tar");
+const { pipeline } = require("node:stream/promises");
+const { createGzip } = require("node:zlib");
+const tar = require("tar-stream");
 const { moduleName, writeChecksumFile } = require("./prebuild-integrity");
 
 const root = path.resolve(__dirname, "..");
@@ -41,16 +43,14 @@ async function main() {
 
   const tuple = [platform, arch, libcTag].filter(Boolean).join("-");
   const artifactDir = path.join(root, "prebuild-artifacts");
-  const stagingDir = path.join(artifactDir, tuple);
   const archiveName = `webrtc-node-${releaseTag}-napi-v8-${tuple}.tar.gz`;
   const archivePath = path.join(artifactDir, archiveName);
 
-  fs.rmSync(stagingDir, { recursive: true, force: true });
-  fs.mkdirSync(stagingDir, { recursive: true });
-  fs.copyFileSync(source, path.join(stagingDir, moduleName));
-
-  await tar.c({ gzip: true, file: archivePath, cwd: stagingDir }, [moduleName]);
-  fs.rmSync(stagingDir, { recursive: true, force: true });
+  fs.mkdirSync(artifactDir, { recursive: true });
+  const pack = tar.pack();
+  pack.entry({ name: moduleName, mode: 0o755, mtime: new Date(0) }, fs.readFileSync(source));
+  pack.finalize();
+  await pipeline(pack, createGzip(), fs.createWriteStream(archivePath));
   const checksumPath = writeChecksumFile(archivePath);
 
   console.log(`Packaged ${path.relative(root, archivePath).replace(/\\/g, "/")}`);

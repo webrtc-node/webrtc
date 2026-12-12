@@ -5,7 +5,9 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const tar = require("tar");
+const { pipeline } = require("node:stream/promises");
+const { createGzip } = require("node:zlib");
+const tar = require("tar-stream");
 const {
   checksumFileContents,
   installArchive,
@@ -39,17 +41,17 @@ function machOBinary(machine) {
   return buffer;
 }
 
-async function archiveFixture(t, binary, extraFiles = {}) {
+async function archiveFixture(t, binary, extraFiles = {}, header = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "webrtc-node-prebuild-test-"));
-  const staging = path.join(root, "staging");
   const archiveName = "webrtc-node-v0.0.0-napi-v8-win32-x64.tar.gz";
   const archivePath = path.join(root, archiveName);
-  fs.mkdirSync(staging);
-  fs.writeFileSync(path.join(staging, moduleName), binary);
+  const pack = tar.pack();
+  pack.entry({ name: moduleName, ...header }, binary);
   for (const [name, contents] of Object.entries(extraFiles)) {
-    fs.writeFileSync(path.join(staging, name), contents);
+    pack.entry({ name }, contents);
   }
-  await tar.c({ gzip: true, file: archivePath, cwd: staging }, fs.readdirSync(staging));
+  pack.finalize();
+  await pipeline(pack, createGzip(), fs.createWriteStream(archivePath));
   const archiveBuffer = fs.readFileSync(archivePath);
   const checksumContents = checksumFileContents(archiveName, sha256(archiveBuffer));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -109,6 +111,21 @@ test("prebuild validator rejects unexpected archive entries", async (t) => {
     }),
     /invalid entry|exactly webrtc_node\.node/,
   );
+});
+
+test("prebuild validator rejects duplicate addons, nested paths and links", async (t) => {
+  const binary = peBinary(0x8664);
+  for (const fixture of [
+    await archiveFixture(t, binary, { [moduleName]: binary }),
+    await archiveFixture(t, binary, {}, { name: `nested/${moduleName}` }),
+    await archiveFixture(t, Buffer.alloc(0), {}, { type: "symlink", linkname: "other" }),
+  ]) {
+    await assert.rejects(
+      validateArchiveFile({ ...fixture, platform: "win32", arch: "x64" }),
+      /invalid entry/,
+    );
+    assert.deepEqual(fs.readdirSync(fixture.root), [fixture.archiveName]);
+  }
 });
 
 test("prebuild validator rejects a wrong-architecture addon", async (t) => {

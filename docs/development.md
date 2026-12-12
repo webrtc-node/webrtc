@@ -12,8 +12,10 @@ npm run build
 ```
 
 `native:check` verifies the pinned `libdatachannel` commit, Node-API usage, and
-thread-safe callback dispatch. The build uses `cmake-js` and links
-`LibDataChannel::LibDataChannelStatic`.
+thread-safe callback dispatch. The build invokes CMake directly with the
+headers and Windows import definitions from `node-api-headers` and links
+`LibDataChannel::LibDataChannelStatic`. Run `npm run clean` when switching
+from an older build that cached a different CMake generator.
 
 The facade is TypeScript in `src/`, compiled to CommonJS in `dist/`, which is
 what the package entry points, tests, and examples load. `npm run build`
