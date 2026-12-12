@@ -32,9 +32,14 @@ well as the native runtime checks.
 These C++ tests cover queue saturation and teardown with a blocked worker; the
 Node tests separately exercise payload conversion and real transport delivery.
 
-If a local `libdatachannel/` checkout exists, CMake verifies it against the
-pinned commit. Otherwise it fetches the pinned upstream commit with
-`FetchContent`.
+For a local Git checkout, `npm run native:check` and CMake verify both the
+pinned libdatachannel commit and the libjuice revision it records. After
+switching libdatachannel revisions, run
+`git -C libdatachannel submodule update --init --recursive` to synchronize
+the nested checkouts. Without a local checkout, CMake fetches the pinned
+source with `FetchContent` and checks the same revisions. Each `npm run build`
+refreshes the dependency pin from source, so pass any intentional
+`--CDLIBDATACHANNEL_PINNED_COMMIT` override on each build.
 
 Windows CI and release builds use pinned vcpkg dependencies. The ARM64 static
 triplet builds OpenSSL C code with `/Od` to avoid an access violation during
