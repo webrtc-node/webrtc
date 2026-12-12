@@ -26,6 +26,23 @@ function shardForTest(file, name, shardCount) {
   return (hash >>> 0) % shardCount;
 }
 
+// These isolated cases dominate the measured shard times. The GC probes each
+// use a ten-second observation window, while a large send/close takes about
+// one second. These relative weights only affect placement, never deadlines.
+function planIsolatedTests(tests, shardCount) {
+  const costly = [];
+  for (const { file, name } of tests) {
+    if (file === "webrtc/RTCDataChannel-GC.html") {
+      costly.push({ key: testIdentity(file, name), weight: 10 });
+    } else if (file.startsWith("webrtc/RTCDataChannel-send-close-")) {
+      costly.push({ key: testIdentity(file, name), weight: 1 });
+    }
+  }
+  const { assignments } = assignWptSpecGroups(costly, shardCount);
+  return (file, name) =>
+    assignments.get(testIdentity(file, name)) ?? shardForTest(file, name, shardCount);
+}
+
 function assignWptSpecGroups(groups, shardCount, initialLoads = []) {
   if (!Array.isArray(groups)) {
     throw new Error("WPT spec groups must be an array");
@@ -140,6 +157,7 @@ function wptSelectionDigest(identities) {
 module.exports = {
   assignWptSpecGroups,
   mergeWptSummaries,
+  planIsolatedTests,
   shardForTest,
   testIdentity,
   validateWptSelectionTotal,

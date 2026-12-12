@@ -9,6 +9,7 @@ const test = require("node:test");
 const {
   assignWptSpecGroups,
   mergeWptSummaries,
+  planIsolatedTests,
   shardForTest,
   validateWptSelectionTotal,
   wptSelectionDigest,
@@ -174,6 +175,99 @@ function runShardedFixture(mode) {
   }
 }
 
+function runWorkerFixture(t, script, selectors = ["webrtc/fixture.html"]) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wpt-worker-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const child of ["common", "resources", "webrtc"]) fs.mkdirSync(path.join(dir, child));
+  fs.writeFileSync(path.join(dir, "resources", "testharness.js"), "");
+  fs.writeFileSync(path.join(dir, "common", "gc.js"), "");
+  fs.writeFileSync(path.join(dir, "webrtc", "fixture.html"), `<script>${script}</script>`);
+  const file = path.join(dir, "results.json");
+  const child = spawnSync(
+    process.execPath,
+    ["scripts/run-wpt-sharded.js", "--shards=3", ...selectors],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        WPT_DIR: dir,
+        WPT_RESULTS: file,
+        WPT_WORKER_RETRIES: "0",
+        WPT_CLEANUP_DELAY_MS: "0",
+      },
+      encoding: "utf8",
+      timeout: 20000,
+      windowsHide: true,
+    },
+  );
+  assert.equal(child.error, undefined);
+  return {
+    child,
+    file,
+    summary: fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null,
+  };
+}
+
+test("shards await asynchronous cleanup and keep dependent tests together", (t) => {
+  const { child, summary } = runWorkerFixture(
+    t,
+    `
+    let cleaned = false;
+    test(t => t.add_cleanup(() => new Promise(resolve => setTimeout(() => {
+      cleaned = true;
+      resolve();
+    }, 25))), "register cleanup");
+    test(() => assert_true(cleaned), "observe cleanup");
+  `,
+  );
+  assert.equal(child.status, 0, child.stdout + child.stderr);
+  assert.equal(summary.pass, 2);
+  assert.deepEqual(summary.shards.map((s) => s.total).sort(), [0, 0, 2]);
+  assert.ok(Number.isInteger(summary.discoveryMs));
+  assert.ok(summary.shards.every((s) => Number.isInteger(s.durationMs)));
+});
+
+test("cleanup failures reach the report even with an incomplete selection", (t) => {
+  const { child, file, summary } = runWorkerFixture(
+    t,
+    `
+    test(t => t.add_cleanup(async () => { throw new Error("fixture failure"); }), "cleanup");
+  `,
+  );
+  assert.equal(child.status, 1);
+  assert.equal(summary.fail, 1);
+  assert.match(summary.results[0].message, /cleanup failed: fixture failure/);
+  const output = path.join(path.dirname(file), "report.md");
+  const report = spawnSync(
+    process.execPath,
+    ["scripts/write-wpt-report.js", "--results", file, "--output", output, "--smoke"],
+    {
+      cwd: root,
+      env: { ...process.env, WPT_REPORT_STEP_SUMMARY: "0" },
+      encoding: "utf8",
+      windowsHide: true,
+    },
+  );
+  assert.equal(report.status, 1);
+  const markdown = fs.readFileSync(output, "utf8");
+  assert.match(markdown, /Incomplete or unexpected selection/);
+  assert.match(markdown, /Shard timings/);
+  assert.match(markdown, /fixture failure/);
+});
+
+test("one matching selector cannot hide an unknown exact subtest", (t) => {
+  const { child } = runWorkerFixture(t, 'test(() => {}, "valid#name");', [
+    "webrtc/fixture.html#valid#name",
+    "webrtc/fixture.html#unknown",
+  ]);
+  assert.equal(child.status, 1);
+  assert.match(child.stdout + child.stderr, /Unknown WPT subtest webrtc\/fixture.html#unknown/);
+  assert.doesNotMatch(
+    child.stdout + child.stderr,
+    /Unknown WPT subtest webrtc\/fixture.html#valid/,
+  );
+});
+
 test("WPT shard assignment is deterministic and exhaustive", () => {
   const shardCount = 3;
   const assignments = Array.from({ length: shardCount }, () => 0);
@@ -193,6 +287,19 @@ test("WPT shard assignment is deterministic and exhaustive", () => {
     620,
   );
   assert.ok(Math.max(...assignments) - Math.min(...assignments) < 40);
+});
+
+test("isolated send-close cases avoid shards occupied by the long GC probes", () => {
+  const gc = ["control", "live"].map((name) => ({ file: "webrtc/RTCDataChannel-GC.html", name }));
+  const sends = Array.from({ length: 6 }, (_, index) => ({
+    file: `webrtc/RTCDataChannel-send-close-${index}.window.js`,
+    name: "send",
+  }));
+  const plan = planIsolatedTests([...sends, ...gc], 3);
+  const occupied = new Set(gc.map(({ file, name }) => plan(file, name)));
+  assert.equal(occupied.size, 2);
+  for (const { file, name } of sends) assert.equal(occupied.has(plan(file, name)), false);
+  assert.equal(plan("other", "test"), shardForTest("other", "test", 3));
 });
 
 test("WPT spec groups stay intact and are assigned by weight", () => {

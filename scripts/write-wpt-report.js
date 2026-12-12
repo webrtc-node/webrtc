@@ -33,11 +33,13 @@ if (!fs.existsSync(manifestPath)) fail(`${manifestPath} does not exist`);
 
 const results = JSON.parse(fs.readFileSync(resultsPath, "utf8"));
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-const expectedTotal = process.env.WPT_EXPECTED_TOTAL
-  ? Number(process.env.WPT_EXPECTED_TOTAL)
-  : expectedTotalIndex === -1
-    ? (manifest.expectedSelectedSubtests ?? null)
-    : Number(args[expectedTotalIndex + 1]);
+const expectedTotal = args.includes("--smoke")
+  ? manifest.smokeTests.length
+  : process.env.WPT_EXPECTED_TOTAL
+    ? Number(process.env.WPT_EXPECTED_TOTAL)
+    : expectedTotalIndex === -1
+      ? (manifest.expectedSelectedSubtests ?? null)
+      : Number(args[expectedTotalIndex + 1]);
 
 if (!Array.isArray(results.results)) fail(`${resultsPath} is not a WPT result artifact`);
 if (!Number.isInteger(results.total)) fail("WPT result total is missing");
@@ -47,9 +49,6 @@ if (results.results.length !== results.total) {
 if (expectedTotal !== null) {
   if (!Number.isInteger(expectedTotal) || expectedTotal < 1) {
     fail("expected total must be a positive integer");
-  }
-  if (results.total !== expectedTotal) {
-    fail(`result total ${results.total} does not match expected total ${expectedTotal}`);
   }
 }
 
@@ -79,6 +78,24 @@ lines.push(`| Retried subtests | ${retried.length} |`);
 lines.push(`| Result files | ${files.size} |`);
 lines.push(`| Expected subtests | ${expectedTotal ?? "n/a"} |`);
 lines.push("");
+if (expectedTotal !== null && results.total !== expectedTotal) {
+  lines.push("**Incomplete or unexpected selection. Check the runner and result artifacts.**", "");
+  process.exitCode = 1;
+}
+if (results.shards) {
+  lines.push("## Shard timings", "");
+  lines.push(`Discovery took ${results.discoveryMs} ms.`, "");
+  lines.push(
+    "| Shard | Tests | Passed | Failed | Time (ms) |",
+    "| ---: | ---: | ---: | ---: | ---: |",
+  );
+  for (const [index, shard] of results.shards.entries()) {
+    lines.push(
+      `| ${index + 1} | ${shard.total} | ${shard.pass} | ${shard.fail} | ${shard.durationMs} |`,
+    );
+  }
+  lines.push("");
+}
 lines.push("## Pins");
 lines.push("");
 lines.push("| Dependency | Commit |");
