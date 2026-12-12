@@ -316,6 +316,34 @@ test("standard setLocalDescription remains unchanged without extensions", async 
   assert.equal(peerConnection.signalingState, "have-local-offer");
 });
 
+if (process.platform === "darwin") {
+  test("macOS ICE binds in the address family used for host candidates", async (t) => {
+    const { execFileSync } = require("node:child_process");
+    const { networkInterfaces } = require("node:os");
+    const peer = new RTCPeerConnection({ iceServers: [] });
+    t.after(() => peer.close());
+    peer.createDataChannel("ice-bind");
+    await peer.setLocalDescription();
+    await waitForIceGatheringComplete(peer);
+    const candidates = [
+      ...peer.localDescription.sdp.matchAll(/^a=candidate:\S+ \d+ udp \d+ (\S+) (\d+) typ host/gim),
+    ];
+    assert.ok(candidates.length > 0);
+    const hasIPv6 = Object.values(networkInterfaces())
+      .flat()
+      .some(
+        (entry) => entry.family === "IPv6" && !entry.internal && !/^fe[89ab]/i.test(entry.address),
+      );
+    // Check our actual socket, without relying on a random port collision.
+    const fields = execFileSync(
+      "/usr/sbin/lsof",
+      ["-nP", "-a", "-p", String(process.pid), `-iUDP:${candidates[0][2]}`, "-Ft"],
+      { encoding: "utf8" },
+    );
+    assert.ok(fields.split("\n").includes(hasIPv6 ? "tIPv6" : "tIPv4"), fields);
+  });
+}
+
 test("enableIceUdpMux gathers on the listener port", async (t) => {
   // A free loopback port can already be in use on another interface.
   const port = await unusedUdpPort("0.0.0.0");

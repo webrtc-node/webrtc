@@ -1,6 +1,12 @@
 #include <napi.h>
 #include <rtc/rtc.hpp>
 
+#ifdef __APPLE__
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#endif
+
 #include "certificate.hpp"
 #include "certificate_pool.hpp"
 #include "send_queue.hpp"
@@ -1226,6 +1232,34 @@ void AppendIceServer(rtc::Configuration &config, const Napi::Object &server,
 	config.iceServers.push_back(std::move(iceServer));
 }
 
+#ifdef __APPLE__
+// Darwin may assign a dual-stack socket an ephemeral port already occupied by
+// an IPv4 listener. That listener then receives the peer's IPv4 STUN packets.
+// Match libjuice's host interface filtering before choosing an IPv4-only bind.
+bool HasOnlyIPv4HostAddresses() {
+	struct ifaddrs *interfaces = nullptr;
+	if (getifaddrs(&interfaces) != 0)
+		return false;
+	std::unique_ptr<struct ifaddrs, decltype(&freeifaddrs)> owner(interfaces, freeifaddrs);
+	bool hasIPv4 = false;
+	for (auto *entry = interfaces; entry; entry = entry->ifa_next) {
+		const auto *address = entry->ifa_addr;
+		if (!address || !(entry->ifa_flags & IFF_UP) || (entry->ifa_flags & IFF_LOOPBACK))
+			continue;
+		if (address->sa_family == AF_INET6) {
+			const auto &ip = reinterpret_cast<const sockaddr_in6 *>(address)->sin6_addr;
+			if (!IN6_IS_ADDR_LINKLOCAL(&ip) && !IN6_IS_ADDR_LOOPBACK(&ip))
+				return false;
+		} else if (address->sa_family == AF_INET) {
+			const auto ip = ntohl(reinterpret_cast<const sockaddr_in *>(address)->sin_addr.s_addr);
+			if (ip != INADDR_ANY && (ip >> 24) != 127 && (ip >> 16) != 0xa9fe)
+				hasIPv4 = true;
+		}
+	}
+	return hasIPv4;
+}
+#endif
+
 rtc::Configuration ParseConfiguration(const Napi::CallbackInfo &info) {
 	rtc::Configuration config;
 	config.disableAutoNegotiation = true;
@@ -1248,6 +1282,10 @@ rtc::Configuration ParseConfiguration(const Napi::CallbackInfo &info) {
 			config.portRangeEnd = *port;
 		}
 	}
+#ifdef __APPLE__
+	if (!config.enableIceUdpMux && HasOnlyIPv4HostAddresses())
+		config.bindAddress = "0.0.0.0";
+#endif
 	if (input.Has("disableFingerprintVerification") &&
 	    input.Get("disableFingerprintVerification").IsBoolean())
 		config.disableFingerprintVerification =

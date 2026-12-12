@@ -16,6 +16,13 @@ The native ICE UDP mux wrapper follows the same rule and unregisters its
 callback before releasing the dispatcher. Environment cleanup closes remaining
 listeners before libdatachannel global cleanup.
 
+On macOS an ephemeral dual-stack UDP socket can share a port with an IPv4
+listener that receives its incoming STUN packets. When the Mac has only
+IPv4 host addresses eligible for ICE, ordinary peers bind to the IPv4
+wildcard so the kernel excludes occupied IPv4 ports. Peers with usable IPv6
+addresses keep the default dual-stack bind. UDP mux listeners retain their
+own binding policy.
+
 Each Node environment owns its constructor references, peers, and UDP mux
 listeners. Worker shutdown closes only that environment's resources; global
 libdatachannel cleanup waits until the last environment exits. The typed
