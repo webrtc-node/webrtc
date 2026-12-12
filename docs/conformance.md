@@ -9,7 +9,7 @@ This project targets the WebRTC data-channel profile exposed through
 The current selected suite contains **620 expected-passing WPT subtests**. CI
 validates this suite on Linux, macOS, and Windows across Node 20, 22, 24, and 26 in
 the Conformance workflow. Ordinary push and pull-request CI runs a faster WPT
-smoke check.
+smoke check. The manifest lists the smoke cases in `smokeTests`.
 
 ## Selected Scope
 
@@ -65,8 +65,10 @@ manually, weekly, and on version tags. Use focused targets and smoke checks for
 local validation. Full local runs require an explicit request.
 
 Each OS/Node job runs three shards and merges their results. Files that share
-setup run in one process. `wpt:check:strict` requires all selected subtests to
-pass without worker retries.
+setup run in one process. Both `wpt:check:strict` and `wpt:smoke:check` require
+each expected file, query variant and subtest name to appear exactly once
+and pass without worker retries. Result order can vary. For focused runs,
+use `npm run wpt:check -- --expected-total N` with the expected count.
 
 For runner-specific debugging, set `selector` to a file or `file#subtest` and
 choose the runner, Node version, and number of attempts. The job stops at the

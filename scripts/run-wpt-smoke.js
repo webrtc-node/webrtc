@@ -4,12 +4,9 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const root = path.resolve(__dirname, "..");
-const selectors = [
-  "webrtc/RTCPeerConnection-createOffer.html#createOffer() returns RTCSessionDescriptionInit",
-  "webrtc/RTCDataChannel-send.html#Datachannel should be able to send simple string and receive as string",
-  "webrtc/RTCDataChannel-close.html#Repeated open/send/echo/close datachannel works",
-  "webrtc/RTCPeerConnection-iceGatheringState.html?interop-2026#connection with one data channel should eventually have connected connection state",
-];
+const { smokeTests } = require("../wpt-manifest.json");
+if (!smokeTests.length) throw new Error("WPT smoke selection is empty");
+const selectors = smokeTests.map(({ file, name }) => `${file}#${name}`);
 
 const result = spawnSync(
   process.execPath,
