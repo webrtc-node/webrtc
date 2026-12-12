@@ -68,8 +68,7 @@ jobs:
     env:
       WPT_TEST_TIMEOUT_MS: 180000
       WPT_WORKER_TIMEOUT_MS: 600000
-      WPT_WORKER_DELAY_MS: 2000
-      WPT_CLEANUP_DELAY_MS: 3000
+      WPT_WORKER_RETRIES: 0
 
     steps:
       - uses: actions/checkout@v7
@@ -85,19 +84,23 @@ jobs:
 
       - run: npm run native:check
 
+      - uses: ./.github/actions/setup-windows-compiler
+        if: runner.os == 'Windows'
+
       - run: npm run build
 
       - run: npm test
+
+      - name: Report compiler cache statistics
+        if: runner.os == 'Windows'
+        run: sccache --stop-server
 
       - run: npm run api:check
 
       - run: npm run types:check
 
-      - run: npm run wpt:ensure
-
-      - run: npm run wpt:selection:check
-
-      - run: npm run wpt:test:sharded -- --shards=3
+      - name: Verify WPT selection and run three shards
+        run: npm run wpt:test:sharded -- --shards=3
 
       - run: npm run wpt:check:strict
 

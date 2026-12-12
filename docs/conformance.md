@@ -64,8 +64,17 @@ Run the full selected suite in the
 manually, weekly, and on version tags. Use focused targets and smoke checks for
 local validation. Full local runs require an explicit request.
 
-Each OS/Node job runs three shards and merges their results. Files that share
-setup run in one process. Both `wpt:check:strict` and `wpt:smoke:check` require
+Each OS/Node job discovers tests once, verifies the selected identities against
+the manifest and shares that temporary list across three shards. Files that
+share setup run in one process. Isolated subtests keep separate workers.
+The report includes discovery time and each shard's count and elapsed time.
+
+The harness awaits asynchronous cleanup callbacks and yields to the event loop
+after closing peers and requesting garbage collection. For diagnostics,
+`WPT_CLEANUP_DELAY_MS` and `WPT_WORKER_DELAY_MS` can add settling time.
+Both default to zero. Test and worker deadlines are independent of these delays.
+
+Both `wpt:check:strict` and `wpt:smoke:check` require
 each expected file, query variant and subtest name to appear exactly once
 and pass without worker retries. Result order can vary. For focused runs,
 use `npm run wpt:check -- --expected-total N` with the expected count.
