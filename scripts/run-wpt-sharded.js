@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const { mergeWptSummaries, validateWptSelectionTotal } = require("./wpt-sharding");
 
 const root = path.resolve(__dirname, "..");
@@ -41,12 +41,34 @@ function tempResultsPath(index) {
   return path.join(os.tmpdir(), `webrtc-node-wpt-shard-${index}-${unique}.json`);
 }
 
-function runShard(index, resultsPath) {
+function discoverOnce(plan, listing) {
+  const full = selectors.length === 0;
+  const args = full ? [path.join(__dirname, "check-wpt-selection.js")] : [runnerPath, ...selectors];
+  const child = spawnSync(process.execPath, args, {
+    cwd: root,
+    env: {
+      ...process.env,
+      WPT_SHARD_PLAN: plan,
+      WPT_IN_PROCESS: "0",
+      WPT_LIST_TESTS: "1",
+      WPT_WORKER_RESULTS: listing,
+    },
+    stdio: "inherit",
+  });
+  if (child.error) throw child.error;
+  if (child.status !== 0 || child.signal || !fs.existsSync(plan)) {
+    throw new Error(`WPT discovery failed (${child.signal ?? child.status})`);
+  }
+}
+
+function runShard(index, resultsPath, plan) {
   return new Promise((resolve) => {
+    const started = performance.now();
     const child = spawn(process.execPath, ["--expose-gc", runnerPath, ...selectors], {
       cwd: root,
       env: {
         ...process.env,
+        ...(plan && { WPT_SHARD_PLAN: plan, WPT_IN_PROCESS: "0" }),
         WPT_LOG_PREFIX: `[shard ${index + 1}/${shardCount}] `,
         WPT_SHARD_COUNT: String(shardCount),
         WPT_SHARD_INDEX: String(index),
@@ -55,8 +77,11 @@ function runShard(index, resultsPath) {
       stdio: "inherit",
     });
 
-    child.on("error", (error) => resolve({ index, error, code: null, signal: null }));
-    child.on("exit", (code, signal) => resolve({ index, error: null, code, signal }));
+    function finish(code, signal, error) {
+      resolve({ index, error, code, signal, durationMs: Math.round(performance.now() - started) });
+    }
+    child.on("error", (error) => finish(null, null, error));
+    child.on("exit", finish);
   });
 }
 
@@ -121,16 +146,27 @@ function readShardSummary(resultsPath, outcome) {
 
 async function main() {
   const resultPaths = Array.from({ length: shardCount }, (_, index) => tempResultsPath(index));
+  const plan = process.env.WPT_SHARD_RUNNER ? null : tempResultsPath("plan");
+  const listing = tempResultsPath("list");
 
   try {
+    const started = performance.now();
+    if (plan) discoverOnce(plan, listing);
+    const discoveryMs = Math.round(performance.now() - started);
     const outcomes = await Promise.all(
-      resultPaths.map((resultsPath, index) => runShard(index, resultsPath)),
+      resultPaths.map((resultsPath, index) => runShard(index, resultsPath, plan)),
     );
     let summary;
     try {
-      summary = mergeWptSummaries(
-        resultPaths.map((resultsPath, index) => readShardSummary(resultsPath, outcomes[index])),
-      );
+      const shards = resultPaths.map((file, index) => readShardSummary(file, outcomes[index]));
+      summary = mergeWptSummaries(shards);
+      summary.discoveryMs = discoveryMs;
+      summary.shards = shards.map(({ total, pass, fail }, index) => ({
+        total,
+        pass,
+        fail,
+        durationMs: outcomes[index].durationMs,
+      }));
     } catch (error) {
       summary = {
         total: 1,
@@ -159,7 +195,7 @@ async function main() {
       process.exitCode = 1;
     }
   } finally {
-    for (const resultsPath of resultPaths) {
+    for (const resultsPath of [...resultPaths, plan, listing].filter(Boolean)) {
       fs.rmSync(resultsPath, { force: true });
     }
   }

@@ -13,8 +13,7 @@ const expectedTotal = manifest.expectedSelectedSubtests;
 const expectedDigest = manifest.selectedSubtestsSha256;
 
 function fail(message) {
-  console.error(`WPT selection check failed: ${message}`);
-  process.exit(1);
+  throw new Error(`WPT selection check failed: ${message}`);
 }
 
 if (!Number.isInteger(expectedTotal) || expectedTotal < 1) {

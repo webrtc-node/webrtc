@@ -47,9 +47,9 @@ Each job runs `vcpkg install` to restore compatible packages into its own
 installation directory. When updating the vcpkg baseline, check that a second
 job with the same plan restores OpenSSL without recompiling it.
 
-The Windows CI matrix uses Ninja Multi-Config with MSVC and a separate
+The Windows CI and full Conformance matrices use Ninja Multi-Config with MSVC and a separate
 sccache directory for compiled objects. Each Node version configures, builds
-and tests its own addon. The default Windows build, Conformance and Release
+and tests its own addon. The default Windows build, focused diagnostics and Release
 continue to use the Visual Studio generator. To try Ninja locally, use an
 MSVC developer shell targeting the requested architecture, a clean `build/`
 directory and `CMAKE_GENERATOR=Ninja Multi-Config`. The compiler cache is

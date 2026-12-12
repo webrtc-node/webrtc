@@ -12,9 +12,9 @@ const workerSpecFile = process.env.WPT_WORKER_SPEC_FILE;
 const workerResultsFile = process.env.WPT_WORKER_RESULTS;
 const isWorker = Boolean(workerSpecFile);
 const runInProcess = isWorker || process.env.WPT_IN_PROCESS === "1";
-const cleanupDelayMs = Number(process.env.WPT_CLEANUP_DELAY_MS || 1000);
+const cleanupDelayMs = Number(process.env.WPT_CLEANUP_DELAY_MS || 0);
 const testTimeoutMs = Number(process.env.WPT_TEST_TIMEOUT_MS || 120000);
-const workerDelayMs = Number(process.env.WPT_WORKER_DELAY_MS || 200);
+const workerDelayMs = Number(process.env.WPT_WORKER_DELAY_MS || 0);
 const workerRetries = Math.max(0, Number(process.env.WPT_WORKER_RETRIES || 0));
 const workerTimeoutMs = Number(process.env.WPT_WORKER_TIMEOUT_MS || 300000);
 const listTestsOnly = process.env.WPT_LIST_TESTS === "1";
@@ -30,9 +30,14 @@ if (!Number.isInteger(shardIndex) || shardIndex < 0 || shardIndex >= shardCount)
   throw new Error("WPT_SHARD_INDEX must identify an existing shard");
 }
 
-if (!isWorker) ensureWpt({ quiet: true });
+const shardPlan = process.env.WPT_SHARD_PLAN;
+if (!isWorker && (!shardPlan || listTestsOnly)) ensureWpt({ quiet: true });
 
-const { assignWptSpecGroups, shardForTest, validateWptSelectionTotal } = require("./wpt-sharding");
+const {
+  assignWptSpecGroups,
+  planIsolatedTests,
+  validateWptSelectionTotal,
+} = require("./wpt-sharding");
 
 const perTestIsolatedFiles = new Set([
   "webrtc/RTCPeerConnection-createDataChannel.html",
@@ -396,7 +401,10 @@ const results = [];
 let streamedResults = false;
 
 function parseSpec(value) {
-  const [fileAndSearch, filter] = value.split("#", 2);
+  const separator = value.indexOf("#");
+  const fileAndSearch = separator < 0 ? value : value.slice(0, separator);
+  const filter = separator < 0 ? undefined : value.slice(separator + 1);
+  if (filter === "") throw new Error("Expected a subtest name after #");
   const queryIndex = fileAndSearch.indexOf("?");
   const file = queryIndex === -1 ? fileAndSearch : fileAndSearch.slice(0, queryIndex);
   const search = queryIndex === -1 ? undefined : fileAndSearch.slice(queryIndex);
@@ -616,11 +624,16 @@ async function runFile(spec) {
   }
 
   async function cleanupAfterTest(cleanups) {
+    const result = results.at(-1);
     for (const cleanup of cleanups.splice(0).reverse()) {
       try {
-        cleanup();
-      } catch {
-        // Keep focused WPT cleanup best-effort.
+        const pending = cleanup();
+        if (pending?.then) await withTimeout(pending, testTimeoutMs, "test cleanup");
+      } catch (error) {
+        result.status = "FAIL";
+        result.message = [result.message, `cleanup failed: ${error?.message ?? error}`]
+          .filter(Boolean)
+          .join("\n");
       }
     }
     for (const pc of Array.from(trackedPeerConnections)) {
@@ -893,6 +906,9 @@ async function runFile(spec) {
   for (const script of extractScripts(relativePath)) {
     vm.runInContext(script.code, context, { filename: script.filename });
   }
+  for (const name of spec.includeExact || []) {
+    if (!selectedTests.includes(name)) throw new Error(`Unknown WPT subtest ${resultPath}#${name}`);
+  }
   if (listTestsOnly) return selectedTests;
   for (const run of pending) {
     await run();
@@ -991,11 +1007,11 @@ async function runIsolated(specsToRun) {
           },
           `${index}-${testIndex}`,
         );
-        await delay(workerDelayMs);
+        if (workerDelayMs) await delay(workerDelayMs);
       }
     } else {
       runSpecWorker(spec, String(index));
-      await delay(workerDelayMs);
+      if (workerDelayMs) await delay(workerDelayMs);
     }
   }
 }
@@ -1005,13 +1021,25 @@ async function runSharded(specsToRun) {
     WPT_SHARD_COUNT: "1",
     WPT_SHARD_INDEX: "0",
   };
-  const discoveries = specsToRun.map((spec, index) => ({
-    spec,
-    index,
-    ...discoverSpecTests(spec, index, unshardedEnv),
-  }));
+  const groups = shardPlan ? JSON.parse(fs.readFileSync(shardPlan, "utf8")) : null;
+  if (groups && groups.length !== specsToRun.length)
+    throw new Error("WPT shard plan length mismatch");
+  const discoveries = specsToRun.map((spec, index) => {
+    if (!groups) return { spec, index, ...discoverSpecTests(spec, index, unshardedEnv) };
+    const group = groups[index];
+    if (group.key !== specGroupKey(spec, index) || !Array.isArray(group.tests)) {
+      throw new Error(`Invalid WPT shard plan for ${spec.file}`);
+    }
+    return { spec, index, tests: group.tests };
+  });
   const initialLoads = Array.from({ length: shardCount }, () => 0);
   const specGroups = [];
+  const isolatedTests = discoveries
+    .filter(({ spec }) => perTestIsolatedFiles.has(spec.file))
+    .flatMap(({ spec, tests }) =>
+      tests.map((name) => ({ file: `${spec.file}${spec.search || ""}`, name })),
+    );
+  const isolatedShard = planIsolatedTests(isolatedTests, shardCount);
 
   for (const discovery of discoveries) {
     if (discovery.failure) {
@@ -1020,9 +1048,8 @@ async function runSharded(specsToRun) {
     }
     if (perTestIsolatedFiles.has(discovery.spec.file)) {
       for (const name of discovery.tests) {
-        initialLoads[
-          shardForTest(`${discovery.spec.file}${discovery.spec.search || ""}`, name, shardCount)
-        ] += 1;
+        initialLoads[isolatedShard(`${discovery.spec.file}${discovery.spec.search || ""}`, name)] +=
+          1;
       }
       continue;
     }
@@ -1038,7 +1065,7 @@ async function runSharded(specsToRun) {
     if (perTestIsolatedFiles.has(discovery.spec.file)) {
       const selectedTests = discovery.tests.filter(
         (name) =>
-          shardForTest(`${discovery.spec.file}${discovery.spec.search || ""}`, name, shardCount) ===
+          isolatedShard(`${discovery.spec.file}${discovery.spec.search || ""}`, name) ===
           shardIndex,
       );
       for (let testIndex = 0; testIndex < selectedTests.length; ++testIndex) {
@@ -1051,13 +1078,13 @@ async function runSharded(specsToRun) {
           `${discovery.index}-${testIndex}`,
           unshardedEnv,
         );
-        await delay(workerDelayMs);
+        if (workerDelayMs) await delay(workerDelayMs);
       }
       continue;
     }
     if (assignments.get(specGroupKey(discovery.spec, discovery.index)) !== shardIndex) continue;
     runSpecWorker(discovery.spec, String(discovery.index), unshardedEnv);
-    await delay(workerDelayMs);
+    if (workerDelayMs) await delay(workerDelayMs);
   }
 }
 
@@ -1067,11 +1094,14 @@ function specGroupKey(spec, index) {
 
 function listIsolatedTests(specsToRun) {
   const tests = [];
+  const groups = [];
   for (let index = 0; index < specsToRun.length; ++index) {
     const spec = specsToRun[index];
     const names = runListWorker(spec, index);
+    groups.push({ key: specGroupKey(spec, index), tests: names });
     tests.push(...formatListedTests(spec, names));
   }
+  if (shardPlan && !results.length) fs.writeFileSync(shardPlan, JSON.stringify(groups));
   return tests;
 }
 
@@ -1093,7 +1123,14 @@ function discoverSpecTests(spec, index, extraEnv = {}) {
     ...extraEnv,
     WPT_LIST_TESTS: "1",
   });
-  if (outcome.payload?.tests) return { tests: outcome.payload.tests, failure: null };
+  if (
+    outcome.child.status === 0 &&
+    !outcome.child.error &&
+    !outcome.child.signal &&
+    Array.isArray(outcome.payload?.tests)
+  ) {
+    return { tests: outcome.payload.tests, failure: null };
+  }
   const resultPath = `${spec.file}${spec.search || ""}`;
   const output = [outcome.child.stderr, outcome.child.stdout].filter(Boolean).join("\n").trim();
   return {
@@ -1105,7 +1142,9 @@ function discoverSpecTests(spec, index, extraEnv = {}) {
       message:
         output ||
         outcome.child.error?.message ||
-        `worker exited with status ${outcome.child.status}`,
+        (outcome.child.signal
+          ? `worker terminated by ${outcome.child.signal}`
+          : `worker exited with status ${outcome.child.status}`),
     },
   };
 }
@@ -1297,8 +1336,9 @@ function writeSummary({ quiet = false } = {}) {
   }
 
   if (listTestsOnly) {
-    writeTestList(listIsolatedTests(specs));
+    const tests = listIsolatedTests(specs);
     if (results.length) writeSummary();
+    else writeTestList(tests);
     return;
   }
 

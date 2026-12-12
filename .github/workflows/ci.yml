@@ -187,8 +187,7 @@ jobs:
     env:
       WPT_TEST_TIMEOUT_MS: 180000
       WPT_WORKER_TIMEOUT_MS: 600000
-      WPT_WORKER_DELAY_MS: 2000
-      WPT_CLEANUP_DELAY_MS: 3000
+      WPT_WORKER_RETRIES: 0
 
     steps:
       - uses: actions/checkout@v7
@@ -218,7 +217,7 @@ jobs:
 
       - run: npm run wpt:smoke:check
 
-      - run: npm run wpt:report -- --output wpt-report.md --expected-total 4
+      - run: npm run wpt:report -- --output wpt-report.md --smoke
         if: always() && hashFiles('wpt-results.json') != ''
 
       - uses: actions/upload-artifact@v7
