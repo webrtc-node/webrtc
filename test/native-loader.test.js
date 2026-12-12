@@ -11,11 +11,30 @@ const root = path.resolve(__dirname, "..");
 const { version } = require("../package.json");
 const builtAddon = path.join(root, "build", "Release", "webrtc_node.node");
 
+function removeLayout(project, addons) {
+  if (process.platform === "win32") {
+    // A reader can keep an unlinked .node file pending deletion on Windows.
+    // Move each copy beside the temporary tree so its parents can be removed.
+    for (const [index, addon] of addons.entries()) {
+      const detached = `${project}-${index}.node`;
+      fs.renameSync(addon, detached);
+      fs.unlinkSync(detached);
+    }
+  }
+  fs.rmSync(project, { recursive: true, force: true });
+}
+
 // Lays out node_modules as a package manager would after installing the main
 // package and, optionally, its platform package.
 function installedLayout(t, platformVersion) {
   const project = fs.mkdtempSync(path.join(root, "build", "loader-test-"));
-  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const addons = [];
+  t.after(() => removeLayout(project, addons));
+  function copyAddon(directory) {
+    const file = path.join(directory, "webrtc_node.node");
+    fs.copyFileSync(builtAddon, file);
+    addons.push(file);
+  }
   const main = path.join(project, "node_modules", "@webrtc-node", "webrtc");
   const compiled = path.join("dist", "native");
   fs.mkdirSync(path.join(main, compiled), { recursive: true });
@@ -30,13 +49,13 @@ function installedLayout(t, platformVersion) {
   if (platformVersion) {
     const platform = path.join(project, "node_modules", ...name.split("/"));
     fs.mkdirSync(platform, { recursive: true });
-    fs.copyFileSync(builtAddon, path.join(platform, "webrtc_node.node"));
+    copyAddon(platform);
     fs.writeFileSync(
       path.join(platform, "package.json"),
       JSON.stringify({ name, version: platformVersion }),
     );
   }
-  return { main, loader: path.join(main, "dist", "native", "load.js"), name };
+  return { main, loader: path.join(main, "dist", "native", "load.js"), name, copyAddon };
 }
 
 function load(loader, override = "") {
@@ -69,14 +88,29 @@ test("the loader rejects a platform package with a different version", (t) => {
 });
 
 test("an override or local build takes precedence over a stale platform package", (t) => {
-  const { main, loader } = installedLayout(t, "0.0.0-mismatch");
+  const { main, loader, copyAddon } = installedLayout(t, "0.0.0-mismatch");
   const overridden = load(loader, builtAddon);
   assert.equal(overridden.status, 0, overridden.stderr);
   const release = path.join(main, "build", "Release");
   fs.mkdirSync(release, { recursive: true });
-  fs.copyFileSync(builtAddon, path.join(release, "webrtc_node.node"));
+  copyAddon(release);
   const local = load(loader);
   assert.equal(local.status, 0, local.stderr);
+});
+
+test("loader fixture cleanup removes the layout with an addon reader still open", () => {
+  const project = fs.mkdtempSync(path.join(root, "build", "loader-test-"));
+  const file = path.join(project, "webrtc_node.node");
+  fs.writeFileSync(file, "fixture");
+  const reader = fs.openSync(file, "r");
+  try {
+    removeLayout(project, [file]);
+    assert.equal(fs.existsSync(project), false);
+    assert.equal(fs.readFileSync(reader, "utf8"), "fixture");
+  } finally {
+    fs.closeSync(reader);
+  }
+  assert.equal(fs.existsSync(`${project}-0.node`), false);
 });
 
 test("a missing platform package names the optional dependency to install", (t) => {
