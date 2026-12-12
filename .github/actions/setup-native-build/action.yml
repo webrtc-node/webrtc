@@ -80,47 +80,43 @@ runs:
           throw "Failed to bootstrap vcpkg"
         }
 
-        $toolsetVersion = $null
-        $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-        if (Test-Path $vswhere) {
-          $visualStudioRoot = & $vswhere `
-            -latest `
-            -products * `
-            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
-            -property installationPath
-          if ($visualStudioRoot) {
-            $toolsetVersionFile = Join-Path $visualStudioRoot "VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt"
-            if (Test-Path $toolsetVersionFile) {
-              $toolsetVersion = (Get-Content $toolsetVersionFile -Raw).Trim()
-            }
-          }
-        }
-        if (-not $toolsetVersion) {
-          $toolsetVersion = if ($env:ImageVersion) {
-            "image-$env:ImageVersion"
-          } else {
-            "unknown"
-          }
-        }
-        $toolsetVersion = $toolsetVersion -replace '[^A-Za-z0-9._-]', '-'
-
         $installedDir = Join-Path $env:GITHUB_WORKSPACE "vcpkg_installed"
         $toolchainFile = Join-Path $vcpkgRoot "scripts\buildsystems\vcpkg.cmake"
+        $binaryCache = Join-Path $env:RUNNER_TEMP "vcpkg-binaries"
 
         "triplet=$triplet" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-        "toolset_version=$toolsetVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
         "VCPKG_ROOT=$vcpkgRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
         "VCPKG_TARGET_TRIPLET=$triplet" | Out-File -FilePath $env:GITHUB_ENV -Append
         "VCPKG_INSTALLED_DIR=$installedDir" | Out-File -FilePath $env:GITHUB_ENV -Append
         "CMAKE_TOOLCHAIN_FILE=$toolchainFile" | Out-File -FilePath $env:GITHUB_ENV -Append
         "VCPKG_OVERLAY_TRIPLETS=$(Join-Path $env:GITHUB_WORKSPACE '.github\vcpkg-triplets')" | Out-File -FilePath $env:GITHUB_ENV -Append
+        "VCPKG_BINARY_SOURCES=clear;files,$binaryCache,readwrite" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-    - name: Cache Windows vcpkg packages
+    - name: Compute Windows package ABIs
+      if: runner.os == 'Windows'
+      id: windows-abi
+      shell: pwsh
+      run: |
+        # The pinned vcpkg writes each package ABI into its NuGet version.
+        # A toolset version alone can stay the same across incompatible runner images.
+        $plan = Join-Path $env:RUNNER_TEMP "vcpkg-packages.config"
+        & (Join-Path $env:VCPKG_ROOT "vcpkg.exe") install `
+          --triplet $env:VCPKG_TARGET_TRIPLET `
+          --x-manifest-root=$env:GITHUB_WORKSPACE `
+          --x-install-root=$env:VCPKG_INSTALLED_DIR `
+          --dry-run --x-write-nuget-packages-config=$plan
+        if ($LASTEXITCODE -ne 0) {
+          throw "Failed to compute the vcpkg package ABIs"
+        }
+        $digest = (Get-FileHash -LiteralPath $plan -Algorithm SHA256).Hash
+        "digest=$digest" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+    - name: Cache Windows vcpkg binaries
       if: runner.os == 'Windows'
       uses: actions/cache@v5
       with:
-        path: vcpkg_installed
-        key: vcpkg-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.windows-vcpkg.outputs.triplet }}-${{ steps.windows-vcpkg.outputs.toolset_version }}-${{ hashFiles('vcpkg.json', '.github/vcpkg-triplets/**') }}
+        path: ${{ runner.temp }}/vcpkg-binaries
+        key: vcpkg-binaries-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.windows-vcpkg.outputs.triplet }}-${{ steps.windows-abi.outputs.digest }}
 
     - name: Install Windows native dependencies
       if: runner.os == 'Windows'

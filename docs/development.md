@@ -41,7 +41,13 @@ source with `FetchContent` and checks the same revisions. Each `npm run build`
 refreshes the dependency pin from source, so pass any intentional
 `--CDLIBDATACHANNEL_PINNED_COMMIT` override on each build.
 
-Windows CI and release builds use pinned vcpkg dependencies. The ARM64 static
+Windows CI and release builds use pinned vcpkg dependencies. CI caches vcpkg
+binary packages by the package ABI hashes in the dry-run installation plan.
+Each job runs `vcpkg install` to restore compatible packages into its own
+installation directory. When updating the vcpkg baseline, check that a second
+job with the same plan restores OpenSSL without recompiling it.
+
+The ARM64 static
 triplet builds OpenSSL C code with `/Od` to avoid an access violation during
 DTLS handshakes with optimized MSVC builds. OpenSSL assembly implementations,
 static linkage, and optimization of the addon and libdatachannel are retained.
