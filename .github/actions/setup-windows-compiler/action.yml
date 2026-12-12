@@ -1,0 +1,64 @@
+name: Set up Windows CI compiler
+description: Load native MSVC for Ninja Multi-Config and cache compiled objects.
+
+runs:
+  using: composite
+  steps:
+    - name: Select the native MSVC toolchain
+      id: compiler
+      shell: pwsh
+      run: |
+        $arch = $env:RUNNER_ARCH.ToLowerInvariant()
+        $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+        $vs = & $vswhere -latest -products '*' -property installationPath
+        if ($LASTEXITCODE -ne 0 -or !$vs) { throw "Visual Studio not found" }
+        & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -SkipAutomaticLocation -Arch $arch -HostArch $arch
+        if ($LASTEXITCODE -ne 0 -or $env:VSCMD_ARG_TGT_ARCH -ne $arch) {
+          throw "Failed to initialize MSVC for $arch"
+        }
+
+        # The native queue test also invokes CMake in a later step.
+        foreach ($tool in @("cl.exe", "rc.exe", "ninja.exe")) {
+          $path = (Get-Command $tool -CommandType Application -ErrorAction Stop | Select-Object -First 1).Path
+          Split-Path -Parent $path >> $env:GITHUB_PATH
+        }
+        foreach ($name in @("INCLUDE", "LIB", "LIBPATH", "VSCMD_ARG_TGT_ARCH")) {
+          "$name=$([Environment]::GetEnvironmentVariable($name))" >> $env:GITHUB_ENV
+        }
+        "CMAKE_GENERATOR=Ninja Multi-Config" >> $env:GITHUB_ENV
+        "image=$env:ImageVersion" >> $env:GITHUB_OUTPUT
+
+    - name: Install pinned sccache
+      shell: pwsh
+      run: |
+        switch ($env:RUNNER_ARCH) {
+          "X64" {
+            $target = "x86_64"
+            $sha = "1a2b19e68170ce500784a9d252c2a63eeca37fe5649bccb6a6bc681072241a34"
+          }
+          "ARM64" {
+            $target = "aarch64"
+            $sha = "988c9033f0f3eef86bc999729eed1f24ab5ccac0e6f749605549e609f8f70c72"
+          }
+          default { throw "Unsupported Windows compiler architecture" }
+        }
+        $version = "v0.21.0"
+        $asset = "sccache-$version-$target-pc-windows-msvc"
+        $archive = Join-Path $env:RUNNER_TEMP "$asset.zip"
+        Invoke-WebRequest "https://github.com/mozilla/sccache/releases/download/$version/$asset.zip" -OutFile $archive
+        if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $sha) {
+          throw "Unexpected checksum for $asset"
+        }
+        Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP
+        "$env:RUNNER_TEMP\$asset" >> $env:GITHUB_PATH
+        "SCCACHE_DIR=$env:RUNNER_TEMP\sccache" >> $env:GITHUB_ENV
+        "CMAKE_C_COMPILER_LAUNCHER=sccache" >> $env:GITHUB_ENV
+        "CMAKE_CXX_COMPILER_LAUNCHER=sccache" >> $env:GITHUB_ENV
+
+    - name: Cache MSVC objects
+      uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}/sccache
+        key: sccache-v1-${{ runner.arch }}-${{ steps.compiler.outputs.image }}-${{ hashFiles('CMakeLists.txt', 'src/native/**', 'test/native-send-queue.cc', 'vcpkg.json', '.github/vcpkg-triplets/**', 'package-lock.json', '.github/actions/setup-windows-compiler/action.yml') }}
+        restore-keys: |
+          sccache-v1-${{ runner.arch }}-${{ steps.compiler.outputs.image }}-

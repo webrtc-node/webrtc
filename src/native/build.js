@@ -24,11 +24,15 @@ for (const arg of process.argv.slice(2)) {
 }
 if (process.platform === "win32") {
   if (!["arm64", "x64"].includes(arch)) throw new Error(`Unsupported Windows arch: ${arch}`);
-  configure.push(
-    "-A",
-    arch === "arm64" ? "ARM64" : "x64",
-    `-DNODE_API_DEF:FILEPATH=${headers.def_paths.node_api_def}`,
-  );
+  if (process.env.CMAKE_GENERATOR === "Ninja Multi-Config") {
+    // Ninja inherits the target from the developer shell and rejects CMake's -A.
+    if (process.env.VSCMD_ARG_TGT_ARCH?.toLowerCase() !== arch) {
+      throw new Error(`Ninja Multi-Config requires an MSVC developer shell targeting ${arch}`);
+    }
+  } else {
+    configure.push("-A", arch === "arm64" ? "ARM64" : "x64");
+  }
+  configure.push(`-DNODE_API_DEF:FILEPATH=${headers.def_paths.node_api_def}`);
 } else if (process.platform === "darwin") {
   configure.push(`-DCMAKE_OSX_ARCHITECTURES=${arch === "x64" ? "x86_64" : arch}`);
 } else if (arch !== process.arch) {
