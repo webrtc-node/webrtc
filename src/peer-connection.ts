@@ -424,7 +424,13 @@ export class RTCPeerConnection extends SimpleEventTarget {
       throw makeDOMException("RTCDataChannel id is already in use", "OperationError");
     }
     const nativeChannel = this._createNativeDataChannel(stringLabel, options);
-    const channel = RTCDataChannel._fromNative(this, nativeChannel, undefined, options.id ?? null);
+    // A connected SCTP transport can open the native stream before this call returns.
+    const channel = RTCDataChannel._fromNative(
+      this,
+      nativeChannel,
+      "connecting",
+      options.id ?? null,
+    );
     channel._createdLocally = true;
     this._localDataChannelCount += 1;
     if (this._localDataChannelCount === 1) this._markNegotiationNeeded();
