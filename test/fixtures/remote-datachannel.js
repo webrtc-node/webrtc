@@ -24,6 +24,13 @@ async function gatherDescription(peer) {
   return peer.localDescription.toJSON();
 }
 
+function setupState(peer) {
+  return (
+    `connection=${peer.connectionState}, ice=${peer.iceConnectionState}, ` +
+    `gathering=${peer.iceGatheringState}, sctp=${peer.sctp?.state ?? null}`
+  );
+}
+
 async function connectRemotePeer(options = {}) {
   const worker = new Worker(__filename, { workerData: { remoteDataChannel: true, ...options } });
   const peerConnection = new RTCPeerConnection();
@@ -90,12 +97,13 @@ async function connectRemotePeer(options = {}) {
     // Record how far setup got, so an intermittent failure can be diagnosed.
     const candidates = (sdp) => (sdp?.match(/^a=candidate:/gm) || []).length;
     const context =
-      `connection=${peerConnection.connectionState}, ice=${peerConnection.iceConnectionState}, ` +
-      `gathering=${peerConnection.iceGatheringState}, sctp=${peerConnection.sctp?.state ?? null}, ` +
-      `channel=${channel.readyState}, local candidates=${candidates(description?.sdp)}, ` +
+      `${setupState(peerConnection)}, channel=${channel.readyState}, ` +
+      `local candidates=${candidates(description?.sdp)}, ` +
       `remote candidates=${candidates(answer?.sdp)}`;
+    // A stalled Worker must not mask the original error or hold up teardown.
+    const remote = await request("setupState", {}, 1000).catch(() => "unavailable");
     await close();
-    throw new Error(`${error.message} (${context})`, { cause: error });
+    throw new Error(`${error.message} (${context}, worker: ${remote})`, { cause: error });
   }
 }
 
@@ -139,6 +147,8 @@ if (!isMainThread && workerData?.remoteDataChannel) {
       if (command === "answer") {
         await peer.setRemoteDescription(description);
         parentPort.postMessage({ id, value: await gatherDescription(peer) });
+      } else if (command === "setupState") {
+        parentPort.postMessage({ id, value: setupState(peer) });
       } else if (command === "received") {
         if (count >= targetCount) parentPort.postMessage({ id, value: snapshot() });
         else waiters.push({ id, count: targetCount });

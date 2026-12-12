@@ -9,6 +9,21 @@ const vm = require("node:vm");
 const { runBurst, MARKER } = require("./fixtures/peer-close-burst");
 const { connectRemotePeer } = require("./fixtures/remote-datachannel");
 
+test("worker setup failures report both peers without exposing SDP", async (t) => {
+  const { RTCPeerConnection } = require("..");
+  const failure = new Error("forced answer failure");
+  t.mock.method(RTCPeerConnection.prototype, "setRemoteDescription", async () => {
+    throw failure;
+  });
+  await assert.rejects(connectRemotePeer(), (error) => {
+    assert.equal(error.cause, failure);
+    assert.match(error.message, /local candidates=\d+, remote candidates=\d+/);
+    assert.match(error.message, /worker: connection=\w+, ice=\w+, gathering=complete/);
+    assert.doesNotMatch(error.message, /a=(candidate|ice-ufrag|ice-pwd):/);
+    return true;
+  });
+});
+
 test("native worker pool limits are validated at process startup", () => {
   const root = path.resolve(__dirname, "..");
   const start = `
