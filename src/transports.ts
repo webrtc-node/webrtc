@@ -133,6 +133,10 @@ export class RTCIceTransport extends SimpleEventTarget {
   }
 
   _handlePeerIceConnectionState(state: string): void {
+    // Only replay checking for listeners that missed the native transition.
+    if (state === "checking" && this._hasEventConsumer("statechange")) {
+      this._connectionSequenceStarted = true;
+    }
     if (this._connectionSequenceReplaying && (state === "connected" || state === "completed")) {
       return;
     }

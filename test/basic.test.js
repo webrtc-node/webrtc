@@ -906,6 +906,35 @@ test("data-channel DTLS transport is new before remote description", async (t) =
   pc.close();
 });
 
+for (const earlyListener of [true, false]) {
+  test(`ICE reports checking then connected once for a ${earlyListener ? "new" : "late"} listener`, async (t) => {
+    const pc = new RTCPeerConnection();
+    t.after(() => pc.close());
+    // Drive only the facade so native callbacks cannot race the simulated state changes.
+    const sdp = "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n";
+    pc._localDescription = { type: "offer", sdp };
+    pc._remoteDescription = { type: "answer", sdp };
+    pc._updateSctpTransport();
+    const ice = pc.sctp.transport.iceTransport;
+    const nextState = () =>
+      new Promise((resolve) =>
+        ice.addEventListener("statechange", () => resolve(ice.state), { once: true }),
+      );
+    const notify = (state) => {
+      pc._iceConnectionState = state;
+      ice._handlePeerIceConnectionState(state);
+    };
+    if (!earlyListener) notify("checking");
+    const checking = nextState();
+    if (earlyListener) notify("checking");
+    else notify("connected");
+    assert.equal(await checking, "checking");
+    const connected = nextState();
+    if (earlyListener) notify("connected");
+    assert.equal(await connected, "connected");
+  });
+}
+
 test("data-channel negotiation exposes an SCTP transport facade", async (t) => {
   const offerer = new RTCPeerConnection();
   const answerer = new RTCPeerConnection();
