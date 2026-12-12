@@ -209,7 +209,10 @@ job dry-runs the same script on every run, including manual ones.
 
 ## Package Artifact
 
-CI has a Linux `Package artifact` job that packs the npm source package,
-extracts it in a clean directory, installs dependencies, builds the native
-addon, and requires the package. This guards against missing files in
-`package.json#files`.
+CI packs the npm source once and runs three independent Linux builds.
+The static OpenSSL build uses the checkout on Node 20 and Debian Bullseye.
+The other two builds verify the same tarball's SHA-256 digest, extract it
+into clean directories, install dependencies, build the addon and create and
+close a peer connection. Node 20 on Bullseye enforces engine requirements
+with install scripts disabled. Node 24 on Ubuntu uses a normal install.
+These checks catch missing files in `package.json#files`.
