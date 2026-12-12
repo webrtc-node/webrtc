@@ -460,6 +460,8 @@ test("peer and native wrapper reachability before and after explicit close", (t)
   assert.deepEqual(before.idle, empty);
   assert.deepEqual(before.closed, empty);
   assert.deepEqual(before.rooted, { peers: 3, wrappers: 3 });
+  assert.ok(before.dispatchers >= before.rooted.wrappers);
+  assert.equal(after.dispatchers, 0);
   for (const mode of ["idle", "closed", "offer", "channel", "rooted"]) {
     assert.deepEqual(after[mode], empty, mode);
   }

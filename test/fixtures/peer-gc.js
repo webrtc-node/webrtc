@@ -1,7 +1,19 @@
 "use strict";
 
+const { createHook } = require("node:async_hooks");
 const { setTimeout: delay } = require("node:timers/promises");
 const { RTCPeerConnection } = require("../..");
+
+// Track only IDs. Keeping resource objects would affect the lifetime under test.
+const dispatchers = new Set();
+const hook = createHook({
+  init(id, type) {
+    if (type === "webrtc-node events") dispatchers.add(id);
+  },
+  destroy(id) {
+    dispatchers.delete(id);
+  },
+});
 
 async function sample(mode) {
   const peer = new RTCPeerConnection();
@@ -19,7 +31,8 @@ async function collect(groups) {
     await delay(40);
     global.gc();
   }
-  return Object.fromEntries(
+  await new Promise(setImmediate);
+  const counts = Object.fromEntries(
     Object.entries(groups).map(([mode, refs]) => [
       mode,
       {
@@ -28,9 +41,11 @@ async function collect(groups) {
       },
     ]),
   );
+  return { ...counts, dispatchers: dispatchers.size };
 }
 
 async function main() {
+  hook.enable();
   const groups = {};
   const roots = [];
   for (const mode of ["idle", "closed", "offer", "channel", "rooted"]) {
@@ -45,6 +60,7 @@ async function main() {
   for (const refs of Object.values(groups).flat()) refs.peer.deref()?.close();
   roots.length = 0;
   const after = await collect(groups);
+  hook.disable();
   console.log(JSON.stringify({ before, after }));
 }
 
