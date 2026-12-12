@@ -7,6 +7,22 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 
+if (process.platform === "win32") {
+  test("Ninja rejects an MSVC target that differs from the requested Windows architecture", () => {
+    const result = spawnSync(
+      process.execPath,
+      [path.join(__dirname, "../src/native/build.js"), "--arch=arm64"],
+      {
+        env: { ...process.env, CMAKE_GENERATOR: "Ninja Multi-Config", VSCMD_ARG_TGT_ARCH: "x64" },
+        encoding: "utf8",
+        windowsHide: true,
+      },
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /requires an MSVC developer shell targeting arm64/);
+  });
+}
+
 test("the native build checks libjuice against the committed libdatachannel gitlink", (t) => {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), "webrtc pins-"));
   t.after(() => fs.rmSync(parent, { recursive: true, force: true }));

@@ -163,9 +163,16 @@ jobs:
 
       - run: npm run native:check
 
+      - uses: ./.github/actions/setup-windows-compiler
+        if: runner.os == 'Windows'
+
       - run: npm run build
 
       - run: npm test
+
+      - name: Report compiler cache statistics
+        if: runner.os == 'Windows'
+        run: sccache --stop-server
 
       - run: npm run api:check
 
