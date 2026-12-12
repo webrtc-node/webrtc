@@ -85,11 +85,11 @@ async function waitForValue(read, timeout = 10000) {
   throw new Error("Timed out waiting for value");
 }
 
-async function unusedUdpPort() {
+async function unusedUdpPort(address = "127.0.0.1") {
   const socket = dgram.createSocket("udp4");
   await new Promise((resolve, reject) => {
     socket.once("error", reject);
-    socket.bind(0, "127.0.0.1", resolve);
+    socket.bind(0, address, resolve);
   });
   const port = socket.address().port;
   await new Promise((resolve) => socket.close(resolve));
@@ -317,7 +317,8 @@ test("standard setLocalDescription remains unchanged without extensions", async 
 });
 
 test("enableIceUdpMux gathers on the listener port", async (t) => {
-  const port = await unusedUdpPort();
+  // A free loopback port can already be in use on another interface.
+  const port = await unusedUdpPort("0.0.0.0");
   const listener = new nonstandard.IceUdpMuxListener(port);
   const peerConnection = new RTCPeerConnection({ iceServers: [] });
   t.after(() => closeAll(peerConnection, listener));
