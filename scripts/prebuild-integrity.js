@@ -3,7 +3,9 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const tar = require("tar");
+const { pipeline } = require("node:stream/promises");
+const { gunzipSync } = require("node:zlib");
+const tar = require("tar-stream");
 
 const moduleName = "webrtc_node.node";
 const maxArchiveBytes = 64 * 1024 * 1024;
@@ -117,47 +119,34 @@ function verifyBinaryTarget(buffer, platform, arch, libcTag = null) {
   }
 }
 
-async function inspectArchive(archivePath) {
-  const entries = [];
-  let validationError = null;
-  await tar.t({
-    file: archivePath,
-    strict: true,
-    onReadEntry(entry) {
-      const archiveEntry = {
-        path: entry.path,
-        size: entry.size,
-        type: entry.type,
-      };
-      entries.push(archiveEntry);
-      const invalidEntry =
-        entries.length > 1 ||
-        archiveEntry.path !== moduleName ||
-        archiveEntry.type !== "File" ||
-        !Number.isSafeInteger(archiveEntry.size) ||
-        archiveEntry.size <= 0 ||
-        archiveEntry.size > maxAddonBytes;
-      if (!validationError && invalidEntry) {
-        validationError = new Error(
-          `prebuild archive contains invalid entry ${archiveEntry.path} (${archiveEntry.type})`,
-        );
-      }
-      entry.resume();
-    },
+async function readAddon(archiveBuffer) {
+  // Decode only the checksummed bytes. No archive path is ever used for filesystem I/O.
+  const data = gunzipSync(archiveBuffer, { maxOutputLength: maxAddonBytes + 1024 * 1024 });
+  const extract = tar.extract();
+  let addon;
+  extract.on("entry", ({ name, size, type }, stream, next) => {
+    if (
+      addon ||
+      name !== moduleName ||
+      type !== "file" ||
+      !Number.isSafeInteger(size) ||
+      size <= 0 ||
+      size > maxAddonBytes
+    ) {
+      next(new Error("prebuild archive contains invalid entry"));
+      return;
+    }
+    const chunks = [];
+    stream.on("data", (chunk) => chunks.push(chunk));
+    stream.on("end", () => {
+      addon = Buffer.concat(chunks);
+      if (addon.length !== size) return next(new Error("prebuild archive addon size is invalid"));
+      next();
+    });
   });
-
-  if (validationError) throw validationError;
-  if (entries.length !== 1) {
-    throw new Error(`prebuild archive must contain exactly ${moduleName}`);
-  }
-  const [entry] = entries;
-  if (entry.path !== moduleName || entry.type !== "File") {
-    throw new Error(`prebuild archive contains unexpected entry ${entry.path} (${entry.type})`);
-  }
-  if (!Number.isSafeInteger(entry.size) || entry.size <= 0 || entry.size > maxAddonBytes) {
-    throw new Error("prebuild archive addon size is invalid");
-  }
-  return entry;
+  await pipeline([data], extract);
+  if (!addon) throw new Error(`prebuild archive must contain exactly ${moduleName}`);
+  return addon;
 }
 
 async function validateArchiveFile({
@@ -168,26 +157,16 @@ async function validateArchiveFile({
   arch,
   libcTag = null,
 }) {
+  if (fs.statSync(archivePath).size > maxArchiveBytes)
+    throw new Error("prebuild archive is too large");
   const archiveBuffer = fs.readFileSync(archivePath);
   verifyArchiveChecksum(archiveBuffer, checksumContents, archiveName);
-  const entry = await inspectArchive(archivePath);
+  const addon = await readAddon(archiveBuffer);
+  verifyBinaryTarget(addon, platform, arch, libcTag);
   const extractionRoot = fs.mkdtempSync(path.join(path.dirname(archivePath), ".verified-"));
-
   try {
-    await tar.x({
-      file: archivePath,
-      cwd: extractionRoot,
-      strict: true,
-      filter(entryPath, tarEntry) {
-        return entryPath === moduleName && tarEntry.type === "File";
-      },
-    });
     const addonPath = path.join(extractionRoot, moduleName);
-    const stat = fs.lstatSync(addonPath);
-    if (!stat.isFile() || stat.size !== entry.size) {
-      throw new Error("extracted prebuild addon does not match the archive entry");
-    }
-    verifyBinaryTarget(fs.readFileSync(addonPath), platform, arch, libcTag);
+    fs.writeFileSync(addonPath, addon, { flag: "wx" });
     return addonPath;
   } catch (error) {
     fs.rmSync(extractionRoot, { recursive: true, force: true });
