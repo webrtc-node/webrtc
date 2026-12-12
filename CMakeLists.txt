@@ -49,37 +49,6 @@ set(LIBDATACHANNEL_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libdatachannel" CACHE
 set(LIBDATACHANNEL_VERIFY_PINNED_COMMIT ON CACHE BOOL
     "Verify that a git libdatachannel checkout matches LIBDATACHANNEL_PINNED_COMMIT.")
 
-function(verify_libdatachannel_pin source_dir)
-  if(NOT LIBDATACHANNEL_VERIFY_PINNED_COMMIT)
-    return()
-  endif()
-
-  find_package(Git QUIET)
-  if(NOT Git_FOUND)
-    message(WARNING "Git was not found; cannot verify libdatachannel commit pin.")
-    return()
-  endif()
-
-  execute_process(
-    COMMAND "${GIT_EXECUTABLE}" -C "${source_dir}" rev-parse HEAD
-    OUTPUT_VARIABLE LIBDATACHANNEL_ACTUAL_COMMIT
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-    ERROR_QUIET
-    RESULT_VARIABLE LIBDATACHANNEL_GIT_RESULT
-  )
-
-  if(LIBDATACHANNEL_GIT_RESULT EQUAL 0)
-    if(NOT LIBDATACHANNEL_ACTUAL_COMMIT STREQUAL LIBDATACHANNEL_PINNED_COMMIT)
-      message(FATAL_ERROR
-        "libdatachannel checkout at ${source_dir} is ${LIBDATACHANNEL_ACTUAL_COMMIT}, "
-        "but this binding is pinned to ${LIBDATACHANNEL_PINNED_COMMIT}. "
-        "Update the checkout or configure LIBDATACHANNEL_VERIFY_PINNED_COMMIT=OFF intentionally.")
-    endif()
-  else()
-    message(WARNING "Could not verify libdatachannel commit at ${source_dir}; assuming vendored source.")
-  endif()
-endfunction()
-
 if(EXISTS "${LIBDATACHANNEL_SOURCE_DIR}/CMakeLists.txt")
   set(LIBDATACHANNEL_RESOLVED_SOURCE_DIR "${LIBDATACHANNEL_SOURCE_DIR}")
 else()
@@ -100,7 +69,9 @@ else()
   set(LIBDATACHANNEL_RESOLVED_SOURCE_DIR "${libdatachannel_pinned_SOURCE_DIR}")
 endif()
 
-verify_libdatachannel_pin("${LIBDATACHANNEL_RESOLVED_SOURCE_DIR}")
+if(LIBDATACHANNEL_VERIFY_PINNED_COMMIT)
+  include(src/native/verify-libdatachannel.cmake)
+endif()
 
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(BUILD_SHARED_DEPS_LIBS OFF CACHE BOOL "" FORCE)

@@ -172,6 +172,22 @@ jobs:
           tarball="$(npm pack --json | node -e "let input = ''; process.stdin.on('data', chunk => input += chunk); process.stdin.on('end', () => process.stdout.write(JSON.parse(input)[0].filename));")"
           echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
 
+      - name: Verify packed source on Node 20 and Debian Bullseye
+        shell: bash
+        env:
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$PWD/$TARBALL:/tmp/source.tgz:ro" \
+            webrtc-node-ci-debian sh -ec '
+              tar -xzf /tmp/source.tgz
+              cd package
+              npm install --ignore-scripts --engine-strict
+              npm run build
+              node -e "const { RTCPeerConnection } = require(\"./\"); new RTCPeerConnection().close()"
+            '
+
       - name: Verify packed source build
         shell: bash
         run: |

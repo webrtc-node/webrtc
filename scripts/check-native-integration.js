@@ -67,7 +67,7 @@ requireMatch(
 requireMatch(
   "local checkout pin verification",
   cmake,
-  /verify_libdatachannel_pin\s*\(\s*"\$\{LIBDATACHANNEL_RESOLVED_SOURCE_DIR\}"\s*\)/,
+  /include\(src\/native\/verify-libdatachannel\.cmake\)/,
 );
 requireMatch(
   "NO_MEDIA scoped build",
@@ -89,16 +89,17 @@ requireMatch("static libdatachannel target", cmake, /LibDataChannel::LibDataChan
 
 const localLibDataChannel = path.join(root, "libdatachannel");
 if (fs.existsSync(path.join(localLibDataChannel, ".git"))) {
-  const git = spawnSync("git", ["-C", localLibDataChannel, "rev-parse", "HEAD"], {
-    cwd: root,
-    encoding: "utf8",
-  });
-  if (git.status !== 0)
-    fail(`could not read local libdatachannel commit: ${git.stderr || git.error?.message}`);
-  const actual = git.stdout.trim();
-  if (actual !== cmakePin) {
-    fail(`local libdatachannel checkout is ${actual}, expected ${cmakePin}`);
-  }
+  const check = spawnSync(
+    "cmake",
+    [
+      `-DLIBDATACHANNEL_RESOLVED_SOURCE_DIR:PATH=${localLibDataChannel}`,
+      `-DLIBDATACHANNEL_PINNED_COMMIT=${cmakePin}`,
+      "-P",
+      "src/native/verify-libdatachannel.cmake",
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  if (check.status !== 0) fail(check.stderr || check.error?.message);
 }
 
 console.log(

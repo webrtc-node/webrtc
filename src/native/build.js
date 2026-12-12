@@ -9,6 +9,8 @@ const configure = [
   ".",
   "-B",
   "build",
+  // Pick up an updated source pin on incremental builds. Explicit --CD options follow.
+  "-ULIBDATACHANNEL_PINNED_COMMIT",
   "-DCMAKE_BUILD_TYPE=Release",
   `-DNODE_API_INCLUDE_DIR:PATH=${headers.include_dir}`,
   `-DNODE_ADDON_API_DIR:PATH=${require("node:path").resolve(require("node-addon-api").include_dir)}`,
