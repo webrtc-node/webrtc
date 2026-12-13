@@ -90,6 +90,7 @@ export interface NativeDataChannel {
   readonly bufferedAmount: number;
   readonly availableSendBytes?: number;
   readonly isOpen: boolean;
+  readonly hasPendingSends?: boolean;
   readonly isClosed: boolean;
   readonly maxMessageSize: number;
 }

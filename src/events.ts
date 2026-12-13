@@ -85,6 +85,28 @@ export class SimpleMessageEvent extends SimpleEvent {
 }
 
 export class SimpleEventTarget {
+  _refreshEventInterest?: () => void;
+
+  // Keep the existing enumerable handler attributes. Custom accessors such as
+  // onmessage notify the same hook from their own setters.
+  _watchEventHandlers(types: string[], update: () => void) {
+    this._refreshEventInterest = update;
+    for (const type of types) {
+      const key = `on${type}`;
+      if (!Object.hasOwn(this, key)) continue;
+      let value: unknown = null;
+      Object.defineProperty(this, key, {
+        enumerable: true,
+        configurable: true,
+        get: () => value,
+        set: (handler) => {
+          value = handler;
+          update();
+        },
+      });
+    }
+  }
+
   // Optional hooks that subclasses implement to track listener interest.
   _eventListenerAdded?(type: string): void;
   _eventListenerRemoved?(type: string): void;
@@ -118,6 +140,7 @@ export class SimpleEventTarget {
       added = true;
     }
     if (added && typeof this._eventListenerAdded === "function") this._eventListenerAdded(key);
+    if (added) this._refreshEventInterest?.();
   }
 
   removeEventListener(type: unknown, callback: unknown, options: unknown = undefined): void {
@@ -132,6 +155,7 @@ export class SimpleEventTarget {
       listeners[index].removed = true;
       listeners.splice(index, 1);
       if (typeof this._eventListenerRemoved === "function") this._eventListenerRemoved(key);
+      this._refreshEventInterest?.();
     }
   }
 

@@ -12,6 +12,16 @@ direct V8 or NAN APIs.
 Native callbacks never call JavaScript directly from `libdatachannel` callback
 threads. They dispatch back to Node through a thread-safe function.
 
+The thread-safe function holds its callback until shutdown. The callback
+uses a weak reference to the peer so an abandoned, inactive peer can be
+collected. It keeps strong references to targets with observable handlers,
+peers with pending operations and channels with deferred sends. Channels
+hold their peer strongly. Drain tasks keep channels alive through native
+handoff, even for empty messages. Removing listeners, completing work or
+closing the peer releases the corresponding references. See the WebRTC
+collection rules for [peers](https://www.w3.org/TR/webrtc/#garbage-collection)
+and [channels](https://www.w3.org/TR/webrtc/#garbage-collection-0).
+
 The native ICE UDP mux wrapper follows the same rule and unregisters its
 callback before releasing the dispatcher. Environment cleanup closes remaining
 listeners before libdatachannel global cleanup.
