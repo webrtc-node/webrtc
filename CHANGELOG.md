@@ -4,6 +4,24 @@ Notable changes to `@webrtc-node/webrtc`. Each release links to its GitHub
 release notes, which include the validation evidence for that version. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Fixed
+
+- Stop the certificate worker before OpenSSL shuts down on explicit Node.js exit.
+- Release inactive peers and discard late callbacks for retired channels.
+- Bound deferred sends, cancel them on peer shutdown, and count drained bytes
+  once when updating `bufferedAmount`.
+- Report SCTP errors even when no `close` listener is installed.
+- Require a native channel before announcing it to a peer in the same process.
+  Applying a copied offer to another peer no longer closes an active channel.
+- Honor channel closure during ICE restart and preserve established transport
+  details when rolling back a local restart offer.
+
+### Build
+
+- Use CMake directly for source builds and retain Node.js 20 support.
+
 ## [0.3.3] - 2026-12-05
 
 ### Fixed

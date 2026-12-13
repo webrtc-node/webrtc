@@ -35,6 +35,10 @@ reuses a few threads instead of starting one per peer. Environment cleanup
 joins every worker, including thread-local destruction, before releasing the
 final libdatachannel environment.
 
+An explicit `process.exit()` can skip Node-API environment cleanup. The
+binding also joins the default certificate worker synchronously on the
+process `exit` event so signing finishes before OpenSSL shuts down.
+
 A lazy native send worker belongs to each environment. It processes each
 channel's string and binary payloads in FIFO order, serves busy channels in
 turn, and never calls JavaScript directly. Environment
@@ -89,7 +93,8 @@ following WebIDL buffer-source conversion.
 Peers in the same process use the same native transport as peers in separate
 processes. Only a native incoming channel can trigger `datachannel`. An SDP
 data section alone cannot open a channel. Same-process pairing coordinates
-event order and close, while payloads always travel through SCTP.
+event order and graceful send drain. Each channel receives remote closure
+through its native binding, including during ICE restart.
 
 String and binary sends validate their state and size, copy the JavaScript
 payload, and enqueue native work before returning. SCTP, DTLS, and socket sends
