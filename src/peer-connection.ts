@@ -459,7 +459,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
       if (this._closed) return new Promise<never>(() => {});
       if (iceRestartRequested && !this._nonstandardLocalIceCredentials) {
         this._iceRestartPending = true;
-        this._armDataChannelNativeCloseSuppression();
       }
       let offer =
         this._prepareNonstandardLocalDescription("offer") ||
@@ -479,21 +478,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
     }
   }
 
-  _armDataChannelNativeCloseSuppression() {
-    const peers = new Set(
-      [this, this._pairedPeer].filter((peer): peer is RTCPeerConnection => Boolean(peer)),
-    );
-    for (const peer of peers) {
-      for (const channel of peer._channels.values()) channel._armNativeCloseSuppression();
-    }
-  }
-
   restartIce() {
     if (this._closed) return;
     if (!this._localDescription && !this._remoteDescription) return;
     this._iceRestartPending = true;
     this._pendingIceRestartCredentials = null;
-    this._armDataChannelNativeCloseSuppression();
     if (this._signalingState === "stable") this._markNegotiationNeeded();
   }
 
@@ -975,7 +964,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
         this._canTrickleIceCandidates = hasTrickleIceOption(normalized);
         this._signalingState = "have-remote-offer";
         this._jsOnlyIceRestartRemoteOffer = true;
-        this._armDataChannelNativeCloseSuppression();
         this._refreshIceRole();
         this._updateSctpTransport();
         if (previousState !== this._signalingState) this._dispatchSignalingStateChange();

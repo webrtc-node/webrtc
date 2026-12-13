@@ -7,7 +7,6 @@ import {
   DATA_CHANNEL_OPEN_REPAIR_TIMEOUT_MS,
   DEFAULT_SCTP_MAX_MESSAGE_SIZE,
   MESSAGE_CONSUMER_GATE_TIMEOUT_MS,
-  NATIVE_CLOSE_SUPPRESSION_WINDOW_MS,
   REMOTE_CLOSE_MESSAGE_GRACE_MS,
 } from "./constants";
 import { kInternalConstruct, makeDOMException, mapNativeError, RTCError } from "./errors";
@@ -140,8 +139,6 @@ export class RTCDataChannel extends SimpleEventTarget {
   _pendingPairedDeliveryBytes: number;
   _nativeCloseEventQueued: boolean;
   _peerFailureClosePending: boolean;
-  _nativeCloseSuppressionDeadline: number;
-  _nativeCloseSuppressionsRemaining: number;
   _openEventDeferredForIce: boolean;
   _openEventDeferredForDataChannel: boolean;
   _openEventDataChannelDeferralExpired: boolean;
@@ -216,8 +213,6 @@ export class RTCDataChannel extends SimpleEventTarget {
     this._pendingPairedDeliveryBytes = 0;
     this._nativeCloseEventQueued = false;
     this._peerFailureClosePending = false;
-    this._nativeCloseSuppressionDeadline = 0;
-    this._nativeCloseSuppressionsRemaining = 0;
     this._openEventDeferredForIce = false;
     this._openEventDeferredForDataChannel = false;
     this._openEventDataChannelDeferralExpired = false;
@@ -696,7 +691,6 @@ export class RTCDataChannel extends SimpleEventTarget {
   }
 
   _handleNativeCloseEvent() {
-    if (this._shouldSuppressSpuriousNativeClose()) return;
     if (this._readyState === "open") {
       this._readyState = "closing";
       this.dispatchEvent(makeEvent("closing"));
@@ -704,32 +698,6 @@ export class RTCDataChannel extends SimpleEventTarget {
     } else {
       this._handleClose();
     }
-  }
-
-  _armNativeCloseSuppression() {
-    this._nativeCloseSuppressionDeadline = Date.now() + NATIVE_CLOSE_SUPPRESSION_WINDOW_MS;
-    this._nativeCloseSuppressionsRemaining = 1;
-  }
-
-  _shouldSuppressSpuriousNativeClose() {
-    if (
-      this._nativeCloseSuppressionsRemaining === 0 ||
-      Date.now() > this._nativeCloseSuppressionDeadline
-    ) {
-      this._nativeCloseSuppressionsRemaining = 0;
-      return false;
-    }
-    const shouldSuppress = Boolean(
-      this._pc._pairedPeer &&
-        this._pairedChannel &&
-        this._readyState === "open" &&
-        this._pairedChannel.readyState === "open" &&
-        this._pc.connectionState === "connected" &&
-        ["connected", "completed"].includes(this._pc.iceConnectionState) &&
-        this._pc.sctp?.state === "connected",
-    );
-    if (shouldSuppress) this._nativeCloseSuppressionsRemaining -= 1;
-    return shouldSuppress;
   }
 
   _finishRemoteClose() {

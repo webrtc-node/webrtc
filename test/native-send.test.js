@@ -75,6 +75,45 @@ for (const separate of [true, false]) {
   }
 }
 
+for (const separate of [false, true]) {
+  for (const negotiated of [false, true]) {
+    for (const applied of [false, true]) {
+      test(`active native close after restart offer (applied=${applied}, negotiated=${negotiated}, separate=${separate})`, async (t) => {
+        const local = endpoint();
+        t.after(() => local("stop"));
+        const remote = answerer(t, separate);
+        const pid = await remote("start", { negotiated });
+        assert.equal(pid !== process.pid, separate);
+        await local("start", { offerer: true, negotiated });
+        async function exchange() {
+          await remote("remote", await local("description", {}));
+          await local("remote", await remote("description", {}));
+        }
+        await exchange();
+        await Promise.all([local("open"), remote("open")]);
+        if (applied) {
+          await local("restart");
+          await exchange();
+        } else {
+          await local("propose");
+        }
+        await local("send", "last");
+        assert.deepEqual((await remote("received")).messages, ["last", [0, 128, 255]]);
+        // Trigger a real transport close without the public close() shortcut.
+        await local("nativeClose");
+        for (const handle of [local, remote]) {
+          const status = await handle("closed");
+          assert.deepEqual(status.events.slice(-2), ["closing", "close"]);
+          assert.equal(status.events.filter((type) => type === "close").length, 1);
+          assert.equal(status.nativeOpen, false);
+          assert.equal(status.registered, false);
+          assert.equal(await handle("probe"), "InvalidStateError");
+        }
+      });
+    }
+  }
+}
+
 test("worker setup failures report both peers without exposing SDP", async (t) => {
   const { RTCPeerConnection } = require("..");
   const failure = new Error("forced answer failure");

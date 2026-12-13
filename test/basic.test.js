@@ -515,32 +515,6 @@ test("closing during queued peer operations aborts without accessing a closed na
   assert.deepEqual(await runNodeScript(script), { code: 0, signal: null, output: "" });
 });
 
-test("native close suppression is restart-scoped and one-shot", () => {
-  const pc = new RTCPeerConnection();
-  const dc = pc.createDataChannel("close-suppression");
-
-  pc._pairedPeer = {};
-  pc._connectionState = "connected";
-  pc._iceConnectionState = "connected";
-  pc._sctpTransport = { state: "connected" };
-  dc._readyState = "open";
-  dc._pairedChannel = { readyState: "open" };
-
-  assert.equal(dc._shouldSuppressSpuriousNativeClose(), false);
-  dc._armNativeCloseSuppression();
-  assert.equal(dc._shouldSuppressSpuriousNativeClose(), true);
-  assert.equal(dc._shouldSuppressSpuriousNativeClose(), false);
-  dc._armNativeCloseSuppression();
-  dc._nativeCloseSuppressionDeadline = Date.now() - 1;
-  assert.equal(dc._shouldSuppressSpuriousNativeClose(), false);
-
-  dc._pairedChannel = null;
-  dc._readyState = "connecting";
-  pc._pairedPeer = null;
-  pc._sctpTransport = null;
-  pc.close();
-});
-
 test("RTCDataChannel bufferedAmountLowThreshold uses unsigned long conversion", () => {
   const pc = new RTCPeerConnection();
   const dc = pc.createDataChannel("threshold");

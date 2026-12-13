@@ -18,6 +18,7 @@ function endpoint() {
   function observe(dc) {
     channel = dc;
     dc.onopen = () => events.push("open");
+    dc.onclosing = () => events.push("closing");
     dc.onclose = () => events.push("close");
     dc.onmessage = ({ data }) =>
       messages.push(typeof data === "string" ? data : [...new Uint8Array(data)]);
@@ -27,6 +28,7 @@ function endpoint() {
     return {
       pid: process.pid,
       state: channel?.readyState ?? null,
+      registered: Boolean(channel && peer._channels.has(channel._native.bindingId)),
       nativeOpen: Boolean(channel?._native.isOpen && channel._native.bindingId > 0),
       // Gathered SDP does not populate the facade's trickled-candidate list.
       selected: Boolean(peer._native?.selectedCandidatePair()?.remote),
@@ -95,6 +97,17 @@ function endpoint() {
             snapshot().selected &&
             ["connected", "completed"].includes(peer.iceConnectionState),
         );
+        return snapshot();
+      case "restart":
+        return peer.restartIce();
+      case "propose":
+        await peer.createOffer({ iceRestart: true });
+        return;
+      case "nativeClose":
+        channel._native.close();
+        return;
+      case "closed":
+        await until(() => channel.readyState === "closed");
         return snapshot();
       case "cancel":
         channel.close();
