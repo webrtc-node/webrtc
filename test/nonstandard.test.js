@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const dgram = require("node:dgram");
 const path = require("node:path");
 const test = require("node:test");
@@ -442,6 +442,29 @@ test("live UDP mux listeners are closed during environment shutdown", async () =
     });
   });
   assert.deepEqual(await exit, { code: 0, signal: null });
+});
+
+test("peer and native wrapper reachability before and after explicit close", (t) => {
+  const fixture = path.join(__dirname, "fixtures", "peer-gc.js");
+  const child = spawnSync(process.execPath, ["--expose-gc", fixture], {
+    encoding: "utf8",
+    timeout: 20000,
+    windowsHide: true,
+  });
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stderr);
+  const { before, after } = JSON.parse(child.stdout);
+  // Observe abandoned peers without making retention a required behavior.
+  t.diagnostic(`Reachable after 20 collections: ${JSON.stringify(before)}`);
+  const empty = { peers: 0, wrappers: 0 };
+  assert.deepEqual(before.idle, empty);
+  assert.deepEqual(before.closed, empty);
+  assert.deepEqual(before.rooted, { peers: 3, wrappers: 3 });
+  assert.ok(before.dispatchers >= before.rooted.wrappers);
+  assert.equal(after.dispatchers, 0);
+  for (const mode of ["idle", "closed", "offer", "channel", "rooted"]) {
+    assert.deepEqual(after[mode], empty, mode);
+  }
 });
 
 test("garbage-collected UDP mux listener wrappers are safe", async () => {
