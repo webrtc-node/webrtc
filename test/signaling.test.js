@@ -424,9 +424,7 @@ test("repeated renegotiation keeps the same-process pairing registry bounded", a
     if (candidate) offerer.addIceCandidate(candidate).catch(() => {});
   };
   const channel = offerer.createDataChannel("renegotiated");
-  const remoteChannel = new Promise((resolve) => {
-    answerer.ondatachannel = ({ channel: incoming }) => resolve(incoming);
-  });
+  const remoteChannel = waitFor(answerer, "datachannel");
   async function negotiate() {
     await offerer.setLocalDescription(await offerer.createOffer());
     await answerer.setRemoteDescription(offerer.localDescription);
@@ -434,7 +432,7 @@ test("repeated renegotiation keeps the same-process pairing registry bounded", a
     await offerer.setRemoteDescription(answerer.localDescription);
   }
   await negotiate();
-  const incoming = await remoteChannel;
+  const { channel: incoming } = await remoteChannel;
   for (let round = 0; round < 12; round++) {
     offerer.restartIce();
     await negotiate();
@@ -443,14 +441,34 @@ test("repeated renegotiation keeps the same-process pairing registry bounded", a
   assert.ok(answerer._localDescriptionPairingKeys.size <= 4);
   assert.equal(register.mock.callCount(), 2);
   assert.equal(offerer._pairedPeer, answerer);
-  if (channel.readyState !== "open") {
-    await new Promise((resolve) => channel.addEventListener("open", resolve, { once: true }));
-  }
-  const received = new Promise((resolve) => {
-    incoming.onmessage = ({ data }) => resolve(data);
-  });
+  if (channel.readyState !== "open") await waitFor(channel, "open");
+  const received = waitFor(incoming, "message");
   channel.send("after renegotiation");
-  assert.equal(await received, "after renegotiation");
+  assert.equal((await received).data, "after renegotiation");
+});
+
+test("explicit process exit joins the default certificate worker", () => {
+  const { spawnSync } = require("node:child_process");
+  const script = `
+    const addon = require("./dist/native/load").loadNative();
+    const stop = addon.stopCertificatePool;
+    addon.stopCertificatePool = () => {
+      stop();
+      require("node:fs").writeSync(1, "joined");
+    };
+    const { native } = require("./dist/native/binding");
+    native.takeDefaultCertificate();
+    process.exit(23);
+  `;
+  const result = spawnSync(process.execPath, ["-e", script], {
+    cwd: require("node:path").resolve(__dirname, ".."),
+    encoding: "utf8",
+    timeout: 10000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal, null, result.stderr);
+  assert.equal(result.status, 23, result.stderr);
+  assert.equal(result.stdout, "joined");
 });
 
 test("peer connections without configured certificates each use their own certificate", async (t) => {
