@@ -251,12 +251,12 @@ increases.
 
 The native drain guard also includes payloads queued for the environment's send
 worker until their handoff to SCTP finishes. Native low-water callbacks and a
-native event for an emptied send-worker backlog prompt the facade to reduce the
-counter, so `bufferedamountlow` follows the transport without waiting for a
-timer; a 10 ms poll remains only for partial progress between those events.
-For paired same-process channels,
-message delivery that fires `bufferedamountlow` yields before dispatching the
-message, allowing promise continuations waiting on the low-water event to run.
+native event for an emptied send-worker backlog schedule a single check after
+the current task. A 10 ms poll covers partial progress between those events.
+For paired same-process channels, receipts track outstanding delivery for
+graceful close. Only the scheduled check decreases the native-backed counter,
+so delayed receipts cannot drain newer sends. Message delivery yields when a
+low-water event is due, allowing promise continuations to attach listeners.
 
 Impact: this is intentionally shimmed in JS. The current WPT runner passes
 `RTCDataChannel-bufferedAmount.html`.

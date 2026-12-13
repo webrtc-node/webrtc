@@ -166,6 +166,7 @@ export class RTCDataChannel extends SimpleEventTarget {
   _bufferedAmountLowThreshold: number;
   _pendingBufferedAmountDecrease: number;
   _bufferedAmountDecreaseScheduled: boolean;
+  _bufferedAmountDrainTimer?: ReturnType<typeof setTimeout>;
   _sendTail: Promise<unknown>;
   _pendingSendCount: number;
   _nativeCloseScheduled: boolean;
@@ -455,21 +456,25 @@ export class RTCDataChannel extends SimpleEventTarget {
 
   _scheduleBufferedAmountDecrease(waitForNativeDrain = false) {
     if (this._bufferedAmountDecreaseScheduled) return;
+    if (waitForNativeDrain) {
+      this._bufferedAmountDrainTimer ??= setTimeout(() => {
+        this._bufferedAmountDrainTimer = undefined;
+        this._flushBufferedAmountDecrease();
+      }, BUFFERED_AMOUNT_NATIVE_DRAIN_POLL_INTERVAL_MS);
+      return;
+    }
+    // A send or drain notification takes priority over the fallback poll.
+    clearTimeout(this._bufferedAmountDrainTimer);
+    this._bufferedAmountDrainTimer = undefined;
     this._bufferedAmountDecreaseScheduled = true;
-    const run = () => {
+    setImmediate(() => {
       this._bufferedAmountDecreaseScheduled = false;
       this._flushBufferedAmountDecrease();
-    };
-    if (waitForNativeDrain) {
-      setTimeout(run, BUFFERED_AMOUNT_NATIVE_DRAIN_POLL_INTERVAL_MS);
-    } else {
-      setImmediate(run);
-    }
+    });
   }
 
   // Bytes handed to native stay counted until native reports them drained.
-  // Native drain and low-water events call this directly; the timer is a
-  // fallback for partial progress between those events.
+  // Only a scheduled check can release them, after the current task.
   _flushBufferedAmountDecrease() {
     if (this._pendingBufferedAmountDecrease <= 0) return;
     const nativeBufferedAmount =
@@ -655,15 +660,20 @@ export class RTCDataChannel extends SimpleEventTarget {
     if (size <= 0) return false;
     event._pairedDeliveryReceived = true;
     sender._pendingPairedDeliveryBytes = Math.max(0, sender._pendingPairedDeliveryBytes - size);
-    return sender._decreaseBufferedAmountForPairedDelivery(size);
-  }
-
-  _decreaseBufferedAmountForPairedDelivery(size: number): boolean {
-    const pending = Math.min(size, this._pendingBufferedAmountDecrease);
-    if (pending > 0) {
-      this._pendingBufferedAmountDecrease -= pending;
-    }
-    return this._decreaseBufferedAmount(size);
+    // Receipts coordinate close. A delayed receipt can belong to an already
+    // drained burst, so it must never debit newer sends. Yield to an imminent
+    // low-water event so its listeners can subscribe before message delivery.
+    const threshold = sender._bufferedAmountLowThreshold;
+    if (
+      !sender._pendingBufferedAmountDecrease ||
+      sender._bufferedAmount <= threshold ||
+      !sender._hasEventConsumer("bufferedamountlow")
+    )
+      return false;
+    const deferred = sender._bufferedAmount - sender._pendingBufferedAmountDecrease;
+    if (deferred + sender._native.bufferedAmount > threshold) return false;
+    sender._scheduleBufferedAmountDecrease();
+    return true;
   }
 
   _decreaseBufferedAmount(size: number): boolean {
@@ -727,7 +737,7 @@ export class RTCDataChannel extends SimpleEventTarget {
       case "senddrain":
         // The JS facade owns W3C bufferedAmount and its event; native drain
         // notifications only prompt it to re-read native progress.
-        this._flushBufferedAmountDecrease();
+        this._scheduleBufferedAmountDecrease();
         break;
       case "error":
         this.dispatchEvent(

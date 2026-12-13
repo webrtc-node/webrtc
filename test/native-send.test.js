@@ -6,6 +6,7 @@ const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const test = require("node:test");
 const vm = require("node:vm");
+const { sendBufferedBursts } = require("./fixtures/buffered-bursts");
 const { runBurst, MARKER } = require("./fixtures/peer-close-burst");
 const { connectRemotePeer } = require("./fixtures/remote-datachannel");
 
@@ -373,6 +374,15 @@ test("terminating the last addon environment permits a fresh environment to init
 function nextEvent(target, type) {
   return new Promise((resolve) => target.addEventListener(type, resolve, { once: true }));
 }
+
+test("Worker native drain tracks repeated bursts", async (t) => {
+  const remote = await connectRemotePeer({ verifySequence: true });
+  t.after(() => remote.close());
+  const { count, bytes } = await sendBufferedBursts(remote.channel);
+  const received = await remote.request("received", { count });
+  assert.equal(received.count, count);
+  assert.equal(received.bytes, bytes);
+});
 
 test("bufferedamountlow follows native drain instead of the fallback polling interval", async (t) => {
   const remote = await connectRemotePeer();

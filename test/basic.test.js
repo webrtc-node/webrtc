@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const path = require("node:path");
 const test = require("node:test");
+const { sendBufferedBursts } = require("./fixtures/buffered-bursts");
 const {
   RTCPeerConnection,
   RTCDtlsTransport,
@@ -613,41 +614,83 @@ test("RTCDataChannel bufferedAmount waits for native queue drain", async (t) => 
   assert.equal(lowEvents, 1);
 });
 
-test("RTCDataChannel paired delivery consumes pending bufferedAmount decrease", async (t) => {
-  const pc = new RTCPeerConnection();
-  const dc = pc.createDataChannel("paired-native-buffered");
-  const nativeChannel = dc._native;
-  const fakeNativeChannel = Object.create(nativeChannel);
-  Object.defineProperty(fakeNativeChannel, "bufferedAmount", {
-    get() {
-      return 64;
-    },
-  });
-  dc._native = fakeNativeChannel;
-  t.after(() => {
-    dc._native = nativeChannel;
-    pc.close();
-  });
-
-  let lowEvents = 0;
-  dc.addEventListener("bufferedamountlow", () => {
-    lowEvents += 1;
-  });
-
-  dc._increaseBufferedAmount(32);
-  assert.equal(dc.bufferedAmount, 32);
-  assert.equal(dc._pendingBufferedAmountDecrease, 32);
-
-  dc._decreaseBufferedAmountForPairedDelivery(32);
-  assert.equal(dc.bufferedAmount, 0);
-  assert.equal(dc._pendingBufferedAmountDecrease, 0);
-  assert.equal(lowEvents, 1);
-
-  await delay(50);
-  assert.equal(dc.bufferedAmount, 0);
-  assert.equal(dc._pendingBufferedAmountDecrease, 0);
-  assert.equal(lowEvents, 1);
+test("old paired receipts cannot drain same-task sends or deferred Blob bytes", async (t) => {
+  for (const payload of ["C", Uint8Array.of(67), new Blob(["C"])]) {
+    const a = new RTCPeerConnection();
+    const b = new RTCPeerConnection();
+    t.after(() => closeAll(a, b));
+    const native = fakeNativeDataChannel();
+    const sender = RTCDataChannel._fromNative(a, native);
+    const receiver = RTCDataChannel._fromNative(b, fakeNativeDataChannel());
+    sender._pairedChannel = receiver;
+    receiver._pairedChannel = sender;
+    const lows = [];
+    sender.onbufferedamountlow = () => lows.push(sender.bufferedAmount);
+    const first = waitFor(sender, "bufferedamountlow");
+    sender.send("A");
+    sender.send("B");
+    await first;
+    assert.equal(sender.bufferedAmount, 0);
+    const messages = [];
+    let amount;
+    receiver.onmessage = ({ data }) => {
+      messages.push(data);
+      if (data === "A") {
+        sender.send(payload);
+        queueMicrotask(() => {
+          amount = sender.bufferedAmount;
+        });
+      }
+    };
+    native.bufferedAmount = 1;
+    receiver._queueMessageEvents(["A", "B"].map((data) => ({ data, binary: false })));
+    await new Promise(setImmediate);
+    await sender._sendTail;
+    assert.equal(amount, 1);
+    assert.deepEqual(messages, ["A", "B"]);
+    assert.equal(sender.bufferedAmount, 1);
+    assert.equal(sender._pendingPairedDeliveryBytes, 1);
+    assert.deepEqual(lows, [0]);
+    const second = waitFor(sender, "bufferedamountlow");
+    native.bufferedAmount = 0;
+    sender._handleNativeEvent({ type: "senddrain" });
+    assert.equal(sender.bufferedAmount, 1);
+    await second;
+    assert.deepEqual(lows, [0, 0]);
+  }
 });
+
+for (const negotiated of [false, true]) {
+  test(`paired native drain tracks repeated bursts (negotiated=${negotiated})`, async (t) => {
+    const a = new RTCPeerConnection();
+    const b = new RTCPeerConnection();
+    t.after(() => closeAll(a, b));
+    const options = negotiated ? { negotiated: true, id: 4 } : {};
+    const sender = a.createDataChannel("bursts", options);
+    const incoming = negotiated
+      ? b.createDataChannel("bursts", options)
+      : waitFor(b, "datachannel").then((event) => event.channel);
+    await exchangeOfferAnswer(a, b);
+    const receiver = await incoming;
+    await Promise.all([waitForOpen(sender), waitForOpen(receiver)]);
+    assert.ok(sender._pairedChannel === receiver);
+    assert.ok(sender._native.bindingId > 0 && receiver._native.bindingId > 0);
+    assert.equal(Boolean(sender._usesSyntheticPairDelivery()), false);
+
+    const received = [];
+    receiver._gateMessageEventsUntilConsumer();
+    const { count: total } = await sendBufferedBursts(sender, () => {
+      receiver.onmessage = ({ data }) => received.push(new DataView(data).getUint32(0, true));
+    });
+    const deadline = Date.now() + 10000;
+    while (received.length < total && Date.now() < deadline) await delay(5);
+    assert.deepEqual(
+      received,
+      Array.from({ length: total }, (_, i) => i),
+    );
+    assert.equal(sender._pendingPairedDeliveryBytes, 0);
+  });
+}
 
 test("RTCDataChannel synthetic paired bufferedAmount decreases in send order", async (t) => {
   const offerer = new RTCPeerConnection();
