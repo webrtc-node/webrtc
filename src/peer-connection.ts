@@ -800,6 +800,10 @@ export class RTCPeerConnection extends SimpleEventTarget {
         this._flushPendingRemoteCandidatesForNative();
       }
       this._localDescriptionSetByApi = hasDataMediaSection(this._localDescription);
+      // Signaling can use the validated input or the candidate-free snapshot
+      // exposed by signalingstatechange before gathering refreshes the SDP.
+      if (normalized) this._registerLocalDescriptionForPairing(normalized);
+      this._registerLocalDescriptionForPairing();
       this._clearNegotiationNeededIfDataMLineIsPresent();
       this._refreshIceRole();
       // The native callback can arrive after the next signaling operation starts.
@@ -1242,9 +1246,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._lastDispatchedConnectionState = "closed";
   }
 
-  _registerLocalDescriptionForPairing() {
+  _registerLocalDescriptionForPairing(description = this._localDescription) {
     if (this._closed) return;
-    const key = descriptionPairingKey(this._localDescription);
+    const key = descriptionPairingKey(description);
     if (!key) return;
     localDescriptionOwners.set(key, new WeakRef(this));
     if (this._localDescriptionPairingKeys.size === 0) {

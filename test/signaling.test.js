@@ -47,6 +47,28 @@ test("SCTP limits wait for the paired peer to apply its remote description", asy
   assert.equal(answerer.sctp.maxChannels, null);
 });
 
+test("original and pre-gathering offers coordinate SCTP without claiming the caller", async (t) => {
+  const [caller, callee] = peers(t);
+  caller.createDataChannel("early");
+  const offer = await caller.createOffer();
+  let early;
+  caller.onsignalingstatechange = () => {
+    early ??= caller.localDescription.toJSON();
+  };
+  await caller.setLocalDescription(offer);
+  await callee.setRemoteDescription(offer);
+  assert.ok(callee._pairedPeer === caller);
+  assert.equal(caller._pairedPeer, null);
+  assert.ok(caller._localDescriptionPairingKeys.has(`offer\n${early.sdp}`));
+  await callee.setLocalDescription();
+  callee._iceConnectionState = "connected";
+  callee._sctpConnectedTransitionReady = true;
+  callee._updateSctpTransport();
+  assert.equal(callee.sctp.maxChannels, null);
+  await caller.setRemoteDescription(callee.localDescription);
+  assert.ok(caller._pairedPeer === callee);
+});
+
 test("pipelined offer, answer, and description operations negotiate a usable data channel", async (t) => {
   const [offerer, answerer] = peers(t);
   const local = offerer.createDataChannel("pipeline");
