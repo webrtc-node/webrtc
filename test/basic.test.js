@@ -576,6 +576,100 @@ test("RTCDataChannel bufferedAmountLowThreshold uses unsigned long conversion", 
   pc.close();
 });
 
+test("peer close cancels pending sends without late errors, sends or low events", async (t) => {
+  for (const inFlight of [false, true]) {
+    const peer = new RTCPeerConnection();
+    t.after(() => peer.close());
+    const events = [];
+    const native = fakeNativeDataChannel();
+    native.sendString = native.sendBinary = () => events.push("send");
+    const channel = RTCDataChannel._fromNative(peer, native);
+    channel.onclose = () => events.push("close");
+    channel.onerror = () => events.push("error");
+    channel.onbufferedamountlow = () => events.push("low");
+    let reads = 0;
+    let finish;
+    const blocked = new Blob(["a"]);
+    blocked.arrayBuffer = () => {
+      ++reads;
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    };
+    channel.send(blocked);
+    channel.send("b");
+    channel.send(Uint8Array.of(3));
+    channel.send(blocked);
+    if (inFlight) await new Promise(setImmediate);
+    peer.close();
+    assert.equal(channel.bufferedAmount, 4);
+    await new Promise(setImmediate);
+    assert.equal(channel._hasPendingSends(), false);
+    finish?.(new ArrayBuffer(1));
+    await new Promise(setImmediate);
+    assert.equal(reads, Number(inFlight));
+    assert.equal(channel.bufferedAmount, 4);
+    assert.deepEqual(events, ["close"]);
+  }
+});
+
+test("deferred admission accounts for native work and recovers on failure and handoff", async (t) => {
+  const peer = new RTCPeerConnection();
+  t.after(() => peer.close());
+  const native = fakeNativeDataChannel();
+  native.availableSendBytes = 65;
+  const sent = [];
+  native.sendBinary = (data) => sent.push(data[0]);
+  const channel = RTCDataChannel._fromNative(peer, native);
+  const failed = new Blob(["x"]);
+  failed.arrayBuffer = async () => {
+    throw new Error("read failed");
+  };
+  const errors = [];
+  channel.onerror = ({ error }) => errors.push([error.errorDetail, channel._deferredSendCost]);
+  channel.send(failed);
+  assert.throws(() => channel.send(""), { name: "OperationError" });
+  await channel._sendTail;
+  assert.deepEqual(errors, [["data-channel-failure", 0]]);
+  native.availableSendBytes = 130;
+  channel.send(new Blob(["A"]));
+  const copy = Uint8Array.of(66);
+  channel.send(copy);
+  copy[0] = 0;
+  assert.throws(() => channel.send(""), { name: "OperationError" });
+  await channel._sendTail;
+  assert.equal(channel._deferredSendCost, 0);
+  channel.send(new Blob(["C"]));
+  await channel._sendTail;
+  assert.deepEqual(sent, [65, 66, 67]);
+});
+
+test("channel close drains mixed sends in order and reports a failed Blob read", async (t) => {
+  const peer = new RTCPeerConnection();
+  t.after(() => peer.close());
+  const events = [];
+  const native = fakeNativeDataChannel();
+  native.sendString = (value) => events.push(value);
+  native.sendBinary = (value) => events.push(value[0]);
+  const channel = RTCDataChannel._fromNative(peer, native);
+  channel.onerror = ({ error }) => events.push(error.errorDetail);
+  const failed = new Blob(["x"]);
+  failed.arrayBuffer = async () => {
+    throw new Error("read failed");
+  };
+  channel.send(new Blob(["A"]));
+  channel.send(failed);
+  channel.send("B");
+  channel.send(Uint8Array.of(67));
+  const closed = new Promise((resolve) => {
+    channel.onclose = resolve;
+  });
+  channel.close();
+  await closed;
+  assert.deepEqual(events, [65, "data-channel-failure", "B", 67]);
+  assert.equal(channel.bufferedAmount, 0);
+});
+
 test("RTCDataChannel bufferedAmount waits for native queue drain", async (t) => {
   const pc = new RTCPeerConnection();
   const dc = pc.createDataChannel("native-buffered");
@@ -1161,6 +1255,33 @@ test("data-channel opening burst is delivered after the datachannel event task",
 
   offerer.close();
   answerer.close();
+});
+
+test("SCTP failure dispatch does not depend on registered close listeners", (t) => {
+  for (const remoteClosing of [false, true]) {
+    for (const observeError of [true, false]) {
+      for (const observeClose of [false, true]) {
+        const peer = new RTCPeerConnection();
+        t.after(() => peer.close());
+        const channel = RTCDataChannel._fromNative(peer, fakeNativeDataChannel());
+        const events = [];
+        if (observeError) channel.onerror = ({ error }) => events.push(error.errorDetail);
+        if (observeClose) channel.onclose = () => events.push("close");
+        peer._connectionState = "failed";
+        if (remoteClosing) {
+          channel._readyState = "closing";
+          channel._finishRemoteClose();
+        } else {
+          channel._handlePeerConnectionFailure();
+        }
+        assert.equal(channel.readyState, "closed");
+        assert.deepEqual(events, [
+          ...(observeError ? ["sctp-failure"] : []),
+          ...(observeClose ? ["close"] : []),
+        ]);
+      }
+    }
+  }
 });
 
 test("remote peer failure does not discard messages already received", async (t) => {

@@ -94,6 +94,10 @@ in [the send-burst latency report](https://github.com/webrtc-node/webrtc/issues/
 
 Each data channel keeps its accepted payloads in its own backlog, limited to
 64 MiB with a fixed 64-byte charge per message so empty messages stay bounded.
+Deferred Blob reads and messages queued behind them share this limit with the
+native backlog. The facade checks remaining capacity before copying binary
+views and releases its reservation on handoff, failure or cancellation.
+Only payload bytes contribute to the public `bufferedAmount`.
 The send worker runs at most one drain job per busy channel; each turn hands up
 to 256 messages or 1 MiB to SCTP, then re-queues the channel behind other
 channels' work. The job count therefore scales with busy channels rather than
