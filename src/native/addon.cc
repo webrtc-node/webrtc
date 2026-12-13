@@ -720,6 +720,11 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 		return true;
 	}
 
+	size_t AvailableSendBytes() {
+		std::lock_guard lock(sendMutex);
+		return MAX_CHANNEL_BACKLOG_BYTES - backlogBytes;
+	}
+
 	size_t BufferedAmount() const {
 		// Read our backlog first: a handoff to SCTP must never expose a false zero.
 		const size_t pending = pendingSendBytes.load();
@@ -1032,6 +1037,8 @@ public:
 		                         nullptr),
 		        InstanceAccessor("maxRetransmits", &NativeDataChannel::GetMaxRetransmits, nullptr),
 		        InstanceAccessor("bufferedAmount", &NativeDataChannel::GetBufferedAmount, nullptr),
+		        InstanceAccessor("availableSendBytes", &NativeDataChannel::GetAvailableSendBytes,
+		                         nullptr),
 		        InstanceAccessor("isOpen", &NativeDataChannel::GetIsOpen, nullptr),
 		        InstanceAccessor("isClosed", &NativeDataChannel::GetIsClosed, nullptr),
 		        InstanceAccessor("maxMessageSize", &NativeDataChannel::GetMaxMessageSize, nullptr),
@@ -1155,6 +1162,10 @@ private:
 		if (!binding_->options.maxRetransmits)
 			return info.Env().Null();
 		return Napi::Number::New(info.Env(), *binding_->options.maxRetransmits);
+	}
+
+	Napi::Value GetAvailableSendBytes(const Napi::CallbackInfo &info) {
+		return Napi::Number::New(info.Env(), binding_->AvailableSendBytes());
 	}
 
 	Napi::Value GetBufferedAmount(const Napi::CallbackInfo &info) {
