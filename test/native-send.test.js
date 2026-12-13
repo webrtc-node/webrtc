@@ -9,6 +9,73 @@ const vm = require("node:vm");
 const { sendBufferedBursts } = require("./fixtures/buffered-bursts");
 const { runBurst, MARKER } = require("./fixtures/peer-close-burst");
 const { connectRemotePeer } = require("./fixtures/remote-datachannel");
+const { answerer, endpoint } = require("./fixtures/transport-parity");
+
+for (const separate of [true, false]) {
+  const location = separate ? "child process" : "same process";
+  const cases = separate
+    ? ["ordinary", "relay", "negotiated relay", "delayed", "close before"]
+    : ["ordinary", "negotiated relay"];
+  for (const mode of cases) {
+    test(`transport parity: ${mode} ICE with ${location}`, async (t) => {
+      const local = endpoint();
+      t.after(() => local("stop"));
+      const remote = answerer(t, separate);
+      const relay = mode.endsWith("relay");
+      const negotiated = mode.startsWith("negotiated");
+      const cancel = mode === "close before";
+      const delayed = mode === "delayed" || cancel;
+      const pid = await remote("start", { relay, negotiated });
+      assert.equal(pid !== process.pid, separate);
+      await local("start", { relay, negotiated, offerer: true });
+      const offer = await local("description", { delayed });
+      await remote("remote", offer);
+      const answer = await remote("description", { delayed });
+      await local("remote", answer);
+      if (relay || delayed) {
+        assert.ok(!/^a=candidate:/m.test(offer.sdp) && !/^a=candidate:/m.test(answer.sdp));
+        // Keep candidates withheld past the in-process announcement grace period.
+        await delay(700);
+        for (const handle of [local, remote]) {
+          const status = await handle("snapshot");
+          assert.equal(status.selected, false);
+          assert.equal(status.nativeOpen, false);
+          assert.deepEqual(status.events, []);
+          assert.deepEqual(status.messages, []);
+          const created = handle === local || negotiated;
+          assert.equal(status.state, created ? "connecting" : null);
+          if (created) assert.equal(await handle("probe"), "InvalidStateError");
+        }
+        if (relay) return;
+        if (cancel) {
+          await local("cancel");
+          await Promise.all([local("control"), remote("control")]);
+        }
+        await remote("trickle", await local("candidates"));
+        await local("trickle", await remote("candidates"));
+        if (cancel) {
+          const [sender, receiver] = await Promise.all([local("confirm"), remote("confirm")]);
+          assert.deepEqual(sender.events, ["close"]);
+          assert.equal(sender.state, "closed");
+          assert.deepEqual(receiver.events, []);
+          assert.equal(receiver.state, null);
+          return;
+        }
+      }
+      const [sender, receiver] = await Promise.all([local("open"), remote("open")]);
+      assert.equal(sender.nativeOpen && receiver.nativeOpen, true);
+      assert.ok([sender, receiver].every(({ ice }) => ["connected", "completed"].includes(ice)));
+      assert.deepEqual(sender.events, ["open"]);
+      assert.deepEqual(receiver.events, ["datachannel", "open"]);
+      await local("send", "offerer");
+      await remote("send", "answerer");
+      const received = await remote("received");
+      assert.deepEqual(received.messages, ["offerer", [0, 128, 255]]);
+      assert.deepEqual(received.events, ["datachannel", "open"]);
+      assert.deepEqual((await local("received")).messages, ["answerer", [0, 128, 255]]);
+    });
+  }
+}
 
 test("worker setup failures report both peers without exposing SDP", async (t) => {
   const { RTCPeerConnection } = require("..");
