@@ -36,6 +36,7 @@ import type {
   NativeDataChannel,
   NativeDataChannelEvent,
   NativeEvent,
+  NativeEventCallback,
   NativePeerConnection,
   NativePeerConnectionConfiguration,
   NativePeerEvent,
@@ -93,7 +94,44 @@ export type DeferredIceEvent =
   | NativePeerEvent
   | { target?: undefined; type: "icegatheringstatechange"; state: RTCIceGatheringState };
 
+const peerEvents = [
+  "connectionstatechange",
+  "datachannel",
+  "icecandidate",
+  "icecandidateerror",
+  "iceconnectionstatechange",
+  "icegatheringstatechange",
+  "negotiationneeded",
+  "signalingstatechange",
+];
+
+// The native dispatcher roots this callback until shutdown. Keep its closure
+// separate from the peer constructor and retain only targets with live work.
+class PeerEvents {
+  private readonly targets = new Set<SimpleEventTarget>();
+
+  constructor(private readonly owner: WeakRef<RTCPeerConnection>) {}
+
+  retain(target: SimpleEventTarget, needed: boolean) {
+    if (needed) this.targets.add(target);
+    else this.targets.delete(target);
+  }
+
+  clear() {
+    this.targets.clear();
+  }
+
+  dispatch: NativeEventCallback = (event, payloads) => {
+    const peer = this.owner.deref();
+    if (!peer) return;
+    if (payloads !== undefined) peer._handleNativeMessages(event as Uint32Array, payloads);
+    else if (Array.isArray(event)) peer._handleNativeEventBatch(event);
+    else peer._handleNativeEvent(event as NativeEvent);
+  };
+}
+
 export class RTCPeerConnection extends SimpleEventTarget {
+  readonly _nativeEvents = new PeerEvents(new WeakRef(this));
   // Declared for the typed modules; the class body is typed in a later step.
   _native: NativePeerConnection | null;
   _nonstandardConfiguration: NonstandardPeerConfiguration;
@@ -263,6 +301,13 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._lastDispatchedSignalingState = "stable";
     this._native = null;
     this._nativeCertificates = null;
+    this._watchEventHandlers(peerEvents, () => {
+      this._nativeEvents.retain(
+        this,
+        !this._closed &&
+          (this._operationsPending > 0 || peerEvents.some((type) => this._hasEventConsumer(type))),
+      );
+    });
   }
 
   getConfiguration() {
@@ -291,15 +336,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     }
     const nativePeerConnection = new native.NativePeerConnection(
       nativeConfiguration,
-      (event, payloads) => {
-        if (payloads !== undefined) {
-          this._handleNativeMessages(event as Uint32Array, payloads);
-        } else if (Array.isArray(event)) {
-          this._handleNativeEventBatch(event);
-        } else {
-          this._handleNativeEvent(event as NativeEvent);
-        }
-      },
+      this._nativeEvents.dispatch,
     );
     this._nativeCertificates = nativeCertificates;
     this._native = nativePeerConnection;
@@ -391,6 +428,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   set ondatachannel(callback: unknown) {
     this._ondatachannel =
       typeof callback === "function" ? (callback as (event: unknown) => unknown) : null;
+    this._refreshEventInterest?.();
     this._scheduleDataChannelFlush();
   }
 
@@ -1207,6 +1245,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   close() {
     if (this._closed) return;
     this._closed = true;
+    this._nativeEvents.clear();
     this._operationQueue.length = 0;
     this._operationsPending = 0;
     const operationIdleCallbacks = this._operationIdleCallbacks.splice(0);
@@ -1407,7 +1446,13 @@ export class RTCPeerConnection extends SimpleEventTarget {
       hasDataMediaSection(this._localDescription) || hasDataMediaSection(this._remoteDescription);
     if (!hasData) {
       this._sctpConnectedTransitionReady = false;
+      const detached = this._sctpTransport;
       this._sctpTransport = null;
+      if (detached) {
+        this._nativeEvents.retain(detached, false);
+        this._nativeEvents.retain(detached.transport, false);
+        this._nativeEvents.retain(detached.transport.iceTransport, false);
+      }
       return;
     }
 
@@ -1601,6 +1646,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         );
       };
       this._operationsPending += 1;
+      if (this._operationsPending === 1) this._refreshEventInterest?.();
       this._operationQueue.push(run);
       if (this._operationQueue.length === 1) run();
     });
@@ -1609,6 +1655,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _finishPendingOperation() {
     this._operationsPending = Math.max(0, this._operationsPending - 1);
     if (this._operationsPending === 0) {
+      this._refreshEventInterest?.();
       this._scheduleSctpTransportUpdate();
       if (this._pairedPeer && !this._pairedPeer._closed) {
         this._pairedPeer._scheduleSctpTransportUpdate();
@@ -2328,11 +2375,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
       const channel = this._channels.get(event.channelId);
       if (channel) {
         channel._handleNativeEvent(event);
-      } else if (event.channelId) {
-        const events = this._pendingNativeDataChannelEvents.get(event.channelId) || [];
-        events.push(event);
-        this._pendingNativeDataChannelEvents.set(event.channelId, events);
-      }
+      } else this._pendingChannelEvents(event.channelId)?.push(event);
       return;
     }
 
@@ -2342,6 +2385,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         const id = channel.id;
         if (id != null) {
           if (this._remoteAnnouncedDataChannelIds.has(id)) {
+            this._pendingNativeDataChannelEvents.delete(event.channelId);
             channel.close();
             break;
           }
@@ -2501,9 +2545,21 @@ export class RTCPeerConnection extends SimpleEventTarget {
       return;
     }
 
-    const pending = this._pendingNativeDataChannelEvents.get(channelId) || [];
+    const pending = this._pendingChannelEvents(channelId);
+    if (!pending) return;
     for (const event of messages) pending.push(event);
-    this._pendingNativeDataChannelEvents.set(channelId, pending);
+  }
+
+  _pendingChannelEvents(bindingId: number) {
+    // A retired binding has no future announcement, even if its SCTP stream
+    // is reused. Only native can distinguish it from an incoming binding.
+    if (!this._native?.isDataChannelPending(bindingId)) return;
+    let pending = this._pendingNativeDataChannelEvents.get(bindingId);
+    if (!pending) {
+      pending = [];
+      this._pendingNativeDataChannelEvents.set(bindingId, pending);
+    }
+    return pending;
   }
 
   _registerDataChannelId(channel: RTCDataChannel, id = channel._effectiveId()) {

@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const dgram = require("node:dgram");
 const path = require("node:path");
 const test = require("node:test");
@@ -13,6 +13,7 @@ test("native peer methods and accessors reject calls after close", () => {
   peer.close();
   const operations = [
     () => peer.createDataChannel("closed"),
+    () => peer.isDataChannelPending(1),
     () => peer.createOffer(),
     () => peer.createAnswer(),
     () => peer.setLocalDescription(),
@@ -442,6 +443,38 @@ test("live UDP mux listeners are closed during environment shutdown", async () =
     });
   });
   assert.deepEqual(await exit, { code: 0, signal: null });
+});
+
+function runGCFixture(name) {
+  const fixture = path.join(__dirname, "fixtures", name);
+  const child = spawnSync(process.execPath, ["--expose-gc", fixture], {
+    encoding: "utf8",
+    timeout: 20000,
+    windowsHide: true,
+  });
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stderr);
+  return child.stdout;
+}
+
+test("pending work and listeners retain peers only until released", () => {
+  runGCFixture("peer-liveness.js");
+});
+
+test("peer and native wrapper reachability before and after explicit close", (t) => {
+  const { before, after } = JSON.parse(runGCFixture("peer-gc.js"));
+  t.diagnostic(`Reachable after 20 collections: ${JSON.stringify(before)}`);
+  const empty = { peers: 0, wrappers: 0 };
+  assert.deepEqual(before.idle, empty);
+  assert.deepEqual(before.closed, empty);
+  assert.deepEqual(before.rooted, { peers: 3, wrappers: 3 });
+  assert.deepEqual(before.offer, empty);
+  assert.deepEqual(before.channel, empty);
+  assert.equal(before.dispatchers, before.rooted.wrappers);
+  assert.equal(after.dispatchers, 0);
+  for (const mode of ["idle", "closed", "offer", "channel", "rooted"]) {
+    assert.deepEqual(after[mode], empty, mode);
+  }
 });
 
 test("garbage-collected UDP mux listener wrappers are safe", async () => {

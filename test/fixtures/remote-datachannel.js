@@ -113,6 +113,7 @@ if (!isMainThread && workerData?.remoteDataChannel) {
     nonstandard.configurePeerConnection(peer, { maxMessageSize: workerData.maxMessageSize });
   }
   const waiters = [];
+  const echoChannels = new Map();
   const messages = [];
   let count = 0;
   let bytes = 0;
@@ -122,6 +123,12 @@ if (!isMainThread && workerData?.remoteDataChannel) {
   }
   peer.ondatachannel = ({ channel }) => {
     channel.binaryType = "arraybuffer";
+    if (workerData.echo) {
+      echoChannels.set(channel.label, channel);
+      channel.onmessage = ({ data }) => channel.send(data);
+      channel.onclose = () => echoChannels.delete(channel.label);
+      return;
+    }
     channel.onmessage = ({ data }) => {
       if (typeof data === "string") {
         bytes += Buffer.byteLength(data);
@@ -142,11 +149,20 @@ if (!isMainThread && workerData?.remoteDataChannel) {
       }
     };
   };
-  parentPort.on("message", async ({ id, command, description, count: targetCount }) => {
+  parentPort.on("message", async (request) => {
+    const { id, command, description, count: targetCount, label, signal } = request;
     try {
       if (command === "answer") {
         await peer.setRemoteDescription(description);
         parentPort.postMessage({ id, value: await gatherDescription(peer) });
+      } else if (command === "burst") {
+        const channel = echoChannels.get(label);
+        for (let i = 0; i < 4; ++i) channel.send(new Uint8Array(32768));
+        parentPort.postMessage({ id, value: true });
+      } else if (command === "closed") {
+        const channel = echoChannels.get(label);
+        if (channel && channel.readyState !== "closed") await waitFor(channel, "close");
+        parentPort.postMessage({ id, value: true });
       } else if (command === "setupState") {
         parentPort.postMessage({ id, value: setupState(peer) });
       } else if (command === "received") {
@@ -160,8 +176,13 @@ if (!isMainThread && workerData?.remoteDataChannel) {
       }
     } catch (error) {
       parentPort.postMessage({ id, error: error.stack || String(error) });
+    } finally {
+      if (signal) {
+        Atomics.store(signal, 0, 1);
+        Atomics.notify(signal, 0);
+      }
     }
   });
 }
 
-module.exports = { connectRemotePeer };
+module.exports = { connectRemotePeer, waitFor };

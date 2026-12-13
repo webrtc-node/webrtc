@@ -88,7 +88,9 @@ export interface NativeDataChannel {
   readonly maxPacketLifeTime: number | null;
   readonly maxRetransmits: number | null;
   readonly bufferedAmount: number;
+  readonly availableSendBytes?: number;
   readonly isOpen: boolean;
+  readonly hasPendingSends?: boolean;
   readonly isClosed: boolean;
   readonly maxMessageSize: number;
 }
@@ -133,6 +135,7 @@ export type NativeEventCallback = (
 ) => void;
 
 export interface NativePeerConnection {
+  isDataChannelPending(bindingId: number): boolean;
   createDataChannel(label: string, options?: NativeDataChannelOptions): NativeDataChannel;
   createOffer(): NativeDescription;
   createAnswer(): NativeDescription;
