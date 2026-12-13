@@ -6,6 +6,7 @@ const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const test = require("node:test");
 const vm = require("node:vm");
+const { RTCPeerConnection } = require("..");
 const { sendBufferedBursts } = require("./fixtures/buffered-bursts");
 const { runBurst, MARKER } = require("./fixtures/peer-close-burst");
 const { connectRemotePeer } = require("./fixtures/remote-datachannel");
@@ -109,6 +110,51 @@ for (const separate of [false, true]) {
           assert.equal(status.registered, false);
           assert.equal(await handle("probe"), "InvalidStateError");
         }
+      });
+    }
+  }
+}
+
+for (const separate of [false, true]) {
+  for (const negotiated of [false, true]) {
+    for (const closePeer of [false, true]) {
+      test(`copied offer cannot close an established channel (peer=${closePeer}, negotiated=${negotiated}, separate=${separate})`, async (t) => {
+        const local = endpoint();
+        t.after(() => local("stop"));
+        const remote = answerer(t, separate);
+        const pid = await remote("start", { negotiated });
+        assert.equal(pid !== process.pid, separate);
+        await local("start", { offerer: true, negotiated });
+        const offer = await local("description", {});
+        await remote("remote", offer);
+        await local("remote", await remote("description", {}));
+        const [active] = await Promise.all([local("open"), remote("open")]);
+
+        const copy = new RTCPeerConnection();
+        t.after(() => copy.close());
+        const unrelated = closePeer
+          ? null
+          : copy.createDataChannel("unrelated", { negotiated: true, id: active.id });
+        await copy.setRemoteDescription(structuredClone(offer));
+        if (unrelated) {
+          assert.equal(unrelated.readyState, "connecting");
+          const closed = nextEvent(unrelated, "close");
+          unrelated.close();
+          await closed;
+        } else {
+          copy.close();
+        }
+        // Cross the queued close tasks, then prove both endpoints still work.
+        await delay(50);
+        const status = await local("snapshot");
+        assert.equal(status.nativeOpen, true);
+        assert.equal(status.state, "open");
+        assert.equal(status.connection, "connected");
+        assert.deepEqual(status.events, ["open"]);
+        await local("send", "still open");
+        await remote("send", "reply");
+        assert.deepEqual((await remote("received")).messages, ["still open", [0, 128, 255]]);
+        assert.deepEqual((await local("received")).messages, ["reply", [0, 128, 255]]);
       });
     }
   }

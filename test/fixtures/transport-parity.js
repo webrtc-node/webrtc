@@ -27,6 +27,8 @@ function endpoint() {
   function snapshot() {
     return {
       pid: process.pid,
+      id: channel?.id,
+      connection: peer.connectionState,
       state: channel?.readyState ?? null,
       registered: Boolean(channel && peer._channels.has(channel._native.bindingId)),
       nativeOpen: Boolean(channel?._native.isOpen && channel._native.bindingId > 0),

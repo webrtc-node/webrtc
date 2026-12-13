@@ -353,18 +353,13 @@ export class RTCDataChannel extends SimpleEventTarget {
     if (!this._pairedChannel) {
       this._pc._pairDataChannelById(this, this._effectiveId());
     }
-    const pairedChannel = this._pairedChannel;
     const shouldDrainBeforeClose =
       this._bufferedAmount > 0 || this._hasPendingSends() || this._pendingPairedDeliveryBytes > 0;
     if (!this._nativeCloseScheduled) {
       this._nativeCloseScheduled = true;
       const closeNative = () => {
         const close = () => {
-          const synthesizePairedClose = pairedChannel && pairedChannel.readyState !== "closed";
           this._native.close();
-          if (synthesizePairedClose) {
-            setTimeout(() => pairedChannel._handleRemoteChannelClose(), 0);
-          }
           setTimeout(() => {
             if (this._readyState === "closing") this._handleClose();
           }, 0);
@@ -723,22 +718,6 @@ export class RTCDataChannel extends SimpleEventTarget {
       );
     }
     this._handleClose();
-  }
-
-  _handleRemoteChannelClose() {
-    if (this._readyState === "closed") return;
-    this._deferRemoteCloseUntilMessagesFlushed(() => {
-      if (this._readyState === "closed") return;
-      if (this._readyState === "open" || this._readyState === "connecting") {
-        this._readyState = "closing";
-        this.dispatchEvent(makeEvent("closing"));
-        setTimeout(() => this._handleClose(), 0);
-        return;
-      }
-      if (this._readyState === "closing") {
-        setTimeout(() => this._handleClose(), 0);
-      }
-    });
   }
 
   _handlePeerConnectionFailure() {

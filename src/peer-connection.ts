@@ -1205,7 +1205,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._operationsPending = 0;
     const operationIdleCallbacks = this._operationIdleCallbacks.splice(0);
     for (const callback of operationIdleCallbacks) setImmediate(callback);
-    const pairedPeer = this._pairedPeer;
+    // A handshake can be torn down before native SCTP has a connection to
+    // close. Only reciprocal description owners may notify one another.
+    const pairedPeer = this._pairedPeer?._pairedPeer === this ? this._pairedPeer : null;
     this._unregisterLocalDescriptionsForPairing();
     const nativePeer = this._native;
     if (nativePeer) {
@@ -1215,9 +1217,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
         // JS-visible close state is already final; native teardown is best-effort.
       }
     }
-    setImmediate(() => {
-      if (pairedPeer && !pairedPeer._closed) pairedPeer._handleRemotePeerClosed();
-    });
+    if (pairedPeer) {
+      setImmediate(() => {
+        if (!pairedPeer._pairedPeer) pairedPeer._handleRemotePeerClosed();
+      });
+    }
     this._connectionState = "closed";
     this._iceConnectionState = "closed";
     this._iceGatheringState = "new";
@@ -1287,8 +1291,13 @@ export class RTCPeerConnection extends SimpleEventTarget {
     }
     if (peer._closed) return;
     this._selfRemoteDescription = false;
+    // A copied offer can identify its author, but cannot identify the answerer.
+    // Keep the initial hint local until both sides have applied each other's SDP.
+    if (peer._pairedPeer !== this) {
+      if (!peer._remoteDescription && !this._pairedPeer) this._pairedPeer = peer;
+      return;
+    }
     this._pairedPeer = peer;
-    peer._pairedPeer = this;
     if (this._explicitIceCandidateExchange || peer._explicitIceCandidateExchange) {
       this._explicitIceCandidateExchange = true;
       peer._explicitIceCandidateExchange = true;
@@ -1348,7 +1357,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
   }
 
   _pairDataChannelById(channel: RTCDataChannel, id: number | null) {
-    if (!this._pairedPeer || id == null || channel.readyState === "closed") return;
+    if (this._pairedPeer?._pairedPeer !== this || id == null || channel.readyState === "closed")
+      return;
     for (const peerChannel of this._pairedPeer._channels.values()) {
       if (peerChannel.readyState === "closed") continue;
       if (peerChannel.id === id) {
