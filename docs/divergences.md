@@ -255,8 +255,10 @@ native event for an emptied send-worker backlog schedule a single check after
 the current task. A 10 ms poll covers partial progress between those events.
 For paired same-process channels, receipts track outstanding delivery for
 graceful close. Only the scheduled check decreases the native-backed counter,
-so delayed receipts cannot drain newer sends. Message delivery yields when a
-low-water event is due, allowing promise continuations to attach listeners.
+so delayed receipts cannot drain newer sends. The final paired message yields
+until the worker releases the last bytes or a new send starts another burst.
+Earlier messages also yield when a low-water event is due, allowing promise
+continuations to attach listeners.
 
 Impact: this is intentionally shimmed in JS. The current WPT runner passes
 `RTCDataChannel-bufferedAmount.html`.

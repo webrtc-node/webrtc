@@ -614,6 +614,59 @@ test("RTCDataChannel bufferedAmount waits for native queue drain", async (t) => 
   assert.equal(lowEvents, 1);
 });
 
+test("the final paired message observes native drain without a low-water listener", async (t) => {
+  const a = new RTCPeerConnection();
+  const b = new RTCPeerConnection();
+  t.after(() => closeAll(a, b));
+  const sender = RTCDataChannel._fromNative(a, fakeNativeDataChannel());
+  const receiver = RTCDataChannel._fromNative(b, fakeNativeDataChannel());
+  sender._pairedChannel = receiver;
+  receiver._pairedChannel = sender;
+  const delivered = [];
+  receiver.onmessage = ({ data }) => delivered.push([data, sender.bufferedAmount]);
+  sender.send("A");
+  sender.send("B");
+  // A native batch can beat the sender's scheduled drain check.
+  const events = ["A", "B"].map((data) => ({ data, binary: false }));
+  assert.equal(receiver._dispatchNativeMessageBatch(events), true);
+  assert.equal(sender.bufferedAmount, 2);
+  await new Promise(setImmediate);
+  assert.deepEqual(delivered, [
+    ["A", 2],
+    ["B", 0],
+  ]);
+  assert.equal(sender._pendingPairedDeliveryBytes, 0);
+});
+
+test("a final receipt can beat native handoff and is released on drain or refill", async (t) => {
+  for (const refill of [false, true]) {
+    const a = new RTCPeerConnection();
+    const b = new RTCPeerConnection();
+    t.after(() => closeAll(a, b));
+    const native = fakeNativeDataChannel();
+    const sender = RTCDataChannel._fromNative(a, native);
+    const receiver = RTCDataChannel._fromNative(b, fakeNativeDataChannel());
+    receiver._pairedChannel = sender;
+    sender._pairedChannel = receiver;
+    const delivered = [];
+    receiver.onmessage = ({ data }) => delivered.push([data, sender.bufferedAmount]);
+    native.bufferedAmount = 1;
+    sender.send("A");
+    receiver._dispatchNativeMessageBatch([{ binary: false, data: "A" }]);
+    await new Promise(setImmediate);
+    const before = delivered.length;
+    if (refill) sender.send("B");
+    else native.bufferedAmount = 0;
+    sender._handleNativeEvent({ type: "senddrain" });
+    await new Promise(setImmediate);
+    await new Promise(setImmediate);
+    native.bufferedAmount = 0;
+    sender._handleNativeEvent({ type: "senddrain" });
+    assert.equal(before, 0);
+    assert.deepEqual(delivered, [["A", refill ? 1 : 0]]);
+  }
+});
+
 test("old paired receipts cannot drain same-task sends or deferred Blob bytes", async (t) => {
   for (const payload of ["C", Uint8Array.of(67), new Blob(["C"])]) {
     const a = new RTCPeerConnection();

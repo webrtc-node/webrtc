@@ -167,6 +167,7 @@ export class RTCDataChannel extends SimpleEventTarget {
   _pendingBufferedAmountDecrease: number;
   _bufferedAmountDecreaseScheduled: boolean;
   _bufferedAmountDrainTimer?: ReturnType<typeof setTimeout>;
+  _pairedDeliveryWaiting = false;
   _sendTail: Promise<unknown>;
   _pendingSendCount: number;
   _nativeCloseScheduled: boolean;
@@ -456,21 +457,33 @@ export class RTCDataChannel extends SimpleEventTarget {
 
   _scheduleBufferedAmountDecrease(waitForNativeDrain = false) {
     if (this._bufferedAmountDecreaseScheduled) return;
+    const run = () => {
+      this._bufferedAmountDrainTimer = undefined;
+      this._bufferedAmountDecreaseScheduled = false;
+      this._flushBufferedAmountDecrease();
+      // A new send belongs to a later burst and must not hold an old receipt.
+      if (!this._pendingBufferedAmountDecrease || this._pendingPairedDeliveryBytes) {
+        this._resumePairedDelivery();
+      }
+    };
     if (waitForNativeDrain) {
-      this._bufferedAmountDrainTimer ??= setTimeout(() => {
-        this._bufferedAmountDrainTimer = undefined;
-        this._flushBufferedAmountDecrease();
-      }, BUFFERED_AMOUNT_NATIVE_DRAIN_POLL_INTERVAL_MS);
+      this._bufferedAmountDrainTimer ??= setTimeout(
+        run,
+        BUFFERED_AMOUNT_NATIVE_DRAIN_POLL_INTERVAL_MS,
+      );
       return;
     }
     // A send or drain notification takes priority over the fallback poll.
     clearTimeout(this._bufferedAmountDrainTimer);
     this._bufferedAmountDrainTimer = undefined;
     this._bufferedAmountDecreaseScheduled = true;
-    setImmediate(() => {
-      this._bufferedAmountDecreaseScheduled = false;
-      this._flushBufferedAmountDecrease();
-    });
+    setImmediate(run);
+  }
+
+  _resumePairedDelivery() {
+    if (!this._pairedDeliveryWaiting) return;
+    this._pairedDeliveryWaiting = false;
+    this._pairedChannel?._scheduleMessageEventFlush();
   }
 
   // Bytes handed to native stay counted until native reports them drained.
@@ -661,17 +674,21 @@ export class RTCDataChannel extends SimpleEventTarget {
     event._pairedDeliveryReceived = true;
     sender._pendingPairedDeliveryBytes = Math.max(0, sender._pendingPairedDeliveryBytes - size);
     // Receipts coordinate close. A delayed receipt can belong to an already
-    // drained burst, so it must never debit newer sends. Yield to an imminent
-    // low-water event so its listeners can subscribe before message delivery.
-    const threshold = sender._bufferedAmountLowThreshold;
-    if (
-      !sender._pendingBufferedAmountDecrease ||
-      sender._bufferedAmount <= threshold ||
-      !sender._hasEventConsumer("bufferedamountlow")
-    )
-      return false;
-    const deferred = sender._bufferedAmount - sender._pendingBufferedAmountDecrease;
-    if (deferred + sender._native.bufferedAmount > threshold) return false;
+    // drained burst, so it must never debit newer sends. Give the final message
+    // a chance to observe native drain even without a low-water listener.
+    if (!sender._pendingBufferedAmountDecrease) return false;
+    if (sender._pendingPairedDeliveryBytes > 0) {
+      const threshold = sender._bufferedAmountLowThreshold;
+      if (sender._bufferedAmount <= threshold || !sender._hasEventConsumer("bufferedamountlow")) {
+        return false;
+      }
+      const deferred = sender._bufferedAmount - sender._pendingBufferedAmountDecrease;
+      if (deferred + sender._native.bufferedAmount > threshold) return false;
+    } else {
+      // The native send worker may still be completing this handoff. Let its
+      // existing drain notification or poll resume delivery in that case.
+      sender._pairedDeliveryWaiting = true;
+    }
     sender._scheduleBufferedAmountDecrease();
     return true;
   }
@@ -895,6 +912,7 @@ export class RTCDataChannel extends SimpleEventTarget {
     this._queuedNativeEvents.length = 0;
     this._queuedMessageEvents.length = 0;
     this._queuedMessageEventIndex = 0;
+    this._resumePairedDelivery();
     if (this._pairedChannel?._pairedChannel === this) this._pairedChannel._pairedChannel = null;
     this._pairedChannel = null;
     this._pc._unregisterDataChannelId(this);
@@ -1086,6 +1104,7 @@ export class RTCDataChannel extends SimpleEventTarget {
       }
 
       if (this._messageEventGateActive) return;
+      if (this._pairedChannel?._pairedDeliveryWaiting) return;
       if (this._messageConsumerGateActive && !this._hasEventConsumer("message")) return;
       if (this._messageConsumerGateActive) this._messageConsumerGateActive = false;
 
@@ -1105,7 +1124,7 @@ export class RTCDataChannel extends SimpleEventTarget {
         ? handler
         : null;
       if (this._markPairedDeliveryReceived(event)) {
-        // Let bufferedamountlow promise continuations attach their message handlers.
+        // Resume after the sender's drain check and any low-water continuations.
         this._queuedMessageEventIndex--;
         this._scheduleMessageEventContinuation();
         return;
