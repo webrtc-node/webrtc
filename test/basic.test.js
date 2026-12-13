@@ -1163,6 +1163,33 @@ test("data-channel opening burst is delivered after the datachannel event task",
   answerer.close();
 });
 
+test("SCTP failure dispatch does not depend on registered close listeners", (t) => {
+  for (const remoteClosing of [false, true]) {
+    for (const observeError of [true, false]) {
+      for (const observeClose of [false, true]) {
+        const peer = new RTCPeerConnection();
+        t.after(() => peer.close());
+        const channel = RTCDataChannel._fromNative(peer, fakeNativeDataChannel());
+        const events = [];
+        if (observeError) channel.onerror = ({ error }) => events.push(error.errorDetail);
+        if (observeClose) channel.onclose = () => events.push("close");
+        peer._connectionState = "failed";
+        if (remoteClosing) {
+          channel._readyState = "closing";
+          channel._finishRemoteClose();
+        } else {
+          channel._handlePeerConnectionFailure();
+        }
+        assert.equal(channel.readyState, "closed");
+        assert.deepEqual(events, [
+          ...(observeError ? ["sctp-failure"] : []),
+          ...(observeClose ? ["close"] : []),
+        ]);
+      }
+    }
+  }
+});
+
 test("remote peer failure does not discard messages already received", async (t) => {
   for (const channelCloseFirst of [false, true]) {
     const peer = new RTCPeerConnection();

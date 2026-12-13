@@ -825,20 +825,8 @@ export class RTCDataChannel extends SimpleEventTarget {
       this._pc.iceConnectionState === "closed" ||
       this._pc.iceConnectionState === "disconnected" ||
       this._pc.iceConnectionState === "failed";
-    if (peerFailed && this._hasEventConsumer("error") && this._hasEventConsumer("close")) {
-      this.dispatchEvent(
-        new RTCErrorEvent("error", {
-          error: new RTCError(
-            {
-              errorDetail: "sctp-failure",
-              sctpCauseCode: null,
-            },
-            "The SCTP association was closed",
-          ),
-        }),
-      );
-    }
-    this._handleClose();
+    if (peerFailed) this._handlePeerConnectionFailure();
+    else this._handleClose();
   }
 
   _handleRemoteChannelClose() {
@@ -862,19 +850,17 @@ export class RTCDataChannel extends SimpleEventTarget {
     if (this._readyState === "open") {
       this._readyState = "closing";
     }
-    if (this._hasEventConsumer("error") && this._hasEventConsumer("close")) {
-      this.dispatchEvent(
-        new RTCErrorEvent("error", {
-          error: new RTCError(
-            {
-              errorDetail: "sctp-failure",
-              sctpCauseCode: null,
-            },
-            "The SCTP association was closed",
-          ),
-        }),
-      );
-    }
+    this.dispatchEvent(
+      new RTCErrorEvent("error", {
+        error: new RTCError(
+          {
+            errorDetail: "sctp-failure",
+            sctpCauseCode: null,
+          },
+          "The SCTP association was closed",
+        ),
+      }),
+    );
     this._handleClose();
   }
 
