@@ -132,6 +132,12 @@ single element store. Binary payloads up to 16 KiB are copied into ordinary
 `ArrayBuffer`s; larger payloads are handed over as external buffers without a
 copy.
 
+An incoming channel can produce callbacks before JavaScript receives its
+`datachannel` announcement. The dispatcher tracks incoming binding IDs from
+callback registration until it delivers the announcement. The facade buffers
+early events for these bindings in arrival order. Once a channel unregisters,
+late callbacks are discarded even if another channel reuses its SCTP stream.
+
 The typed `nonstandard` namespace is the boundary for the small set of
 libdatachannel-specific operations exposed for advanced integrations. It does
 not change the standard facade and does not expose the complete native API.

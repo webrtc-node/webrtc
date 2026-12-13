@@ -1335,12 +1335,76 @@ test("each binary message in a native batch uses the receiver's current binaryTy
   );
 });
 
+test("only unannounced bindings buffer early events and stream reuse cannot revive a binding", async (t) => {
+  const peer = new RTCPeerConnection();
+  t.after(() => peer.close());
+  const incoming = fakeNativeDataChannel();
+  const id = incoming.bindingId;
+  let pending = true;
+  peer._native = {
+    isDataChannelPending: (binding) => pending && binding === id,
+    close() {},
+  };
+  const delivered = [];
+  const announce = (native) =>
+    peer._handleNativeEvent({
+      target: "peerconnection",
+      type: "datachannel",
+      channel: native,
+      channelId: native.bindingId,
+      channelReadyState: "open",
+    });
+  const single = (type, data) =>
+    peer._handleNativeEvent({
+      target: "datachannel",
+      type,
+      channelId: id,
+      binary: false,
+      data,
+    });
+  let closes = 0;
+  peer.ondatachannel = ({ channel }) => {
+    delivered.push("announced");
+    channel.onmessage = ({ data }) => delivered.push(data);
+    channel.onclose = () => ++closes;
+  };
+  single("message", "first");
+  peer._handleNativeMessages(Uint32Array.of(id, id), ["second", "third"]);
+  assert.equal(peer._pendingNativeDataChannelEvents.get(id).length, 3);
+  pending = false;
+  announce(incoming);
+  const channel = peer._channels.get(id);
+  const message = waitFor(channel, "message");
+  single("message", "fourth");
+  await message;
+  while (delivered.length < 5) await waitFor(channel, "message");
+  assert.deepEqual(delivered, ["announced", "first", "second", "third", "fourth"]);
+  channel._handleClose();
+  assert.equal(closes, 1);
+  const replacement = { ...fakeNativeDataChannel(), bindingId: id + 1, id: incoming.id };
+  const announced = waitFor(peer, "datachannel");
+  announce(replacement);
+  const current = waitFor((await announced).channel, "message");
+  single("close");
+  single("message", "retired");
+  peer._handleNativeMessages(Uint32Array.of(id, id, id + 1), ["old", "old", "current"]);
+  await current;
+  assert.equal(peer._pendingNativeDataChannelEvents.size, 0);
+  assert.equal(closes, 1);
+  assert.deepEqual(delivered.slice(5), ["announced", "current"]);
+});
+
 test("peer close discards pending and late native message batches", (t) => {
   const pc = new RTCPeerConnection();
   t.after(() => pc.close());
   const channel = pc.createDataChannel("close-during-batch");
   const id = channel._native.bindingId;
   const unknownId = id + 1;
+  const native = pc._native;
+  pc._native = {
+    isDataChannelPending: (binding) => binding === unknownId,
+    close: () => native.close(),
+  };
   pc._handleNativeMessages(Uint32Array.of(unknownId), ["before announcement"]);
   assert.equal(pc._pendingNativeDataChannelEvents.size, 1);
   channel.onmessage = () => pc.close();

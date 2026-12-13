@@ -135,6 +135,7 @@ export type NativeEventCallback = (
 ) => void;
 
 export interface NativePeerConnection {
+  isDataChannelPending(bindingId: number): boolean;
   createDataChannel(label: string, options?: NativeDataChannelOptions): NativeDataChannel;
   createOffer(): NativeDescription;
   createAnswer(): NativeDescription;

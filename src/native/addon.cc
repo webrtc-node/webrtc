@@ -25,6 +25,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -302,6 +303,24 @@ struct EventDispatcher : public std::enable_shared_from_this<EventDispatcher> {
 
 	~EventDispatcher() { Close(); }
 
+	// A message drain already scheduled for another channel can run before
+	// the incoming channel's announcement. Track only that short interval.
+	void ExpectChannel(uint32_t id) {
+		std::lock_guard lock(lifecycleMutex);
+		if (active)
+			pendingChannels.insert(id);
+	}
+
+	bool IsChannelPending(uint32_t id) {
+		std::lock_guard lock(lifecycleMutex);
+		return pendingChannels.count(id) != 0;
+	}
+
+	void CancelChannelAnnouncement(uint32_t id) {
+		std::lock_guard lock(lifecycleMutex);
+		pendingChannels.erase(id);
+	}
+
 	void Emit(NativeEvent event) {
 		if (event.target != "datachannel" || event.type != "message") {
 			EmitDirect(std::move(event));
@@ -335,13 +354,17 @@ struct EventDispatcher : public std::enable_shared_from_this<EventDispatcher> {
 		}
 
 		napi_status status = tsfn.NonBlockingCall(queued, DispatchDirect);
-		if (status != napi_ok)
+		if (status != napi_ok) {
+			if (queued->channel)
+				pendingChannels.erase(queued->channelId);
 			delete queued;
+		}
 	}
 
 	void Close() {
 		std::lock_guard<std::mutex> lock(lifecycleMutex);
 		pendingEvents.clear();
+		pendingChannels.clear();
 		dispatchScheduled = false;
 		if (active) {
 			active = false;
@@ -413,6 +436,8 @@ private:
 			std::lock_guard lock(scoped->dispatcher->lifecycleMutex);
 			if (!scoped->dispatcher->active)
 				return;
+			if (scoped->channel)
+				scoped->dispatcher->pendingChannels.erase(scoped->channelId);
 		}
 		callback.Call({EventToObject(env, *scoped)});
 	}
@@ -445,6 +470,7 @@ private:
 	bool active = true;
 	std::mutex lifecycleMutex;
 	std::vector<NativeEvent> pendingEvents;
+	std::unordered_set<uint32_t> pendingChannels;
 	bool dispatchScheduled = false;
 	NativeDispatcher tsfn;
 };
@@ -669,11 +695,20 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 	                                              std::shared_ptr<SendQueue> sendQueue,
 	                                              std::shared_ptr<PeerSendHandoff> handoff,
 	                                              ChannelOptions options,
+	                                              bool incoming,
 	                                              ClosedCallback closedCallback) {
 		auto binding = std::shared_ptr<ChannelBinding>(new ChannelBinding(
 		    std::move(dataChannel), std::move(dispatcher), std::move(sendQueue), std::move(handoff),
 		    std::move(options), std::move(closedCallback)));
-		binding->AttachCallbacks();
+		if (incoming)
+			binding->dispatcher->ExpectChannel(binding->id);
+		try {
+			binding->AttachCallbacks();
+		} catch (...) {
+			if (incoming)
+				binding->dispatcher->CancelChannelAnnouncement(binding->id);
+			throw;
+		}
 		return binding;
 	}
 
@@ -1375,14 +1410,14 @@ struct PeerBinding : public std::enable_shared_from_this<PeerBinding> {
 	}
 
 	std::shared_ptr<ChannelBinding> AddChannel(std::shared_ptr<rtc::DataChannel> dataChannel,
-	                                           ChannelOptions options) {
+	                                           ChannelOptions options, bool incoming = false) {
 		if (shutdown.load()) {
 			CloseDataChannelForTeardown(dataChannel);
 			return nullptr;
 		}
 		std::weak_ptr<PeerBinding> weak = shared_from_this();
 		auto channel = ChannelBinding::Create(
-		    std::move(dataChannel), dispatcher, sendQueue, handoff, std::move(options),
+		    std::move(dataChannel), dispatcher, sendQueue, handoff, std::move(options), incoming,
 		    [weak](uint32_t id, const ChannelBinding *expected) {
 			    if (auto self = weak.lock())
 				    self->RemoveChannel(id, expected);
@@ -1555,8 +1590,8 @@ private:
 
 		peerConnection->onDataChannel([weak](std::shared_ptr<rtc::DataChannel> dataChannel) {
 			if (auto self = weak.lock()) {
-				auto channel =
-				    self->AddChannel(dataChannel, ChannelBinding::IncomingOptions(dataChannel));
+				auto channel = self->AddChannel(
+				    dataChannel, ChannelBinding::IncomingOptions(dataChannel), /*incoming=*/true);
 				if (!channel)
 					return;
 				NativeEvent event;
@@ -1603,6 +1638,7 @@ public:
 		    env, "NativePeerConnection",
 		    {
 		        InstanceMethod("createDataChannel", &NativePeerConnection::CreateDataChannel),
+		        InstanceMethod("isDataChannelPending", &NativePeerConnection::IsDataChannelPending),
 		        InstanceMethod("createOffer", &NativePeerConnection::CreateOffer),
 		        InstanceMethod("createAnswer", &NativePeerConnection::CreateAnswer),
 		        InstanceMethod("setLocalDescription", &NativePeerConnection::SetLocalDescription),
@@ -1658,6 +1694,12 @@ private:
 		if (!binding_ || !binding_->peerConnection)
 			throw Napi::Error::New(env, "Native peer connection is closed");
 		return binding_->peerConnection;
+	}
+
+	Napi::Value IsDataChannelPending(const Napi::CallbackInfo &info) {
+		RequirePeer(info.Env());
+		const uint32_t id = info[0].As<Napi::Number>().Uint32Value();
+		return Napi::Boolean::New(info.Env(), binding_->dispatcher->IsChannelPending(id));
 	}
 
 	Napi::Value CreateDataChannel(const Napi::CallbackInfo &info) {

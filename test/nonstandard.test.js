@@ -13,6 +13,7 @@ test("native peer methods and accessors reject calls after close", () => {
   peer.close();
   const operations = [
     () => peer.createDataChannel("closed"),
+    () => peer.isDataChannelPending(1),
     () => peer.createOffer(),
     () => peer.createAnswer(),
     () => peer.setLocalDescription(),
