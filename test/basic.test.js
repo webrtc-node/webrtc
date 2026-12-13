@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const path = require("node:path");
 const test = require("node:test");
+const { sendBufferedBursts } = require("./fixtures/buffered-bursts");
 const {
   RTCPeerConnection,
   RTCDtlsTransport,
@@ -514,32 +515,6 @@ test("closing during queued peer operations aborts without accessing a closed na
   assert.deepEqual(await runNodeScript(script), { code: 0, signal: null, output: "" });
 });
 
-test("native close suppression is restart-scoped and one-shot", () => {
-  const pc = new RTCPeerConnection();
-  const dc = pc.createDataChannel("close-suppression");
-
-  pc._pairedPeer = {};
-  pc._connectionState = "connected";
-  pc._iceConnectionState = "connected";
-  pc._sctpTransport = { state: "connected" };
-  dc._readyState = "open";
-  dc._pairedChannel = { readyState: "open" };
-
-  assert.equal(dc._shouldSuppressSpuriousNativeClose(), false);
-  dc._armNativeCloseSuppression();
-  assert.equal(dc._shouldSuppressSpuriousNativeClose(), true);
-  assert.equal(dc._shouldSuppressSpuriousNativeClose(), false);
-  dc._armNativeCloseSuppression();
-  dc._nativeCloseSuppressionDeadline = Date.now() - 1;
-  assert.equal(dc._shouldSuppressSpuriousNativeClose(), false);
-
-  dc._pairedChannel = null;
-  dc._readyState = "connecting";
-  pc._pairedPeer = null;
-  pc._sctpTransport = null;
-  pc.close();
-});
-
 test("RTCDataChannel bufferedAmountLowThreshold uses unsigned long conversion", () => {
   const pc = new RTCPeerConnection();
   const dc = pc.createDataChannel("threshold");
@@ -707,85 +682,163 @@ test("RTCDataChannel bufferedAmount waits for native queue drain", async (t) => 
   assert.equal(lowEvents, 1);
 });
 
-test("RTCDataChannel paired delivery consumes pending bufferedAmount decrease", async (t) => {
-  const pc = new RTCPeerConnection();
-  const dc = pc.createDataChannel("paired-native-buffered");
-  const nativeChannel = dc._native;
-  const fakeNativeChannel = Object.create(nativeChannel);
-  Object.defineProperty(fakeNativeChannel, "bufferedAmount", {
-    get() {
-      return 64;
-    },
-  });
-  dc._native = fakeNativeChannel;
-  t.after(() => {
-    dc._native = nativeChannel;
-    pc.close();
-  });
-
-  let lowEvents = 0;
-  dc.addEventListener("bufferedamountlow", () => {
-    lowEvents += 1;
-  });
-
-  dc._increaseBufferedAmount(32);
-  assert.equal(dc.bufferedAmount, 32);
-  assert.equal(dc._pendingBufferedAmountDecrease, 32);
-
-  dc._decreaseBufferedAmountForPairedDelivery(32);
-  assert.equal(dc.bufferedAmount, 0);
-  assert.equal(dc._pendingBufferedAmountDecrease, 0);
-  assert.equal(lowEvents, 1);
-
-  await delay(50);
-  assert.equal(dc.bufferedAmount, 0);
-  assert.equal(dc._pendingBufferedAmountDecrease, 0);
-  assert.equal(lowEvents, 1);
+test("the final paired message observes native drain without a low-water listener", async (t) => {
+  const a = new RTCPeerConnection();
+  const b = new RTCPeerConnection();
+  t.after(() => closeAll(a, b));
+  const sender = RTCDataChannel._fromNative(a, fakeNativeDataChannel());
+  const receiver = RTCDataChannel._fromNative(b, fakeNativeDataChannel());
+  sender._pairedChannel = receiver;
+  receiver._pairedChannel = sender;
+  const delivered = [];
+  receiver.onmessage = ({ data }) => delivered.push([data, sender.bufferedAmount]);
+  sender.send("A");
+  sender.send("B");
+  // A native batch can beat the sender's scheduled drain check.
+  const events = ["A", "B"].map((data) => ({ data, binary: false }));
+  assert.equal(receiver._dispatchNativeMessageBatch(events), true);
+  assert.equal(sender.bufferedAmount, 2);
+  await new Promise(setImmediate);
+  assert.deepEqual(delivered, [
+    ["A", 2],
+    ["B", 0],
+  ]);
+  assert.equal(sender._pendingPairedDeliveryBytes, 0);
 });
 
-test("RTCDataChannel synthetic paired bufferedAmount decreases in send order", async (t) => {
+test("a final receipt can beat native handoff and is released on drain or refill", async (t) => {
+  for (const refill of [false, true]) {
+    const a = new RTCPeerConnection();
+    const b = new RTCPeerConnection();
+    t.after(() => closeAll(a, b));
+    const native = fakeNativeDataChannel();
+    const sender = RTCDataChannel._fromNative(a, native);
+    const receiver = RTCDataChannel._fromNative(b, fakeNativeDataChannel());
+    receiver._pairedChannel = sender;
+    sender._pairedChannel = receiver;
+    const delivered = [];
+    receiver.onmessage = ({ data }) => delivered.push([data, sender.bufferedAmount]);
+    native.bufferedAmount = 1;
+    sender.send("A");
+    receiver._dispatchNativeMessageBatch([{ binary: false, data: "A" }]);
+    await new Promise(setImmediate);
+    const before = delivered.length;
+    if (refill) sender.send("B");
+    else native.bufferedAmount = 0;
+    sender._handleNativeEvent({ type: "senddrain" });
+    await new Promise(setImmediate);
+    await new Promise(setImmediate);
+    native.bufferedAmount = 0;
+    sender._handleNativeEvent({ type: "senddrain" });
+    assert.equal(before, 0);
+    assert.deepEqual(delivered, [["A", refill ? 1 : 0]]);
+  }
+});
+
+test("old paired receipts cannot drain same-task sends or deferred Blob bytes", async (t) => {
+  for (const payload of ["C", Uint8Array.of(67), new Blob(["C"])]) {
+    const a = new RTCPeerConnection();
+    const b = new RTCPeerConnection();
+    t.after(() => closeAll(a, b));
+    const native = fakeNativeDataChannel();
+    const sender = RTCDataChannel._fromNative(a, native);
+    const receiver = RTCDataChannel._fromNative(b, fakeNativeDataChannel());
+    sender._pairedChannel = receiver;
+    receiver._pairedChannel = sender;
+    const lows = [];
+    sender.onbufferedamountlow = () => lows.push(sender.bufferedAmount);
+    const first = waitFor(sender, "bufferedamountlow");
+    sender.send("A");
+    sender.send("B");
+    await first;
+    assert.equal(sender.bufferedAmount, 0);
+    const messages = [];
+    let amount;
+    receiver.onmessage = ({ data }) => {
+      messages.push(data);
+      if (data === "A") {
+        sender.send(payload);
+        queueMicrotask(() => {
+          amount = sender.bufferedAmount;
+        });
+      }
+    };
+    native.bufferedAmount = 1;
+    receiver._queueMessageEvents(["A", "B"].map((data) => ({ data, binary: false })));
+    await new Promise(setImmediate);
+    await sender._sendTail;
+    assert.equal(amount, 1);
+    assert.deepEqual(messages, ["A", "B"]);
+    assert.equal(sender.bufferedAmount, 1);
+    assert.equal(sender._pendingPairedDeliveryBytes, 1);
+    assert.deepEqual(lows, [0]);
+    const second = waitFor(sender, "bufferedamountlow");
+    native.bufferedAmount = 0;
+    sender._handleNativeEvent({ type: "senddrain" });
+    assert.equal(sender.bufferedAmount, 1);
+    await second;
+    assert.deepEqual(lows, [0, 0]);
+  }
+});
+
+for (const negotiated of [false, true]) {
+  test(`paired native drain tracks repeated bursts (negotiated=${negotiated})`, async (t) => {
+    const a = new RTCPeerConnection();
+    const b = new RTCPeerConnection();
+    t.after(() => closeAll(a, b));
+    const options = negotiated ? { negotiated: true, id: 4 } : {};
+    const sender = a.createDataChannel("bursts", options);
+    const incoming = negotiated
+      ? b.createDataChannel("bursts", options)
+      : waitFor(b, "datachannel").then((event) => event.channel);
+    await exchangeOfferAnswer(a, b);
+    const receiver = await incoming;
+    await Promise.all([waitForOpen(sender), waitForOpen(receiver)]);
+    assert.ok(sender._pairedChannel === receiver);
+    assert.ok(sender._native.bindingId > 0 && receiver._native.bindingId > 0);
+    assert.ok(sender._native.isOpen && receiver._native.isOpen);
+
+    const received = [];
+    receiver._gateMessageEventsUntilConsumer();
+    const { count: total } = await sendBufferedBursts(sender, () => {
+      receiver.onmessage = ({ data }) => received.push(new DataView(data).getUint32(0, true));
+    });
+    const deadline = Date.now() + 10000;
+    while (received.length < total && Date.now() < deadline) await delay(5);
+    assert.deepEqual(
+      received,
+      Array.from({ length: total }, (_, i) => i),
+    );
+    assert.equal(sender._pendingPairedDeliveryBytes, 0);
+  });
+}
+
+async function openNativePair(t) {
   const offerer = new RTCPeerConnection();
   const answerer = new RTCPeerConnection();
   t.after(() => closeAllAndWait(offerer, answerer));
+  const local = offerer.createDataChannel("native-pair");
+  const incoming = waitFor(answerer, "datachannel");
+  await exchangeOfferAnswer(offerer, answerer);
+  const { channel: remote } = await incoming;
+  await Promise.all([waitForOpen(local), waitForOpen(remote)]);
+  assert.ok(local._native.isOpen && remote._native.isOpen);
+  return { local, remote };
+}
 
-  const local = offerer.createDataChannel("paired-buffered-order");
-  local._assignId(1);
-  local._readyState = "open";
-  const remote = answerer._createSyntheticIncomingDataChannel(local, 1);
-  remote._readyState = "open";
-  assert.equal(local._usesSyntheticPairDelivery(), true);
-
-  const observedBufferedAmounts = [];
-  const originalHandleNativeEvent = remote._handleNativeEvent.bind(remote);
-  remote._handleNativeEvent = (event, ...args) => {
-    if (event.type === "message") {
-      observedBufferedAmounts.push(local.bufferedAmount);
-    }
-    return originalHandleNativeEvent(event, ...args);
-  };
-  t.after(() => {
-    remote._handleNativeEvent = originalHandleNativeEvent;
-  });
-
+test("paired native sends preserve FIFO and drain bufferedAmount", async (t) => {
+  const { local, remote } = await openNativePair(t);
   const messagesPromise = collectMessages(remote, 2);
   local.send("a");
   local.send("b");
 
   assert.equal(local.bufferedAmount, 2);
   assert.deepEqual(await messagesPromise, ["a", "b"]);
-  assert.deepEqual(observedBufferedAmounts, [2, 1]);
   assert.equal(local.bufferedAmount, 0);
 });
 
-test("synthetic paired binary sends copy bytes without calling source buffer properties", async (t) => {
-  const offerer = new RTCPeerConnection();
-  const answerer = new RTCPeerConnection();
-  t.after(() => closeAll(offerer, answerer));
-  const local = offerer.createDataChannel("paired-copy");
-  local._assignId(1);
-  local._readyState = "open";
-  const remote = answerer._createSyntheticIncomingDataChannel(local, 1);
-  remote._readyState = "open";
+test("paired native binary sends copy bytes without calling source buffer properties", async (t) => {
+  const { local, remote } = await openNativePair(t);
   const messages = collectMessages(remote, 1);
   const buffer = Uint8Array.of(0, 1, 2, 3, 0).buffer;
   Object.defineProperty(buffer, "slice", {
@@ -971,6 +1024,28 @@ test("restartIce renegotiates without closing data channels", async (t) => {
 
   offerer.close();
   answerer.close();
+});
+
+test("serialized ICE restart offers support applying the answer on the caller first", async (t) => {
+  const a = new RTCPeerConnection();
+  const b = new RTCPeerConnection();
+  t.after(() => closeAllAndWait(a, b));
+  const local = a.createDataChannel("restart-answer");
+  const incoming = waitFor(b, "datachannel");
+  await exchangeOfferAnswer(a, b);
+  const { channel: remote } = await incoming;
+  await Promise.all([waitForOpen(local), waitForOpen(remote)]);
+  a.restartIce();
+  await a.setLocalDescription(await a.createOffer());
+  await b.setRemoteDescription(a.localDescription.toJSON());
+  const answer = await b.createAnswer();
+  await a.setRemoteDescription(answer);
+  await b.setLocalDescription(answer);
+  assert.equal(a.signalingState, "stable");
+  assert.equal(b.signalingState, "stable");
+  const received = collectMessages(remote, 1);
+  local.send("after serialized offer");
+  assert.deepEqual(await received, ["after serialized offer"]);
 });
 
 test("restartIce has no effect after close", () => {

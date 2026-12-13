@@ -167,26 +167,22 @@ state change events.
 
 ## Data channel closing
 
-libdatachannel does not expose a native `closing` ready state. The JS facade
-synthesizes `readyState === "closing"` and a `closing` event when
-`RTCDataChannel.close()` is called. If application data was queued in the same
-task, the facade marks the channel as closing immediately but briefly delays the
-native SCTP close so the just-queued message can be delivered before reset.
+libdatachannel does not expose a native `closing` ready state. Calling
+`RTCDataChannel.close()` sets the local channel's `readyState` to `"closing"`
+immediately. If application data was queued in the same task, the facade
+briefly delays the native SCTP close to allow delivery before reset. The
+receiving channel dispatches `closing` when it observes the remote close.
 
 Impact: local close behavior is browser-shaped in the JS layer. The current WPT
 runner passes `RTCDataChannel-close.html`, including remote `closing`, repeated
 open/send/close, and peer-close `RTCErrorEvent` cases.
 
-For same-process peers that have exchanged SDP through this facade, the JS layer
-also pairs peer connections and data channels by SDP/stream id. That pairing
-synthesizes remote data-channel close/error events when native close callbacks
-are late or uneven under stress. During ICE restart, it also permits one
-healthy-state native close callback to be ignored within a bounded window,
-avoiding the known restart race without suppressing later closes indefinitely.
-Send-drain closes still wait for native delivery so queued messages are not
-truncated. Same-process close, `bufferedAmount`, and state timing therefore do
-not fully exercise the network path; place peers in separate Node environments,
-such as `worker_threads`, to observe remote-peer behavior.
+Same-process channels use native SCTP for delivery and remote channel closure.
+A close from the active binding remains effective during ICE restart. A copied
+offer or matching stream ID alone cannot close an established channel.
+Reciprocally paired peers still coordinate delivery timing and can notify
+each other of peer shutdown before the SCTP handshake completes. Use separate
+Node processes to exercise the transport without that coordination.
 
 Explicit `RTCPeerConnection.close()` closes the peer and its channels
 synchronously in JavaScript. The native teardown thread can defer transport
@@ -251,12 +247,14 @@ increases.
 
 The native drain guard also includes payloads queued for the environment's send
 worker until their handoff to SCTP finishes. Native low-water callbacks and a
-native event for an emptied send-worker backlog prompt the facade to reduce the
-counter, so `bufferedamountlow` follows the transport without waiting for a
-timer; a 10 ms poll remains only for partial progress between those events.
-For paired same-process channels,
-message delivery that fires `bufferedamountlow` yields before dispatching the
-message, allowing promise continuations waiting on the low-water event to run.
+native event for an emptied send-worker backlog schedule a single check after
+the current task. A 10 ms poll covers partial progress between those events.
+For paired same-process channels, receipts track outstanding delivery for
+graceful close. Only the scheduled check decreases the native-backed counter,
+so delayed receipts cannot drain newer sends. The final paired message yields
+until the worker releases the last bytes or a new send starts another burst.
+Earlier messages also yield when a low-water event is due, allowing promise
+continuations to attach listeners.
 
 Impact: this is intentionally shimmed in JS. The current WPT runner passes
 `RTCDataChannel-bufferedAmount.html`.
@@ -298,6 +296,10 @@ facade treats `restartIce()` as a W3C-shaped renegotiation request and preserves
 existing data channels through the offer/answer exchange. It keeps the existing
 ICE ufrag/password because advertising credentials that the native transport did
 not adopt would disconnect browser peers.
+
+Rolling back a local restart offer preserves the established ICE candidates
+and peer association. Rolling back the initial offer clears the pending
+transport state.
 
 Impact: the selected suite covers data-channel liveness with
 `RTCDataChannel-iceRestart.html`, closed-state no-op behavior from

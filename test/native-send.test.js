@@ -6,8 +6,198 @@ const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const test = require("node:test");
 const vm = require("node:vm");
+const { RTCPeerConnection } = require("..");
+const { sendBufferedBursts } = require("./fixtures/buffered-bursts");
 const { runBurst, MARKER } = require("./fixtures/peer-close-burst");
 const { connectRemotePeer } = require("./fixtures/remote-datachannel");
+const { answerer, endpoint } = require("./fixtures/transport-parity");
+
+for (const separate of [true, false]) {
+  const location = separate ? "child process" : "same process";
+  const cases = ["ordinary", "relay", "negotiated relay", "delayed", "close before"];
+  for (const mode of cases) {
+    test(`transport parity: ${mode} ICE with ${location}`, async (t) => {
+      const local = endpoint();
+      t.after(() => local("stop"));
+      const remote = answerer(t, separate);
+      const relay = mode.endsWith("relay");
+      const negotiated = mode.startsWith("negotiated");
+      const cancel = mode === "close before";
+      const delayed = mode === "delayed" || cancel;
+      const pid = await remote("start", { relay, negotiated });
+      assert.equal(pid !== process.pid, separate);
+      await local("start", { relay, negotiated, offerer: true });
+      const offer = await local("description", { delayed });
+      await remote("remote", offer);
+      const answer = await remote("description", { delayed });
+      await local("remote", answer);
+      if (relay || delayed) {
+        assert.ok(!/^a=candidate:/m.test(offer.sdp) && !/^a=candidate:/m.test(answer.sdp));
+        // Observe several event-loop turns with no usable candidate pair.
+        await delay(700);
+        for (const handle of [local, remote]) {
+          const status = await handle("snapshot");
+          assert.equal(status.selected, false);
+          assert.equal(status.nativeOpen, false);
+          assert.deepEqual(status.events, []);
+          assert.deepEqual(status.messages, []);
+          const created = handle === local || negotiated;
+          assert.equal(status.state, created ? "connecting" : null);
+          if (created) assert.equal(await handle("probe"), "InvalidStateError");
+        }
+        if (relay) return;
+        if (cancel) {
+          await local("cancel");
+          await Promise.all([local("control"), remote("control")]);
+        }
+        await remote("trickle", await local("candidates"));
+        await local("trickle", await remote("candidates"));
+        if (cancel) {
+          const [sender, receiver] = await Promise.all([local("confirm"), remote("confirm")]);
+          assert.deepEqual(sender.events, ["close"]);
+          assert.equal(sender.state, "closed");
+          assert.deepEqual(receiver.events, []);
+          assert.equal(receiver.state, null);
+          return;
+        }
+      }
+      const [sender, receiver] = await Promise.all([local("open"), remote("open")]);
+      assert.equal(sender.nativeOpen && receiver.nativeOpen, true);
+      assert.ok([sender, receiver].every(({ ice }) => ["connected", "completed"].includes(ice)));
+      assert.deepEqual(sender.events, ["open"]);
+      assert.deepEqual(receiver.events, ["datachannel", "open"]);
+      await local("send", "offerer");
+      await remote("send", "answerer");
+      const received = await remote("received");
+      assert.deepEqual(received.messages, ["offerer", [0, 128, 255]]);
+      assert.deepEqual(received.events, ["datachannel", "open"]);
+      assert.deepEqual((await local("received")).messages, ["answerer", [0, 128, 255]]);
+    });
+  }
+}
+
+for (const separate of [false, true]) {
+  for (const negotiated of [false, true]) {
+    for (const applied of [false, true]) {
+      test(`active native close after restart offer (applied=${applied}, negotiated=${negotiated}, separate=${separate})`, async (t) => {
+        const local = endpoint();
+        t.after(() => local("stop"));
+        const remote = answerer(t, separate);
+        const pid = await remote("start", { negotiated });
+        assert.equal(pid !== process.pid, separate);
+        await local("start", { offerer: true, negotiated });
+        async function exchange() {
+          await remote("remote", await local("description", {}));
+          await local("remote", await remote("description", {}));
+        }
+        await exchange();
+        await Promise.all([local("open"), remote("open")]);
+        if (applied) {
+          await local("restart");
+          await exchange();
+        } else {
+          await local("propose");
+        }
+        await local("send", "last");
+        assert.deepEqual((await remote("received")).messages, ["last", [0, 128, 255]]);
+        // Trigger a real transport close without the public close() shortcut.
+        await local("nativeClose");
+        for (const handle of [local, remote]) {
+          const status = await handle("closed");
+          assert.deepEqual(status.events.slice(-2), ["closing", "close"]);
+          assert.equal(status.events.filter((type) => type === "close").length, 1);
+          assert.equal(status.nativeOpen, false);
+          assert.equal(status.registered, false);
+          assert.equal(await handle("probe"), "InvalidStateError");
+        }
+      });
+    }
+  }
+}
+
+for (const separate of [false, true]) {
+  for (const negotiated of [false, true]) {
+    for (const closePeer of [false, true]) {
+      test(`copied offer cannot close an established channel (peer=${closePeer}, negotiated=${negotiated}, separate=${separate})`, async (t) => {
+        const local = endpoint();
+        t.after(() => local("stop"));
+        const remote = answerer(t, separate);
+        const pid = await remote("start", { negotiated });
+        assert.equal(pid !== process.pid, separate);
+        await local("start", { offerer: true, negotiated });
+        const offer = await local("description", {});
+        await remote("remote", offer);
+        await local("remote", await remote("description", {}));
+        const [active] = await Promise.all([local("open"), remote("open")]);
+
+        const copy = new RTCPeerConnection();
+        t.after(() => copy.close());
+        const unrelated = closePeer
+          ? null
+          : copy.createDataChannel("unrelated", { negotiated: true, id: active.id });
+        await copy.setRemoteDescription(structuredClone(offer));
+        if (unrelated) {
+          assert.equal(unrelated.readyState, "connecting");
+          const closed = nextEvent(unrelated, "close");
+          unrelated.close();
+          await closed;
+        } else {
+          copy.close();
+        }
+        // Cross the queued close tasks, then prove both endpoints still work.
+        await delay(50);
+        const status = await local("snapshot");
+        assert.equal(status.nativeOpen, true);
+        assert.equal(status.state, "open");
+        assert.equal(status.connection, "connected");
+        assert.deepEqual(status.events, ["open"]);
+        await local("send", "still open");
+        await remote("send", "reply");
+        assert.deepEqual((await remote("received")).messages, ["still open", [0, 128, 255]]);
+        assert.deepEqual((await local("received")).messages, ["reply", [0, 128, 255]]);
+      });
+    }
+  }
+}
+
+for (const separate of [false, true]) {
+  for (const negotiated of [false, true]) {
+    for (const trickle of [false, true]) {
+      test(`restart rollback preserves the active transport (trickle=${trickle}, negotiated=${negotiated}, separate=${separate})`, async (t) => {
+        const local = endpoint();
+        t.after(() => local("stop"));
+        const remote = answerer(t, separate);
+        const pid = await remote("start", { negotiated });
+        assert.equal(pid !== process.pid, separate);
+        await local("start", { offerer: true, negotiated });
+        await remote("remote", await local("description", { delayed: trickle }));
+        await local("remote", await remote("description", { delayed: trickle }));
+        if (trickle) {
+          await remote("trickle", await local("candidates"));
+          await local("trickle", await remote("candidates"));
+        }
+        await Promise.all([local("open"), remote("open")]);
+        const details = () => Promise.all([local("transport"), remote("transport")]);
+        const before = await details();
+        await local("restart");
+        await local("description", {});
+        await local("rollback");
+        const after = await details();
+        await local("send", "active");
+        await remote("send", "response");
+        assert.deepEqual((await remote("received")).messages, ["active", [0, 128, 255]]);
+        assert.deepEqual((await local("received")).messages, ["response", [0, 128, 255]]);
+        for (const transport of before) {
+          assert.ok(transport.candidates.length > 0);
+          assert.ok(transport.remote.length > 0);
+          assert.ok(transport.pair);
+          if (!separate) assert.equal(transport.certificates.length, 1);
+        }
+        assert.deepEqual(after, before);
+      });
+    }
+  }
+}
 
 test("retired bindings release late Worker payloads while a sibling channel stays open", () => {
   const child = spawnSync(
@@ -422,6 +612,15 @@ test("terminating the last addon environment permits a fresh environment to init
 function nextEvent(target, type) {
   return new Promise((resolve) => target.addEventListener(type, resolve, { once: true }));
 }
+
+test("Worker native drain tracks repeated bursts", async (t) => {
+  const remote = await connectRemotePeer({ verifySequence: true });
+  t.after(() => remote.close());
+  const { count, bytes } = await sendBufferedBursts(remote.channel);
+  const received = await remote.request("received", { count });
+  assert.equal(received.count, count);
+  assert.equal(received.bytes, bytes);
+});
 
 test("bufferedamountlow follows native drain instead of the fallback polling interval", async (t) => {
   const remote = await connectRemotePeer();
