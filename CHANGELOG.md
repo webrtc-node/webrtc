@@ -4,7 +4,7 @@ Notable changes to `@webrtc-node/webrtc`. Each release links to its GitHub
 release notes, which include the validation evidence for that version. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## [0.3.4] - 2026-12-13
 
 ### Fixed
 
@@ -12,6 +12,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Release inactive peers and discard late callbacks for retired channels.
 - Bound deferred sends, cancel them on peer shutdown, and count drained bytes
   once when updating `bufferedAmount`.
+- Start locally created channels in `connecting` and avoid duplicate ICE
+  `checking` events.
 - Report SCTP errors even when no `close` listener is installed.
 - Require a native channel before announcing it to a peer in the same process.
   Applying a copied offer to another peer no longer closes an active channel.
@@ -21,6 +23,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Build
 
 - Use CMake directly for source builds and retain Node.js 20 support.
+- Verify the libjuice revision pinned by libdatachannel during source builds.
 
 ## [0.3.3] - 2026-12-05
 
@@ -222,6 +225,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[0.3.4]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.4
 [0.3.3]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.3
 [0.3.2]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.2
 [0.3.1]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.1
