@@ -192,9 +192,15 @@ export interface NativeModule {
     expiresMs?: number;
   }): NativeCertificateMaterial;
   takeDefaultCertificate(): NativeCertificateMaterial;
+  stopCertificatePool?(): void;
   importCertificate(options: { certificatePem: string; keyPem: string }): NativeCertificateMaterial;
   cleanup(): void;
 }
 
 // Loading happens once, when this module is first imported.
 export const native = loadNative() as NativeModule;
+
+// Explicit process.exit() skips Node-API environment cleanup. Join the certificate
+// worker synchronously before OpenSSL tears down its process-wide state.
+// An older platform package can still be present before a local native rebuild.
+if (native.stopCertificatePool) process.once("exit", native.stopCertificatePool);

@@ -1976,6 +1976,10 @@ Napi::Object InitAll(Napi::Env env, Napi::Object exports) {
 	NativePeerConnection::Init(env, exports);
 	exports.Set("generateCertificate", Napi::Function::New(env, GenerateCertificate));
 	exports.Set("takeDefaultCertificate", Napi::Function::New(env, TakeDefaultCertificate));
+	exports.Set("stopCertificatePool", Napi::Function::New(env, [](const Napi::CallbackInfo &info) {
+		            info.Env().GetInstanceData<EnvironmentState>()->certificatePool.Stop();
+		            return info.Env().Undefined();
+	            }));
 	exports.Set("importCertificate", Napi::Function::New(env, ImportCertificate));
 	++environmentCount;
 	state->cleanupHook = env.AddCleanupHook(CleanupEnvironment, state);
