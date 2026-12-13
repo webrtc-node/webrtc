@@ -594,7 +594,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
         const previousGatheringState = this._iceGatheringState;
         const rollingBackInitialOffer = !this._currentLocalDescription;
         const nativeBackedRollback =
-          this._localDescription && !isNoMediaSdp(this._localDescription);
+          !this._jsOnlyIceRestartOfferPending &&
+          this._localDescription &&
+          !isNoMediaSdp(this._localDescription);
         if (nativeBackedRollback) {
           this._suppressNextNativeSignalingState = "stable";
           try {
@@ -606,8 +608,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         }
         this._rollbackLocalDescription();
         this._localDescriptionSetByApi = hasDataMediaSection(this._localDescription);
-        this._localIceCandidates = [];
-        this._unregisterLocalDescriptionsForPairing();
+        this._restoreLocalTransportAfterRollback();
         this._syncStatesFromNative();
         this._signalingState = "stable";
         if (rollingBackInitialOffer) {
@@ -1066,17 +1067,18 @@ export class RTCPeerConnection extends SimpleEventTarget {
       const previousSignalingState = this._signalingState;
       let suppressedNativeSignalingState = null;
       let nativeRemoteDescription = remoteDescription;
-      let deferredCandidatesForNative: RTCIceCandidate[] = [];
-      if (normalized.type === "offer") {
-        deferredCandidatesForNative = extractIceCandidatesFromDescription(remoteDescription);
-        if (deferredCandidatesForNative.length > 0) {
-          nativeRemoteDescription = stripIceCandidateLinesFromDescription(remoteDescription);
-        }
+      // Only candidates supplied by the caller are observable. Applying a
+      // same-process answer internally can gather additional candidates.
+      const suppliedCandidates = extractIceCandidatesFromDescription(normalized);
+      const deferredCandidatesForNative = normalized.type === "offer" ? suppliedCandidates : [];
+      if (deferredCandidatesForNative.length > 0) {
+        nativeRemoteDescription = stripIceCandidateLinesFromDescription(remoteDescription);
       }
       // A missing answer throws here, as it did before the types.
       this._ensureNativePeerConnection().setRemoteDescription(
         (nativeRemoteDescription as SessionDescriptionType).toJSON(),
       );
+      for (const candidate of suppliedCandidates) this._rememberRemoteIceCandidate(candidate);
       this._queuePendingRemoteCandidatesForNative(deferredCandidatesForNative);
       this._canTrickleIceCandidates = hasTrickleIceOption(remoteDescription);
       this._remoteDescription = new RTCSessionDescription(remoteDescription);
@@ -1266,13 +1268,14 @@ export class RTCPeerConnection extends SimpleEventTarget {
     }
   }
 
-  _unregisterLocalDescriptionsForPairing() {
+  _unregisterLocalDescriptionsForPairing({ keepPeer = false } = {}) {
     localDescriptionOwnerFinalizer.unregister(this);
     for (const key of this._localDescriptionPairingKeys) {
       const owner = localDescriptionOwners.get(key)?.deref();
       if (!owner || owner === this) localDescriptionOwners.delete(key);
     }
     this._localDescriptionPairingKeys.clear();
+    if (keepPeer) return;
     if (this._pairedPeer?._pairedPeer === this) this._pairedPeer._pairedPeer = null;
     this._pairedPeer = null;
   }
@@ -1332,7 +1335,22 @@ export class RTCPeerConnection extends SimpleEventTarget {
 
   _rememberRemoteIceCandidate(candidate: NormalizedCandidateInit) {
     if (!candidate?.candidate) return;
-    if (!this._remoteIceCandidates.some((entry) => sameCandidate(entry, candidate))) {
+    // A trickled copy of an SDP candidate may omit its index and username
+    // fragment. Keep distinct ICE generations and distinct media sections.
+    const known = this._remoteIceCandidates.some(
+      (entry) =>
+        sameCandidate(entry, candidate) ||
+        (entry.candidate === candidate.candidate &&
+          entry.sdpMid != null &&
+          entry.sdpMid === candidate.sdpMid &&
+          (entry.sdpMLineIndex == null ||
+            candidate.sdpMLineIndex == null ||
+            entry.sdpMLineIndex === candidate.sdpMLineIndex) &&
+          (entry.usernameFragment == null ||
+            candidate.usernameFragment == null ||
+            entry.usernameFragment === candidate.usernameFragment)),
+    );
+    if (!known) {
       this._remoteIceCandidates.push(candidate);
     }
   }
@@ -1880,8 +1898,20 @@ export class RTCPeerConnection extends SimpleEventTarget {
   }
 
   _rollbackLocalDescription() {
+    this._jsOnlyIceRestartOfferPending = false;
     this._pendingLocalDescription = null;
     this._localDescription = this._currentLocalDescription;
+  }
+
+  _restoreLocalTransportAfterRollback() {
+    // Restart offers on an established data transport reuse its native ICE
+    // generation. Discard the offer's registration, not that generation.
+    const established =
+      hasDataMediaSection(this._currentLocalDescription) &&
+      hasDataMediaSection(this._currentRemoteDescription);
+    if (!established) this._localIceCandidates = [];
+    this._unregisterLocalDescriptionsForPairing({ keepPeer: established });
+    if (established) this._registerLocalDescriptionForPairing();
   }
 
   _setPendingRemoteDescription(description: SessionDescriptionType | null) {
@@ -1909,7 +1939,10 @@ export class RTCPeerConnection extends SimpleEventTarget {
     const previousState = this._signalingState;
     const previousGatheringState = this._iceGatheringState;
     const rollingBackInitialOffer = !this._currentLocalDescription;
-    const nativeBackedRollback = this._localDescription && !isNoMediaSdp(this._localDescription);
+    const nativeBackedRollback =
+      !this._jsOnlyIceRestartOfferPending &&
+      this._localDescription &&
+      !isNoMediaSdp(this._localDescription);
     if (nativeBackedRollback) {
       this._suppressNextNativeSignalingState = "stable";
       try {
@@ -1920,8 +1953,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
       }
     }
     this._rollbackLocalDescription();
-    this._localIceCandidates = [];
-    this._unregisterLocalDescriptionsForPairing();
+    this._restoreLocalTransportAfterRollback();
     this._syncStatesFromNative();
     this._signalingState = "stable";
     if (rollingBackInitialOffer) this._iceGatheringState = "new";

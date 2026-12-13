@@ -160,6 +160,45 @@ for (const separate of [false, true]) {
   }
 }
 
+for (const separate of [false, true]) {
+  for (const negotiated of [false, true]) {
+    for (const trickle of [false, true]) {
+      test(`restart rollback preserves the active transport (trickle=${trickle}, negotiated=${negotiated}, separate=${separate})`, async (t) => {
+        const local = endpoint();
+        t.after(() => local("stop"));
+        const remote = answerer(t, separate);
+        const pid = await remote("start", { negotiated });
+        assert.equal(pid !== process.pid, separate);
+        await local("start", { offerer: true, negotiated });
+        await remote("remote", await local("description", { delayed: trickle }));
+        await local("remote", await remote("description", { delayed: trickle }));
+        if (trickle) {
+          await remote("trickle", await local("candidates"));
+          await local("trickle", await remote("candidates"));
+        }
+        await Promise.all([local("open"), remote("open")]);
+        const details = () => Promise.all([local("transport"), remote("transport")]);
+        const before = await details();
+        await local("restart");
+        await local("description", {});
+        await local("rollback");
+        const after = await details();
+        await local("send", "active");
+        await remote("send", "response");
+        assert.deepEqual((await remote("received")).messages, ["active", [0, 128, 255]]);
+        assert.deepEqual((await local("received")).messages, ["response", [0, 128, 255]]);
+        for (const transport of before) {
+          assert.ok(transport.candidates.length > 0);
+          assert.ok(transport.remote.length > 0);
+          assert.ok(transport.pair);
+          if (!separate) assert.equal(transport.certificates.length, 1);
+        }
+        assert.deepEqual(after, before);
+      });
+    }
+  }
+}
+
 test("worker setup failures report both peers without exposing SDP", async (t) => {
   const { RTCPeerConnection } = require("..");
   const failure = new Error("forced answer failure");

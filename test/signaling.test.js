@@ -395,6 +395,20 @@ test("queued descriptions use the argument snapshot taken when the method is cal
   }
 });
 
+test("an inline candidate and its trickled copy share one transport entry", async (t) => {
+  const [caller, callee] = peers(t);
+  caller.createDataChannel("inline");
+  await caller.setLocalDescription();
+  while (caller.iceGatheringState !== "complete") await waitFor(caller, "icegatheringstatechange");
+  await callee.setRemoteDescription(caller.localDescription.toJSON());
+  const ice = callee.sctp.transport.iceTransport;
+  const before = ice.getRemoteCandidates();
+  assert.ok(before.length);
+  const { candidate, sdpMid } = before[0];
+  await callee.addIceCandidate({ candidate, sdpMid });
+  assert.deepEqual(ice.getRemoteCandidates(), before);
+});
+
 test("queued and buffered ICE candidates snapshot mutable candidate objects", async (t) => {
   const [offerer, answerer] = peers(t);
   offerer.createDataChannel("candidate-snapshot");

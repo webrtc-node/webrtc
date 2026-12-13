@@ -1,5 +1,6 @@
 "use strict";
 
+const { createHash } = require("node:crypto");
 const { fork } = require("node:child_process");
 const { once } = require("node:events");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -32,7 +33,7 @@ function endpoint() {
       state: channel?.readyState ?? null,
       registered: Boolean(channel && peer._channels.has(channel._native.bindingId)),
       nativeOpen: Boolean(channel?._native.isOpen && channel._native.bindingId > 0),
-      // Gathered SDP does not populate the facade's trickled-candidate list.
+      // Use the native pair as an independent transport control.
       selected: Boolean(peer._native?.selectedCandidatePair()?.remote),
       ice: peer.iceConnectionState,
       events: [...events],
@@ -100,6 +101,21 @@ function endpoint() {
             ["connected", "completed"].includes(peer.iceConnectionState),
         );
         return snapshot();
+      case "rollback":
+        return peer.setLocalDescription({ type: "rollback" });
+      case "transport": {
+        const dtls = peer.sctp.transport;
+        const ice = dtls.iceTransport;
+        const pair = ice.getSelectedCandidatePair();
+        const hash = (value) => createHash("sha256").update(value).digest("hex");
+        return {
+          signaling: peer.signalingState,
+          candidates: ice.getLocalCandidates().map((c) => hash(c.candidate)),
+          remote: ice.getRemoteCandidates().map((c) => hash(c.candidate)),
+          pair: pair && [hash(pair.local.candidate), hash(pair.remote.candidate)],
+          certificates: dtls.getRemoteCertificates().map((cert) => hash(new Uint8Array(cert))),
+        };
+      }
       case "restart":
         return peer.restartIce();
       case "propose":
