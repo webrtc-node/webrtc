@@ -2135,6 +2135,12 @@ export class RTCPeerConnection extends SimpleEventTarget {
       await this._applyJsOnlyLocalAnswer(answer);
       return this._localDescription;
     }
+    // Applying the answer on the caller first must use the same path as
+    // setLocalDescription. A data-only offer may never have reached native.
+    if (this._lastCreatedAnswer && this._shouldApplyDataOnlyLocalAnswer(this._lastCreatedAnswer)) {
+      await this._applyDataOnlyLocalAnswer(this._lastCreatedAnswer);
+      return this._localDescription;
+    }
     if (isNoMediaSdp(this.remoteDescription)) {
       const answer =
         this._lastCreatedAnswer ||

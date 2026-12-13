@@ -932,6 +932,28 @@ test("restartIce renegotiates without closing data channels", async (t) => {
   answerer.close();
 });
 
+test("serialized ICE restart offers support applying the answer on the caller first", async (t) => {
+  const a = new RTCPeerConnection();
+  const b = new RTCPeerConnection();
+  t.after(() => closeAllAndWait(a, b));
+  const local = a.createDataChannel("restart-answer");
+  const incoming = waitFor(b, "datachannel");
+  await exchangeOfferAnswer(a, b);
+  const { channel: remote } = await incoming;
+  await Promise.all([waitForOpen(local), waitForOpen(remote)]);
+  a.restartIce();
+  await a.setLocalDescription(await a.createOffer());
+  await b.setRemoteDescription(a.localDescription.toJSON());
+  const answer = await b.createAnswer();
+  await a.setRemoteDescription(answer);
+  await b.setLocalDescription(answer);
+  assert.equal(a.signalingState, "stable");
+  assert.equal(b.signalingState, "stable");
+  const received = collectMessages(remote, 1);
+  local.send("after serialized offer");
+  assert.deepEqual(await received, ["after serialized offer"]);
+});
+
 test("restartIce has no effect after close", () => {
   const pc = new RTCPeerConnection();
   pc.close();
