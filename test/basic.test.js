@@ -728,7 +728,7 @@ for (const negotiated of [false, true]) {
     await Promise.all([waitForOpen(sender), waitForOpen(receiver)]);
     assert.ok(sender._pairedChannel === receiver);
     assert.ok(sender._native.bindingId > 0 && receiver._native.bindingId > 0);
-    assert.equal(Boolean(sender._usesSyntheticPairDelivery()), false);
+    assert.ok(sender._native.isOpen && receiver._native.isOpen);
 
     const received = [];
     receiver._gateMessageEventsUntilConsumer();
@@ -745,49 +745,32 @@ for (const negotiated of [false, true]) {
   });
 }
 
-test("RTCDataChannel synthetic paired bufferedAmount decreases in send order", async (t) => {
+async function openNativePair(t) {
   const offerer = new RTCPeerConnection();
   const answerer = new RTCPeerConnection();
   t.after(() => closeAllAndWait(offerer, answerer));
+  const local = offerer.createDataChannel("native-pair");
+  const incoming = waitFor(answerer, "datachannel");
+  await exchangeOfferAnswer(offerer, answerer);
+  const { channel: remote } = await incoming;
+  await Promise.all([waitForOpen(local), waitForOpen(remote)]);
+  assert.ok(local._native.isOpen && remote._native.isOpen);
+  return { local, remote };
+}
 
-  const local = offerer.createDataChannel("paired-buffered-order");
-  local._assignId(1);
-  local._readyState = "open";
-  const remote = answerer._createSyntheticIncomingDataChannel(local, 1);
-  remote._readyState = "open";
-  assert.equal(local._usesSyntheticPairDelivery(), true);
-
-  const observedBufferedAmounts = [];
-  const originalHandleNativeEvent = remote._handleNativeEvent.bind(remote);
-  remote._handleNativeEvent = (event, ...args) => {
-    if (event.type === "message") {
-      observedBufferedAmounts.push(local.bufferedAmount);
-    }
-    return originalHandleNativeEvent(event, ...args);
-  };
-  t.after(() => {
-    remote._handleNativeEvent = originalHandleNativeEvent;
-  });
-
+test("paired native sends preserve FIFO and drain bufferedAmount", async (t) => {
+  const { local, remote } = await openNativePair(t);
   const messagesPromise = collectMessages(remote, 2);
   local.send("a");
   local.send("b");
 
   assert.equal(local.bufferedAmount, 2);
   assert.deepEqual(await messagesPromise, ["a", "b"]);
-  assert.deepEqual(observedBufferedAmounts, [2, 1]);
   assert.equal(local.bufferedAmount, 0);
 });
 
-test("synthetic paired binary sends copy bytes without calling source buffer properties", async (t) => {
-  const offerer = new RTCPeerConnection();
-  const answerer = new RTCPeerConnection();
-  t.after(() => closeAll(offerer, answerer));
-  const local = offerer.createDataChannel("paired-copy");
-  local._assignId(1);
-  local._readyState = "open";
-  const remote = answerer._createSyntheticIncomingDataChannel(local, 1);
-  remote._readyState = "open";
+test("paired native binary sends copy bytes without calling source buffer properties", async (t) => {
+  const { local, remote } = await openNativePair(t);
   const messages = collectMessages(remote, 1);
   const buffer = Uint8Array.of(0, 1, 2, 3, 0).buffer;
   Object.defineProperty(buffer, "slice", {

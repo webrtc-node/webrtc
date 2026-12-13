@@ -34,7 +34,6 @@ import {
 export type RTCDataChannelState = "connecting" | "open" | "closing" | "closed";
 export type BinaryType = "arraybuffer" | "blob";
 export type EventHandler = ((event: unknown) => unknown) | null;
-// The fields every queued message carries, native or same-process synthetic.
 export interface MessagePayload {
   binary: boolean;
   data: string | ArrayBuffer;
@@ -42,8 +41,7 @@ export interface MessagePayload {
   _pairedDeliveryReceived?: boolean;
 }
 
-// Events a channel handles: native ones, and same-process synthetic messages.
-export type ChannelEvent = NativeDataChannelEvent | (MessagePayload & { type: "message" });
+export type ChannelEvent = NativeDataChannelEvent;
 
 export interface NormalizedDataChannelInit {
   ordered: boolean;
@@ -112,51 +110,6 @@ export class UnsupportedNativeDataChannel implements NativeDataChannel {
   }
 }
 
-export class SyntheticNativeDataChannel implements NativeDataChannel {
-  bindingId: number;
-  label: string;
-  ordered: boolean;
-  protocol: string;
-  negotiated: boolean;
-  maxPacketLifeTime: number | null;
-  maxRetransmits: number | null;
-  id: number | null;
-  bufferedAmount: number;
-  maxMessageSize: number;
-  isOpen: boolean;
-  isClosed: boolean;
-
-  constructor(label: string, options: DataChannelBackendOptions) {
-    this.bindingId = nextUnsupportedDataChannelBindingId--;
-    this.label = label;
-    this.ordered = options.ordered;
-    this.protocol = options.protocol;
-    this.negotiated = options.negotiated;
-    this.maxPacketLifeTime = options.maxPacketLifeTime ?? null;
-    this.maxRetransmits = options.maxRetransmits ?? null;
-    this.id = options.id;
-    this.bufferedAmount = 0;
-    this.maxMessageSize = DEFAULT_SCTP_MAX_MESSAGE_SIZE;
-    this.isOpen = true;
-    this.isClosed = false;
-  }
-
-  close(): void {
-    this.isOpen = false;
-    this.isClosed = true;
-  }
-
-  setBufferedAmountLowThreshold(): void {}
-
-  sendString(): boolean {
-    return true;
-  }
-
-  sendBinary(): boolean {
-    return true;
-  }
-}
-
 export class RTCDataChannel extends SimpleEventTarget {
   _pc: RTCPeerConnection;
   _native: NativeDataChannel;
@@ -196,8 +149,6 @@ export class RTCDataChannel extends SimpleEventTarget {
   _assignedId: number | null;
   _pairedChannel: RTCDataChannel | null;
   _createdLocally: boolean;
-  _negotiatedOverride: boolean | null;
-  _syntheticIncoming: boolean;
   // Backing field for the onmessage accessor, which must stay an accessor.
   _onmessage: EventHandler;
   onopen: EventHandler;
@@ -274,8 +225,6 @@ export class RTCDataChannel extends SimpleEventTarget {
     this._assignedId = assignedId;
     this._pairedChannel = null;
     this._createdLocally = false;
-    this._negotiatedOverride = null;
-    this._syntheticIncoming = false;
     this.onopen = null;
     this._onmessage = null;
     this.onclose = null;
@@ -305,7 +254,7 @@ export class RTCDataChannel extends SimpleEventTarget {
   }
 
   get negotiated() {
-    return this._negotiatedOverride ?? this._native.negotiated;
+    return this._native.negotiated;
   }
 
   get id() {
@@ -447,10 +396,6 @@ export class RTCDataChannel extends SimpleEventTarget {
 
   _queueBufferedAmountDecrease(size: number): void {
     if (!size) return;
-    if (this._usesSyntheticPairDelivery()) {
-      setImmediate(() => this._decreaseBufferedAmount(size));
-      return;
-    }
     this._pendingBufferedAmountDecrease += size;
     this._scheduleBufferedAmountDecrease();
   }
@@ -512,32 +457,6 @@ export class RTCDataChannel extends SimpleEventTarget {
     if (this._native.id != null || this._assignedId != null) return;
     this._assignedId = id;
     this._pc._registerDataChannelId(this, id);
-    if (this._pairedChannel?._syntheticIncoming && this._pairedChannel._effectiveId() == null) {
-      this._pairedChannel._assignId(id);
-    }
-    this._pc._pairedPeer?._scheduleDataChannelAnnouncementRepair();
-  }
-
-  _adoptNativeChannel(
-    nativeChannel: NativeDataChannel,
-    initialReadyState: RTCDataChannelState | undefined = undefined,
-  ): void {
-    const previousBindingId = this._native.bindingId;
-    if (this._pc._channels.get(previousBindingId) === this) {
-      this._pc._channels.delete(previousBindingId);
-    }
-    this._native = nativeChannel;
-    this._syntheticIncoming = false;
-    nativeChannel.setBufferedAmountLowThreshold(this._bufferedAmountLowThreshold);
-    this._pc._channels.set(nativeChannel.bindingId, this);
-    if (initialReadyState) {
-      this._readyState = initialReadyState;
-    } else if (nativeChannel.isOpen) {
-      this._readyState = "open";
-    } else if (nativeChannel.isClosed) {
-      this._readyState = "closed";
-    }
-    this._pc._registerDataChannelId(this);
   }
 
   _assertWithinMaxMessageSize(size: number): void {
@@ -576,7 +495,7 @@ export class RTCDataChannel extends SimpleEventTarget {
   }
 
   _nativeReadyForSend() {
-    return this._usesSyntheticPairDelivery() || Boolean(this._native?.isOpen);
+    return Boolean(this._native?.isOpen);
   }
 
   async _waitForNativeSendReady() {
@@ -601,11 +520,6 @@ export class RTCDataChannel extends SimpleEventTarget {
   }
 
   _sendNativeString(data: string): boolean {
-    if (this._usesSyntheticPairDelivery()) {
-      this._trackPendingPairedDelivery(byteLength(data));
-      this._deliverSyntheticMessage({ binary: false, data });
-      return true;
-    }
     try {
       let sent = this._native.sendString(data);
       if (sent !== false) {
@@ -621,13 +535,6 @@ export class RTCDataChannel extends SimpleEventTarget {
   }
 
   _sendNativeBinary(data: unknown): boolean {
-    if (this._usesSyntheticPairDelivery()) {
-      const view = toUint8Array(data);
-      const copy = new Uint8Array(view).buffer;
-      this._trackPendingPairedDelivery(copy.byteLength);
-      this._deliverSyntheticMessage({ binary: true, data: copy });
-      return true;
-    }
     try {
       const view = data instanceof Uint8Array ? data : toUint8Array(data);
       let sent = this._native.sendBinary(view);
@@ -643,24 +550,6 @@ export class RTCDataChannel extends SimpleEventTarget {
     } catch (error) {
       throw mapNativeError(error, "OperationError");
     }
-  }
-
-  _usesSyntheticPairDelivery() {
-    return this._syntheticIncoming || this._pairedChannel?._syntheticIncoming;
-  }
-
-  _deliverSyntheticMessage(event: MessagePayload): void {
-    const target = this._pairedChannel;
-    if (!target || target.readyState === "closed") return;
-    setImmediate(() => {
-      if (target.readyState === "closed") return;
-      target._handleNativeEvent({ type: "message", ...event });
-    });
-  }
-
-  _trackPendingPairedDelivery(size: number): void {
-    if (!this._pairedChannel || size <= 0) return;
-    this._pendingPairedDeliveryBytes += size;
   }
 
   _markPairedDeliveryReceived(event: MessagePayload): boolean {
@@ -921,7 +810,6 @@ export class RTCDataChannel extends SimpleEventTarget {
     }
     if (!this._createdLocally && id != null) {
       this._pc._remoteAnnouncedDataChannelIds.delete(id);
-      this._pc._pendingSyntheticDataChannelAnnouncements.delete(id);
     }
     this.dispatchEvent(makeEvent("close"));
   }

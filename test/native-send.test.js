@@ -13,9 +13,7 @@ const { answerer, endpoint } = require("./fixtures/transport-parity");
 
 for (const separate of [true, false]) {
   const location = separate ? "child process" : "same process";
-  const cases = separate
-    ? ["ordinary", "relay", "negotiated relay", "delayed", "close before"]
-    : ["ordinary", "negotiated relay"];
+  const cases = ["ordinary", "relay", "negotiated relay", "delayed", "close before"];
   for (const mode of cases) {
     test(`transport parity: ${mode} ICE with ${location}`, async (t) => {
       const local = endpoint();
@@ -34,7 +32,7 @@ for (const separate of [true, false]) {
       await local("remote", answer);
       if (relay || delayed) {
         assert.ok(!/^a=candidate:/m.test(offer.sdp) && !/^a=candidate:/m.test(answer.sdp));
-        // Keep candidates withheld past the in-process announcement grace period.
+        // Observe several event-loop turns with no usable candidate pair.
         await delay(700);
         for (const handle of [local, remote]) {
           const status = await handle("snapshot");

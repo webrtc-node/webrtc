@@ -86,6 +86,11 @@ intrinsic buffer/view metadata across JavaScript realms. Detached inputs produce
 empty messages; shared and resizable inputs fail before queue admission,
 following WebIDL buffer-source conversion.
 
+Peers in the same process use the same native transport as peers in separate
+processes. Only a native incoming channel can trigger `datachannel`. An SDP
+data section alone cannot open a channel. Same-process pairing coordinates
+event order and close, while payloads always travel through SCTP.
+
 String and binary sends validate their state and size, copy the JavaScript
 payload, and enqueue native work before returning. SCTP, DTLS, and socket sends
 run on the native send worker. Payload conversion and copying still consume
