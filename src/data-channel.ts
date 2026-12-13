@@ -167,6 +167,7 @@ export class RTCDataChannel extends SimpleEventTarget {
   _pendingBufferedAmountDecrease: number;
   _bufferedAmountDecreaseScheduled: boolean;
   _sendTail: Promise<unknown>;
+  _cancelBlobRead?: () => void;
   _pendingSendCount: number;
   _nativeCloseScheduled: boolean;
   _openEventPending: boolean;
@@ -379,7 +380,10 @@ export class RTCDataChannel extends SimpleEventTarget {
       const blob = data;
       this._assertWithinMaxMessageSize(blob.size);
       this._enqueueSend(async () => {
-        const buffer = await blob.arrayBuffer();
+        // A Blob read can outlive its peer. Detach the send queue even if the
+        // read never settles, and check again before handing bytes to native.
+        const buffer = await this._readBlob(blob);
+        if (!buffer || this._readyState === "closed") return true;
         return this._sendNativeBinary(new Uint8Array(buffer));
       }, blob.size);
       return;
@@ -413,7 +417,9 @@ export class RTCDataChannel extends SimpleEventTarget {
     if (!this._nativeCloseScheduled) {
       this._nativeCloseScheduled = true;
       const closeNative = () => {
+        if (this._readyState === "closed") return;
         const close = () => {
+          if (this._readyState === "closed") return;
           const synthesizePairedClose = pairedChannel && pairedChannel.readyState !== "closed";
           this._native.close();
           if (synthesizePairedClose) {
@@ -533,14 +539,27 @@ export class RTCDataChannel extends SimpleEventTarget {
     }
   }
 
+  async _readBlob(blob: Blob) {
+    try {
+      return await new Promise<ArrayBuffer | undefined>((resolve, reject) => {
+        this._cancelBlobRead = () => resolve(undefined);
+        blob.arrayBuffer().then(resolve, reject);
+      });
+    } finally {
+      this._cancelBlobRead = undefined;
+    }
+  }
+
   _enqueueSend(operation: SendOperation, size: number): void {
     this._pendingSendCount += 1;
     this._bufferedAmount += size;
     const run = async () => {
       try {
+        if (this._readyState === "closed") return;
         await this._waitForNativeSendReady();
         await this._waitForNativeSendAccepted(operation);
       } catch (error) {
+        if (this._readyState === "closed") return;
         this.dispatchEvent(
           new RTCErrorEvent("error", {
             error: new RTCError(
@@ -551,7 +570,7 @@ export class RTCDataChannel extends SimpleEventTarget {
         );
       } finally {
         this._pendingSendCount -= 1;
-        this._queueBufferedAmountDecrease(size);
+        if (this._readyState !== "closed") this._queueBufferedAmountDecrease(size);
       }
     };
     this._sendTail = this._sendTail.then(run, run);
@@ -667,6 +686,7 @@ export class RTCDataChannel extends SimpleEventTarget {
   }
 
   _decreaseBufferedAmount(size: number): boolean {
+    if (this._readyState === "closed") return false;
     const previous = this._bufferedAmount;
     this._bufferedAmount = Math.max(0, this._bufferedAmount - size);
     if (
@@ -683,6 +703,7 @@ export class RTCDataChannel extends SimpleEventTarget {
   _closeNativeAfterBufferedSends(close: () => void): void {
     const deadline = Date.now() + CLOSE_FLUSH_TIMEOUT_MS;
     const poll = () => {
+      if (this._readyState === "closed") return;
       const nativeBufferedAmount = Number(this._native?.bufferedAmount || 0);
       const pairedDeliveryDrained = this._pendingPairedDeliveryBytes === 0;
       const nativeBufferDrained = this._bufferedAmount === 0 && nativeBufferedAmount === 0;
@@ -868,6 +889,7 @@ export class RTCDataChannel extends SimpleEventTarget {
     if (this._readyState === "closed") return;
     const id = this._effectiveId();
     this._readyState = "closed";
+    this._cancelBlobRead?.();
     this._queuedNativeEvents.length = 0;
     this._queuedMessageEvents.length = 0;
     this._queuedMessageEventIndex = 0;

@@ -576,6 +576,69 @@ test("RTCDataChannel bufferedAmountLowThreshold uses unsigned long conversion", 
   pc.close();
 });
 
+test("peer close cancels pending sends without late errors, sends or low events", async (t) => {
+  for (const inFlight of [false, true]) {
+    const peer = new RTCPeerConnection();
+    t.after(() => peer.close());
+    const events = [];
+    const native = fakeNativeDataChannel();
+    native.sendString = native.sendBinary = () => events.push("send");
+    const channel = RTCDataChannel._fromNative(peer, native);
+    channel.onclose = () => events.push("close");
+    channel.onerror = () => events.push("error");
+    channel.onbufferedamountlow = () => events.push("low");
+    let reads = 0;
+    let finish;
+    const blocked = new Blob(["a"]);
+    blocked.arrayBuffer = () => {
+      ++reads;
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    };
+    channel.send(blocked);
+    channel.send("b");
+    channel.send(Uint8Array.of(3));
+    channel.send(blocked);
+    if (inFlight) await new Promise(setImmediate);
+    peer.close();
+    assert.equal(channel.bufferedAmount, 4);
+    await new Promise(setImmediate);
+    assert.equal(channel._hasPendingSends(), false);
+    finish?.(new ArrayBuffer(1));
+    await new Promise(setImmediate);
+    assert.equal(reads, Number(inFlight));
+    assert.equal(channel.bufferedAmount, 4);
+    assert.deepEqual(events, ["close"]);
+  }
+});
+
+test("channel close drains mixed sends in order and reports a failed Blob read", async (t) => {
+  const peer = new RTCPeerConnection();
+  t.after(() => peer.close());
+  const events = [];
+  const native = fakeNativeDataChannel();
+  native.sendString = (value) => events.push(value);
+  native.sendBinary = (value) => events.push(value[0]);
+  const channel = RTCDataChannel._fromNative(peer, native);
+  channel.onerror = ({ error }) => events.push(error.errorDetail);
+  const failed = new Blob(["x"]);
+  failed.arrayBuffer = async () => {
+    throw new Error("read failed");
+  };
+  channel.send(new Blob(["A"]));
+  channel.send(failed);
+  channel.send("B");
+  channel.send(Uint8Array.of(67));
+  const closed = new Promise((resolve) => {
+    channel.onclose = resolve;
+  });
+  channel.close();
+  await closed;
+  assert.deepEqual(events, [65, "data-channel-failure", "B", 67]);
+  assert.equal(channel.bufferedAmount, 0);
+});
+
 test("RTCDataChannel bufferedAmount waits for native queue drain", async (t) => {
   const pc = new RTCPeerConnection();
   const dc = pc.createDataChannel("native-buffered");
