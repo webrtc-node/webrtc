@@ -12,6 +12,16 @@ direct V8 or NAN APIs.
 Native callbacks never call JavaScript directly from `libdatachannel` callback
 threads. They dispatch back to Node through a thread-safe function.
 
+The thread-safe function holds its callback until shutdown. The callback
+uses a weak reference to the peer so an abandoned, inactive peer can be
+collected. It keeps strong references to targets with observable handlers,
+peers with pending operations and channels with deferred sends. Channels
+hold their peer strongly. Drain tasks keep channels alive through native
+handoff, even for empty messages. Removing listeners, completing work or
+closing the peer releases the corresponding references. See the WebRTC
+collection rules for [peers](https://www.w3.org/TR/webrtc/#garbage-collection)
+and [channels](https://www.w3.org/TR/webrtc/#garbage-collection-0).
+
 The native ICE UDP mux wrapper follows the same rule and unregisters its
 callback before releasing the dispatcher. Environment cleanup closes remaining
 listeners before libdatachannel global cleanup.
@@ -94,6 +104,10 @@ in [the send-burst latency report](https://github.com/webrtc-node/webrtc/issues/
 
 Each data channel keeps its accepted payloads in its own backlog, limited to
 64 MiB with a fixed 64-byte charge per message so empty messages stay bounded.
+Deferred Blob reads and messages queued behind them share this limit with the
+native backlog. The facade checks remaining capacity before copying binary
+views and releases its reservation on handoff, failure or cancellation.
+Only payload bytes contribute to the public `bufferedAmount`.
 The send worker runs at most one drain job per busy channel; each turn hands up
 to 256 messages or 1 MiB to SCTP, then re-queues the channel behind other
 channels' work. The job count therefore scales with busy channels rather than

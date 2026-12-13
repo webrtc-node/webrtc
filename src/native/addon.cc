@@ -755,10 +755,20 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 		return true;
 	}
 
+	size_t AvailableSendBytes() {
+		std::lock_guard lock(sendMutex);
+		return MAX_CHANNEL_BACKLOG_BYTES - backlogBytes;
+	}
+
 	size_t BufferedAmount() const {
 		// Read our backlog first: a handoff to SCTP must never expose a false zero.
 		const size_t pending = pendingSendBytes.load();
 		return pending + dataChannel->bufferedAmount();
+	}
+
+	bool HasPendingSends() {
+		std::lock_guard lock(sendMutex);
+		return backlogBytes != 0;
 	}
 
 	void Close() {
@@ -1062,9 +1072,12 @@ public:
 		                         nullptr),
 		        InstanceAccessor("maxRetransmits", &NativeDataChannel::GetMaxRetransmits, nullptr),
 		        InstanceAccessor("bufferedAmount", &NativeDataChannel::GetBufferedAmount, nullptr),
+		        InstanceAccessor("availableSendBytes", &NativeDataChannel::GetAvailableSendBytes,
+		                         nullptr),
 		        InstanceAccessor("isOpen", &NativeDataChannel::GetIsOpen, nullptr),
 		        InstanceAccessor("isClosed", &NativeDataChannel::GetIsClosed, nullptr),
 		        InstanceAccessor("maxMessageSize", &NativeDataChannel::GetMaxMessageSize, nullptr),
+		        InstanceAccessor("hasPendingSends", &NativeDataChannel::HasPendingSends, nullptr),
 		    });
 		env.GetInstanceData<EnvironmentState>()->dataChannelConstructor = Napi::Persistent(func);
 		exports.Set("NativeDataChannel", func);
@@ -1186,6 +1199,10 @@ private:
 		return Napi::Number::New(info.Env(), *binding_->options.maxRetransmits);
 	}
 
+	Napi::Value GetAvailableSendBytes(const Napi::CallbackInfo &info) {
+		return Napi::Number::New(info.Env(), binding_->AvailableSendBytes());
+	}
+
 	Napi::Value GetBufferedAmount(const Napi::CallbackInfo &info) {
 		return Napi::Number::New(info.Env(), binding_->BufferedAmount());
 	}
@@ -1196,6 +1213,10 @@ private:
 
 	Napi::Value GetIsClosed(const Napi::CallbackInfo &info) {
 		return Napi::Boolean::New(info.Env(), binding_->dataChannel->isClosed());
+	}
+
+	Napi::Value HasPendingSends(const Napi::CallbackInfo &info) {
+		return Napi::Boolean::New(info.Env(), binding_->HasPendingSends());
 	}
 
 	Napi::Value GetMaxMessageSize(const Napi::CallbackInfo &info) {
