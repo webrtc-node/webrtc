@@ -1,0 +1,209 @@
+import { REMOTE_CLOSE_MESSAGE_GRACE_MS } from "../constants";
+import type { RTCDataChannel } from "../data-channel";
+import { RTCError } from "../errors";
+import { makeEvent, RTCErrorEvent } from "../events";
+import type { RTCPeerConnection } from "../peer-connection";
+import { closeNativeAfterBufferedSends } from "./send";
+
+export function closeChannel(channel: RTCDataChannel) {
+  if (channel._readyState === "closing" || channel._readyState === "closed") return;
+  channel._readyState = "closing";
+  if (!channel._pairedChannel) {
+    channel._pc._pairDataChannelById(channel, channel._effectiveId());
+  }
+  const shouldDrainBeforeClose =
+    channel._bufferedAmount > 0 ||
+    channel._hasPendingSends() ||
+    channel._pendingPairedDeliveryBytes > 0;
+  if (!channel._nativeCloseScheduled) {
+    channel._nativeCloseScheduled = true;
+    const closeNative = () => {
+      if (channel._readyState === "closed") return;
+      const close = () => {
+        if (channel._readyState === "closed") return;
+        channel._native.close();
+        setTimeout(() => {
+          if (channel._readyState === "closing") channel._handleClose();
+        }, 0);
+      };
+      if (shouldDrainBeforeClose) {
+        closeNativeAfterBufferedSends(channel, close);
+      } else {
+        setImmediate(close);
+      }
+    };
+    if (channel._hasPendingSends()) {
+      channel._sendTail.then(closeNative, closeNative);
+    } else {
+      closeNative();
+    }
+  }
+}
+
+export function queueNativeCloseEvent(channel: RTCDataChannel, peerFailure = false) {
+  if (channel._readyState === "closed") return;
+  if (peerFailure) {
+    channel._peerFailureClosePending = true;
+    if (channel._readyState === "open") channel._readyState = "closing";
+  }
+  if (channel._nativeCloseEventQueued) return;
+  channel._nativeCloseEventQueued = true;
+  deferRemoteCloseUntilMessagesFlushed(channel, () => {
+    channel._nativeCloseEventQueued = false;
+    if (channel._peerFailureClosePending) {
+      channel._peerFailureClosePending = false;
+      channel._handlePeerConnectionFailure();
+    } else {
+      handleNativeCloseEvent(channel);
+    }
+  });
+}
+
+function deferRemoteCloseUntilMessagesFlushed(channel: RTCDataChannel, callback: () => void): void {
+  const notBefore = Date.now() + REMOTE_CLOSE_MESSAGE_GRACE_MS;
+  const closeAfterMessages = () => {
+    if (channel._readyState === "closed") return;
+    if (
+      Date.now() < notBefore ||
+      channel._messageEventGateActive ||
+      channel._messageEventFlushScheduled ||
+      channel._queuedMessageEvents.length > 0
+    ) {
+      setTimeout(closeAfterMessages, 0);
+      return;
+    }
+    callback();
+  };
+  setTimeout(closeAfterMessages, 0);
+}
+
+function handleNativeCloseEvent(channel: RTCDataChannel) {
+  if (channel._readyState === "open") {
+    channel._readyState = "closing";
+    channel.dispatchEvent(makeEvent("closing"));
+    setTimeout(() => channel._finishRemoteClose(), 0);
+  } else {
+    channel._handleClose();
+  }
+}
+
+export function finishRemoteClose(channel: RTCDataChannel) {
+  if (channel._readyState !== "closing") return;
+  const peerFailed =
+    channel._pc.connectionState === "closed" ||
+    channel._pc.connectionState === "disconnected" ||
+    channel._pc.connectionState === "failed" ||
+    channel._pc.iceConnectionState === "closed" ||
+    channel._pc.iceConnectionState === "disconnected" ||
+    channel._pc.iceConnectionState === "failed";
+  if (peerFailed) channel._handlePeerConnectionFailure();
+  else channel._handleClose();
+}
+
+export function handlePeerConnectionFailure(channel: RTCDataChannel) {
+  if (channel._readyState === "closed") return;
+  if (channel._readyState === "open") {
+    channel._readyState = "closing";
+  }
+  channel.dispatchEvent(
+    new RTCErrorEvent("error", {
+      error: new RTCError(
+        {
+          errorDetail: "sctp-failure",
+          sctpCauseCode: null,
+        },
+        "The SCTP association was closed",
+      ),
+    }),
+  );
+  channel._handleClose();
+}
+
+export function handleClose(channel: RTCDataChannel) {
+  if (channel._readyState === "closed") return;
+  const id = channel._effectiveId();
+  channel._readyState = "closed";
+  channel._cancelBlobRead?.();
+  channel._queuedNativeEvents.length = 0;
+  channel._queuedMessageEvents.length = 0;
+  channel._queuedMessageEventIndex = 0;
+  channel._resumePairedDelivery();
+  if (channel._pairedChannel?._pairedChannel === channel)
+    channel._pairedChannel._pairedChannel = null;
+  channel._pairedChannel = null;
+  channel._pc._unregisterDataChannelId(channel);
+  if (channel._pc._channels.get(channel._native.bindingId) === channel) {
+    channel._pc._channels.delete(channel._native.bindingId);
+  }
+  if (!channel._createdLocally && id != null) {
+    channel._pc._remoteAnnouncedDataChannelIds.delete(id);
+  }
+  channel.dispatchEvent(makeEvent("close"));
+}
+
+export function announceOpenAfterDataChannelEvent(channel: RTCDataChannel) {
+  if (!channel._openEventPending) return;
+  channel._openEventPending = false;
+  setTimeout(() => {
+    if (channel._readyState === "open") dispatchOpenEvent(channel);
+  }, 0);
+}
+
+export function dispatchOpenEvent(channel: RTCDataChannel) {
+  if (channel._openEventDispatched || channel._readyState !== "open") return;
+  const pendingIcePeer = pendingIceEventPeer(channel);
+  if (pendingIcePeer) {
+    if (channel._openEventDeferredForIce) return;
+    channel._openEventDeferredForIce = true;
+    pendingIcePeer._afterDeferredIceEventsFlushed(() => {
+      channel._openEventDeferredForIce = false;
+      dispatchOpenEvent(channel);
+    });
+    return;
+  }
+  const pendingDataChannelPeer = pendingDataChannelAnnouncementPeer(channel);
+  if (pendingDataChannelPeer) {
+    if (channel._openEventDeferredForDataChannel) return;
+    channel._openEventDeferredForDataChannel = true;
+    pendingDataChannelPeer._afterDataChannelAnnouncementSettled(
+      channel._effectiveId(),
+      (settled: boolean) => {
+        channel._openEventDeferredForDataChannel = false;
+        if (!settled) channel._openEventDataChannelDeferralExpired = true;
+        dispatchOpenEvent(channel);
+      },
+    );
+    return;
+  }
+  channel._openEventDispatched = true;
+  channel.dispatchEvent(makeEvent("open"));
+}
+
+function pendingIceEventPeer(channel: RTCDataChannel) {
+  const peers = [channel._pc, channel._pc._pairedPeer].filter((peer): peer is RTCPeerConnection =>
+    Boolean(peer),
+  );
+  return peers.find((peer) => peer._hasPendingDeferredIceEvents());
+}
+
+function pendingDataChannelAnnouncementPeer(channel: RTCDataChannel) {
+  if (channel._openEventDataChannelDeferralExpired) return null;
+  if (!channel._createdLocally || channel.negotiated) return null;
+  const id = channel._effectiveId();
+  const peer = channel._pc._pairedPeer;
+  if (!peer || peer._closed || id == null || !peer._hasEventConsumer("datachannel")) return null;
+  return peer._hasSettledDataChannelAnnouncement(id) ? null : peer;
+}
+
+export function repairMissedOpenEvent(channel: RTCDataChannel) {
+  if (channel._readyState !== "connecting" || channel._native.isClosed || !channel._native.isOpen)
+    return false;
+  channel._readyState = "open";
+  channel._pc._registerDataChannelId(channel);
+  if (channel._announcementPending) {
+    channel._openEventPending = true;
+  } else {
+    dispatchOpenEvent(channel);
+  }
+  return true;
+}

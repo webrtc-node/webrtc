@@ -450,7 +450,7 @@ test("queued and buffered ICE candidates snapshot mutable candidate objects", as
 });
 
 test("repeated renegotiation keeps the same-process pairing registry bounded", async (t) => {
-  const { localDescriptionOwnerFinalizer } = require("../dist/pairing");
+  const { localDescriptionOwnerFinalizer } = require("../dist/compatibility/pairing");
   const register = t.mock.method(localDescriptionOwnerFinalizer, "register");
   const [offerer, answerer] = peers(t);
   offerer.onicecandidate = ({ candidate }) => {

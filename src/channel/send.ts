@@ -1,0 +1,315 @@
+import {
+  BUFFERED_AMOUNT_NATIVE_DRAIN_POLL_INTERVAL_MS,
+  CLOSE_FLUSH_DELAY_MS,
+  CLOSE_FLUSH_POLL_INTERVAL_MS,
+  CLOSE_FLUSH_TIMEOUT_MS,
+  DATA_CHANNEL_OPEN_REPAIR_INTERVAL_MS,
+  DATA_CHANNEL_OPEN_REPAIR_TIMEOUT_MS,
+} from "../constants";
+import type { RTCDataChannel } from "../data-channel";
+import { makeDOMException, mapNativeError, RTCError } from "../errors";
+import { makeEvent, RTCErrorEvent } from "../events";
+import { delay } from "../timing";
+import { byteLength, toUint8Array } from "../webidl";
+
+// Match ChannelBinding::BacklogCost, including a charge for empty messages.
+const SEND_MESSAGE_OVERHEAD = 64;
+const FALLBACK_SEND_CAPACITY = 64 * 1024 * 1024;
+
+export function sendData(channel: RTCDataChannel, data: unknown): void {
+  if (channel._readyState === "connecting") {
+    throw makeDOMException("RTCDataChannel is not open", "InvalidStateError");
+  }
+  if (channel._readyState === "closing" || channel._readyState === "closed") {
+    throw makeDOMException("RTCDataChannel is closing or closed", "InvalidStateError");
+  }
+
+  if (typeof data === "string") {
+    const payload = data;
+    const size = byteLength(payload);
+    assertWithinMaxMessageSize(channel, size);
+    if (
+      channel._hasPendingSends() ||
+      !channel._nativeReadyForSend() ||
+      !sendNativeString(channel, payload)
+    ) {
+      enqueueSend(channel, payload, size);
+    } else {
+      channel._increaseBufferedAmount(size);
+    }
+    return;
+  }
+
+  if (typeof Blob !== "undefined" && data instanceof Blob) {
+    const size = data.size;
+    assertWithinMaxMessageSize(channel, size);
+    enqueueSend(channel, data, size);
+    return;
+  }
+
+  const view = toUint8Array(data);
+  const size = view.byteLength;
+  assertWithinMaxMessageSize(channel, size);
+  if (
+    channel._hasPendingSends() ||
+    !channel._nativeReadyForSend() ||
+    !channel._sendNativeBinary(view)
+  ) {
+    enqueueSend(channel, view, size);
+  } else {
+    channel._increaseBufferedAmount(size);
+  }
+}
+
+export function increaseBufferedAmount(channel: RTCDataChannel, size: number): void {
+  channel._bufferedAmount += size;
+  queueBufferedAmountDecrease(channel, size);
+}
+
+function queueBufferedAmountDecrease(channel: RTCDataChannel, size: number): void {
+  if (!size) channel._emptySendPending = true;
+  channel._pendingBufferedAmountDecrease += size;
+  channel._scheduleBufferedAmountDecrease();
+}
+
+export function scheduleBufferedAmountDecrease(
+  channel: RTCDataChannel,
+  waitForNativeDrain = false,
+) {
+  if (channel._bufferedAmountDecreaseScheduled) return;
+  const run = () => {
+    channel._bufferedAmountDrainTimer = undefined;
+    channel._bufferedAmountDecreaseScheduled = false;
+    flushBufferedAmountDecrease(channel);
+    // A new send belongs to a later burst and must not hold an old receipt.
+    if (!channel._pendingBufferedAmountDecrease || channel._pendingPairedDeliveryBytes) {
+      channel._resumePairedDelivery();
+    }
+  };
+  if (waitForNativeDrain) {
+    channel._bufferedAmountDrainTimer ??= setTimeout(
+      run,
+      BUFFERED_AMOUNT_NATIVE_DRAIN_POLL_INTERVAL_MS,
+    );
+    return;
+  }
+  // A send or drain notification takes priority over the fallback poll.
+  clearTimeout(channel._bufferedAmountDrainTimer);
+  channel._bufferedAmountDrainTimer = undefined;
+  channel._bufferedAmountDecreaseScheduled = true;
+  setImmediate(run);
+}
+
+// Bytes handed to native stay counted until native reports them drained.
+// Only a scheduled check can release them, after the current task.
+function flushBufferedAmountDecrease(channel: RTCDataChannel) {
+  if (!channel._pendingBufferedAmountDecrease && !channel._emptySendPending) return;
+  const nativeBufferedAmount =
+    channel._readyState === "closed" ? 0 : Number(channel._native?.bufferedAmount || 0);
+  const drained = Math.max(0, channel._pendingBufferedAmountDecrease - nativeBufferedAmount);
+  if (drained > 0) {
+    channel._pendingBufferedAmountDecrease -= drained;
+    decreaseBufferedAmount(channel, drained);
+  }
+  // A scheduled poll keeps the channel and its peer alive through handoff,
+  // including queued empty messages that contribute no buffered bytes.
+  if (
+    channel._emptySendPending &&
+    (channel._readyState === "closed" || !channel._native.hasPendingSends)
+  ) {
+    channel._emptySendPending = false;
+  }
+  if (channel._pendingBufferedAmountDecrease > 0 || channel._emptySendPending) {
+    channel._scheduleBufferedAmountDecrease(true);
+  }
+}
+
+export function hasPendingSends(channel: RTCDataChannel) {
+  return channel._pendingSendCount > 0;
+}
+
+function assertWithinMaxMessageSize(channel: RTCDataChannel, size: number): void {
+  const maxMessageSize = channel._pc._sctpTransport?._maxMessageSize;
+  if (
+    maxMessageSize != null &&
+    maxMessageSize !== Number.POSITIVE_INFINITY &&
+    size > maxMessageSize
+  ) {
+    throw new TypeError("RTCDataChannel message exceeds RTCSctpTransport.maxMessageSize");
+  }
+}
+
+async function readBlob(channel: RTCDataChannel, blob: Blob) {
+  try {
+    return await new Promise<ArrayBuffer | undefined>((resolve, reject) => {
+      channel._cancelBlobRead = () => resolve(undefined);
+      blob.arrayBuffer().then(resolve, reject);
+    });
+  } finally {
+    channel._cancelBlobRead = undefined;
+  }
+}
+
+function enqueueSend(
+  channel: RTCDataChannel,
+  data: string | Uint8Array | Blob,
+  size: number,
+): void {
+  const cost = size + SEND_MESSAGE_OVERHEAD;
+  const available = channel._native.availableSendBytes ?? FALLBACK_SEND_CAPACITY;
+  if (!Number.isSafeInteger(size) || size < 0 || cost > available - channel._deferredSendCost) {
+    throw makeDOMException("Native send queue is full", "OperationError");
+  }
+  // Take the caller's snapshot only after admission. Native can only drain
+  // while this channel's sends are serialized behind the current operation.
+  const payload = data instanceof Uint8Array ? new Uint8Array(data) : data;
+  channel._deferredSendCost += cost;
+  channel._pendingSendCount += 1;
+  if (channel._pendingSendCount === 1) channel._refreshEventInterest?.();
+  channel._bufferedAmount += size;
+  const run = async () => {
+    try {
+      await sendDeferred(channel, payload, size);
+    } catch (error) {
+      if (channel._readyState === "closed") return;
+      channel.dispatchEvent(
+        new RTCErrorEvent("error", {
+          error: new RTCError(
+            { errorDetail: "data-channel-failure" },
+            (error as Error | undefined)?.message || String(error),
+          ),
+        }),
+      );
+    } finally {
+      channel._pendingSendCount -= 1;
+      if (channel._readyState !== "closed") queueBufferedAmountDecrease(channel, size);
+    }
+    if (!channel._pendingSendCount) channel._refreshEventInterest?.();
+  };
+  channel._sendTail = channel._sendTail.then(run, run);
+}
+
+export function nativeReadyForSend(channel: RTCDataChannel) {
+  return Boolean(channel._native?.isOpen);
+}
+
+async function waitForNativeSendReady(channel: RTCDataChannel) {
+  if (channel._nativeReadyForSend()) return;
+  const deadline = Date.now() + DATA_CHANNEL_OPEN_REPAIR_TIMEOUT_MS;
+  while (
+    !channel._nativeReadyForSend() &&
+    channel._readyState !== "closed" &&
+    Date.now() < deadline
+  ) {
+    await delay(DATA_CHANNEL_OPEN_REPAIR_INTERVAL_MS);
+  }
+  if (!channel._nativeReadyForSend()) {
+    throw makeDOMException("RTCDataChannel is not open", "InvalidStateError");
+  }
+}
+
+function sendCancelled(channel: RTCDataChannel) {
+  return channel._readyState === "closed";
+}
+
+async function sendDeferred(
+  channel: RTCDataChannel,
+  payload: string | Uint8Array | Blob,
+  size: number,
+): Promise<void> {
+  try {
+    if (sendCancelled(channel)) return;
+    await waitForNativeSendReady(channel);
+    if (sendCancelled(channel)) return;
+    let message: string | Uint8Array;
+    if (typeof payload === "string" || payload instanceof Uint8Array) {
+      message = payload;
+    } else {
+      const buffer = await readBlob(channel, payload);
+      if (!buffer) return;
+      message = new Uint8Array(buffer);
+      if (message.byteLength !== size) throw new Error("Blob size changed during read");
+    }
+    const deadline = Date.now() + DATA_CHANNEL_OPEN_REPAIR_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      if (sendCancelled(channel)) return;
+      const sent =
+        typeof message === "string"
+          ? sendNativeString(channel, message)
+          : channel._sendNativeBinary(message);
+      if (sent) return;
+      await delay(DATA_CHANNEL_OPEN_REPAIR_INTERVAL_MS);
+      await waitForNativeSendReady(channel);
+    }
+    throw makeDOMException("RTCDataChannel send was not accepted", "OperationError");
+  } finally {
+    // At handoff native owns the charge. Failure and cancellation also
+    // release it here, before any listener or subsequent send can run.
+    channel._deferredSendCost -= size + SEND_MESSAGE_OVERHEAD;
+  }
+}
+
+function sendNativeString(channel: RTCDataChannel, data: string): boolean {
+  try {
+    let sent = channel._native.sendString(data);
+    if (sent !== false) {
+      sent = true;
+    } else {
+      sent = Boolean(channel._native?.isOpen);
+    }
+    if (sent && channel._pairedChannel) channel._pendingPairedDeliveryBytes += byteLength(data);
+    return sent;
+  } catch (error) {
+    throw mapNativeError(error, "OperationError");
+  }
+}
+
+export function sendNativeBinary(channel: RTCDataChannel, data: unknown): boolean {
+  try {
+    const view = data instanceof Uint8Array ? data : toUint8Array(data);
+    let sent = channel._native.sendBinary(view);
+    if (sent !== false) {
+      sent = true;
+    } else {
+      sent = Boolean(channel._native?.isOpen);
+    }
+    if (sent && channel._pairedChannel && view.byteLength > 0) {
+      channel._pendingPairedDeliveryBytes += view.byteLength;
+    }
+    return sent;
+  } catch (error) {
+    throw mapNativeError(error, "OperationError");
+  }
+}
+
+function decreaseBufferedAmount(channel: RTCDataChannel, size: number): boolean {
+  if (channel._readyState === "closed") return false;
+  const previous = channel._bufferedAmount;
+  channel._bufferedAmount = Math.max(0, channel._bufferedAmount - size);
+  if (
+    previous > channel._bufferedAmountLowThreshold &&
+    channel._bufferedAmount <= channel._bufferedAmountLowThreshold
+  ) {
+    const hasConsumer = channel._hasEventConsumer("bufferedamountlow");
+    channel.dispatchEvent(makeEvent("bufferedamountlow"));
+    return hasConsumer;
+  }
+  return false;
+}
+
+export function closeNativeAfterBufferedSends(channel: RTCDataChannel, close: () => void): void {
+  const deadline = Date.now() + CLOSE_FLUSH_TIMEOUT_MS;
+  const poll = () => {
+    if (channel._readyState === "closed") return;
+    const nativeBufferedAmount = Number(channel._native?.bufferedAmount || 0);
+    const pairedDeliveryDrained = channel._pendingPairedDeliveryBytes === 0;
+    const nativeBufferDrained = channel._bufferedAmount === 0 && nativeBufferedAmount === 0;
+    const drained = channel._pairedChannel ? pairedDeliveryDrained : nativeBufferDrained;
+    if (drained || Date.now() >= deadline) {
+      setTimeout(close, CLOSE_FLUSH_DELAY_MS);
+      return;
+    }
+    setTimeout(poll, CLOSE_FLUSH_POLL_INTERVAL_MS);
+  };
+  poll();
+}

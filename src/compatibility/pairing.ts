@@ -1,4 +1,4 @@
-import type { RTCPeerConnection } from "./peer-connection";
+import type { RTCPeerConnection } from "../peer-connection";
 
 export const localDescriptionOwners = new Map<string, WeakRef<RTCPeerConnection>>();
 export const localDescriptionOwnerFinalizer = new FinalizationRegistry<Set<string>>((keys) => {
