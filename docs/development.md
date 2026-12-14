@@ -28,6 +28,15 @@ The native dependency is released libdatachannel v0.24.9
 must pass the packed-source build on the oldest supported Linux toolchain as
 well as the native runtime checks.
 
+After `npm ci`, run `npm run test:tooling` to check the CI and packaging
+tools without a native build. After building, `npm run test:native` runs the
+remaining Node tests, including the WPT runner tests that load the addon.
+
+`npm test` runs both suites. It discovers `*.test.js` files recursively under
+`test/` in sorted path order. Put build-independent tooling tests in
+`test/tooling/`. Discovery skips `fixtures/`, `node_modules/` and `e2e/`
+directories. Run browser tests separately with `npm run e2e:chrome`.
+
 `npm test` also builds and runs the small native send-queue test executable.
 These C++ tests cover queue saturation and teardown with a blocked worker; the
 Node tests separately exercise payload conversion and real transport delivery.
@@ -82,7 +91,7 @@ The [CI workflow](../.github/workflows/ci.yml) always runs lint and type checks.
 the native matrix, packed-source build, WPT smoke checks and Chrome tests.
 An unavailable base commit triggers all four jobs. The required check rejects
 missing results and any skipped job that the selector requested. Run
-`node --test test/ci-jobs.test.js` to check the selection and skip rules.
+`node --test test/tooling/ci-jobs.test.js` to check the selection and skip rules.
 
 ## Chrome Interoperability
 

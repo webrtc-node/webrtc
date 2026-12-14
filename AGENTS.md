@@ -26,7 +26,8 @@ device APIs.
 - `index.d.ts`: hand-written public TypeScript declarations. `npm run types:check`
   verifies the `src/` classes conform to them.
 - `examples/`: small runnable examples for public users.
-- `test/*.test.js`: focused Node `node:test` coverage.
+- `test/**/*.test.js`: Node tests discovered by `npm test`. Build-independent
+  tooling tests live in `test/tooling/`. Browser tests run separately.
 - `wpt-manifest.json`: selected WPT scope, expected failures, shims, and
   non-applicable browser/media cases.
 - `scripts/`: build, API, native, WPT, and reporting checks.
