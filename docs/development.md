@@ -119,6 +119,28 @@ yield, and end-to-end delivery timings. It measures local loopback behavior;
 use representative peer counts, payload sizes, and network paths for production
 capacity decisions. Timing values are informational rather than CI thresholds.
 
+## Receive scheduling
+
+Run `npm run benchmark:receive -- --scenario=text --rounds=5` after building.
+A separate sender process and a receiver exchange gathered descriptions over
+IPC. The burst request, ordered messages and second-channel echo travel over
+native data channels. Each handler gets a warm-up before measured rounds.
+The order rotates between rounds.
+
+- `text` sends 128 numbered 128-byte strings on a negotiated channel.
+- `binary` sends 128 numbered 1 KiB buffers on an in-band channel.
+- `swap` pauses the receiver for 30 ms after requesting 32 messages, then
+  replaces `onmessage` in a microtask queued by the first callback.
+- `fair` requests 1,024 messages with 25 µs of work per callback, both with
+  and without a 60 ms receiver pause to build a backlog.
+
+Each JSON line reports one trial. Arrival p50, p99 and elapsed time start at
+the burst request and include any receiver pause. Immediate and echo delays
+start at the first callback. The counts show how many messages arrived before
+the first microtask, immediate and echo, and how many reached the replacement.
+Compare medians for the same machine and Node version. Timing values are
+informational. Wrong sequence numbers or payload sizes fail the run.
+
 ## Comparison with node-datachannel
 
 `npm run benchmark:compare` drives one data channel through the W3C API, so the
