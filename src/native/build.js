@@ -16,9 +16,11 @@ const configure = [
   `-DNODE_ADDON_API_DIR:PATH=${require("node:path").resolve(require("node-addon-api").include_dir)}`,
 ];
 let arch = process.arch;
+let dependenciesOnly = false;
 // Keep the architecture and CMake options used by the release and diagnostic jobs.
 for (const arg of process.argv.slice(2)) {
   if (arg.startsWith("--arch=")) arch = arg.slice(7);
+  else if (arg === "--dependencies-only") dependenciesOnly = true;
   else if (arg.startsWith("--CD")) configure.push(`-D${arg.slice(4)}`);
   else throw new Error(`Unknown build option: ${arg}`);
 }
@@ -41,6 +43,7 @@ if (process.platform === "win32") {
 
 const jobs = process.env.CMAKE_BUILD_PARALLEL_LEVEL || String(Math.min(availableParallelism(), 8));
 execFileSync("cmake", configure, { stdio: "inherit" });
-execFileSync("cmake", ["--build", "build", "--config", "Release", "--parallel", jobs], {
-  stdio: "inherit",
-});
+const build = ["--build", "build", "--config", "Release", "--parallel", jobs];
+// CodeQL starts tracing after the pinned dependency and its transitive targets are built.
+if (dependenciesOnly) build.push("--target", "datachannel-static");
+execFileSync("cmake", build, { stdio: "inherit" });

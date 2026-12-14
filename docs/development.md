@@ -41,6 +41,12 @@ source with `FetchContent` and checks the same revisions. Each `npm run build`
 refreshes the dependency pin from source, so pass any intentional
 `--CDLIBDATACHANNEL_PINNED_COMMIT` override on each build.
 
+The native integration check scans C/C++ sources and headers under `src/`
+and `test/`. Only `src/native/certificate.cc` includes OpenSSL directly.
+CodeQL builds libdatachannel before tracing the addon and native queue test
+on Linux and Windows. Add new translation units to their CMake targets so
+these builds include them.
+
 Windows CI and release builds use pinned vcpkg dependencies. CI caches vcpkg
 binary packages by the package ABI hashes in the dry-run installation plan.
 Each job runs `vcpkg install` to restore compatible packages into its own

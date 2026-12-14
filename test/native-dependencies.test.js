@@ -77,3 +77,35 @@ test("the native build checks libjuice against the committed libdatachannel gitl
   assert.notEqual(missing.status, 0);
   assert.match(missing.stderr, /libjuice checkout is uninitialized/);
 });
+
+test("native integration checks cover nested sources, headers and test code", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "webrtc native checks-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const script = "scripts/check-native-integration.js";
+  for (const name of ["CMakeLists.txt", "wpt-manifest.json", script, "src/native"]) {
+    fs.cpSync(path.join(__dirname, "..", name), path.join(root, name), { recursive: true });
+  }
+  const check = () =>
+    spawnSync(process.execPath, [path.join(root, script)], { encoding: "utf8", windowsHide: true });
+
+  const valid = check();
+  assert.equal(valid.status, 0, valid.stderr);
+  for (const [file, content] of [
+    ["src/native/parts/channel.cpp", "# include <v8.h>"],
+    ["src/native/parts/dispatcher.hpp", "v8::Local<Value> value;"],
+    ["src/native/certificate.cc", "#include <nan.h>"],
+    ["src/native/win_delay_load.cc", "#include <node.h>"],
+    ["src/native/other/certificate.cc", "#include <openssl/ssl.h>"],
+    ["test/fixtures/native.h", "NODE_MODULE(example, Init)"],
+  ]) {
+    const target = path.join(root, file);
+    const original = fs.existsSync(target) ? fs.readFileSync(target) : null;
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, content);
+    const failed = check();
+    assert.equal(failed.status, 1, file);
+    assert.ok(failed.stderr.includes(file), failed.stderr);
+    if (original) fs.writeFileSync(target, original);
+    else fs.unlinkSync(target);
+  }
+});

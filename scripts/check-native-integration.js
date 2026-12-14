@@ -29,17 +29,48 @@ function forbidMatch(name, value, pattern) {
 
 requireMatch("Node-API include", addon, /#include\s+<napi\.h>/);
 requireMatch("Node-API module initializer", addon, /\bNODE_API_MODULE\s*\(/);
-forbidMatch("direct V8 namespace usage", addon, /\bv8::/);
-forbidMatch("direct V8 include", addon, /#include\s+[<"]v8(?:-[^>"]+)?\.h[>"]/);
-forbidMatch("direct Node addon include", addon, /#include\s+[<"]node(?:_object_wrap)?\.h[>"]/);
-forbidMatch("NAN include", addon, /#include\s+[<"]nan\.h[>"]/);
-forbidMatch("NAN namespace usage", addon, /\bNan::/);
-forbidMatch("non-Node-API module initializer", addon, /\bNODE_MODULE\s*\(/);
-forbidMatch("direct addon OpenSSL include", addon, /#include\s+[<"]openssl\//);
+function nativeFiles(directory) {
+  const files = [];
+  for (const entry of fs.readdirSync(path.join(root, directory), { withFileTypes: true })) {
+    const file = path.posix.join(directory, entry.name);
+    if (entry.isDirectory() && entry.name !== "node_modules") {
+      files.push(...nativeFiles(file));
+    } else if (entry.isFile() && /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|inl|ipp|tpp|m|mm)$/i.test(file)) {
+      files.push(file);
+    }
+  }
+  return files;
+}
 
-requireMatch("typed thread-safe dispatch", addon, /Napi::TypedThreadSafeFunction</);
-requireMatch("nonblocking callback dispatch", addon, /\.NonBlockingCall\s*\(/);
-requireMatch("dispatcher release", addon, /\.Release\s*\(/);
+const files = nativeFiles("src");
+if (fs.existsSync(path.join(root, "test"))) files.push(...nativeFiles("test"));
+const production = [];
+for (const file of files.sort()) {
+  const source = fs.readFileSync(path.join(root, file), "utf8");
+  if (file.startsWith("src/native/")) production.push(source);
+  forbidMatch(`${file}: direct V8 namespace usage`, source, /\bv8\s*::/);
+  forbidMatch(`${file}: direct V8 include`, source, /#\s*include\s+[<"]v8(?:-[^>"]+)?\.h[>"]/);
+  forbidMatch(
+    `${file}: direct Node addon include`,
+    source,
+    /#\s*include\s+[<"]node(?:_object_wrap)?\.h[>"]/,
+  );
+  forbidMatch(`${file}: NAN include`, source, /#\s*include\s+[<"]nan\.h[>"]/i);
+  forbidMatch(`${file}: NAN namespace usage`, source, /\bNan\s*::/);
+  forbidMatch(
+    `${file}: non-Node-API module initializer`,
+    source,
+    /\bNODE_MODULE(?:_INIT|_CONTEXT_AWARE)?\s*\(/,
+  );
+  if (file !== "src/native/certificate.cc") {
+    forbidMatch(`${file}: direct OpenSSL include`, source, /#\s*include\s+[<"]openssl\//);
+  }
+}
+
+const bindings = production.join("\n");
+requireMatch("typed thread-safe dispatch", bindings, /Napi::TypedThreadSafeFunction</);
+requireMatch("nonblocking callback dispatch", bindings, /\.NonBlockingCall\s*\(/);
+requireMatch("dispatcher release", bindings, /\.Release\s*\(/);
 
 const cmakePinMatch = /set\s*\(\s*LIBDATACHANNEL_PINNED_COMMIT\s+"([0-9a-f]{40})"/i.exec(cmake);
 if (!cmakePinMatch) fail("CMake libdatachannel pin is missing");
@@ -103,5 +134,5 @@ if (fs.existsSync(path.join(localLibDataChannel, ".git"))) {
 }
 
 console.log(
-  `Native integration verified: Node-API-only addon, TSFN dispatch, libdatachannel ${cmakeRepository}@${cmakePin}`,
+  `Native integration verified: ${files.length} native files, Node-API-only addon, TSFN dispatch, libdatachannel ${cmakeRepository}@${cmakePin}`,
 );
