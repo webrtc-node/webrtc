@@ -4,6 +4,24 @@ Notable changes to `@webrtc-node/webrtc`. Each release links to its GitHub
 release notes, which include the validation evidence for that version. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.5] - 2026-12-14
+
+### Fixed
+
+- Deliver data channel messages consistently across ordinary, bound, and
+  cross-realm handlers. Replacing a handler in a microtask now takes effect
+  before the next queued message.
+- Remove the per-message timer delay for bound handlers. Busy channels on a
+  peer now take turns within a bounded delivery window.
+
+### Build
+
+- Separate signaling, channel, and native lifetime management into internal
+  modules while preserving the public API and Node-API ABI.
+- Add deterministic test discovery, local verification commands, and runtime
+  API checks against connected peers.
+- Require full WPT conformance on the release commit before npm publication.
+
 ## [0.3.4] - 2026-12-13
 
 ### Fixed
@@ -225,6 +243,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[0.3.5]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.5
 [0.3.4]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.4
 [0.3.3]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.3
 [0.3.2]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.2
