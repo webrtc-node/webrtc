@@ -12,6 +12,10 @@ The exposed project scope is peer connections and data channels. Do not add
 media tracks, transceivers, RTP sender/receiver APIs, stats, DTMF, or browser
 device APIs.
 
+Reproduce transport defects in the owning dependency and follow its contribution
+rules. Prefer an upstream fix and a verified dependency update. Keep WebIDL,
+event ordering and Node-API integration here. See `docs/troubleshooting.md`.
+
 ## Project Structure
 
 - `src/*.ts`: the W3C facade, compiled to `dist/` with `npm run build:ts`
@@ -20,7 +24,9 @@ device APIs.
   `events.ts`, `errors.ts`, `webidl.ts`, `configuration.ts`, `sdp.ts`,
   `certificate.ts`, `transports.ts`, and `nonstandard.ts` the supporting parts;
   `types.ts` the shared W3C enum types.
-- `src/native/addon.cc`: Node-API bridge to libdatachannel. Keep this ABI-stable
+- `src/signaling/`, `src/channel/` and `src/compatibility/`: internal operations,
+  channel lifecycle and same-process coordination.
+- `src/native/addon.cc` and its private headers: Node-API bridge to libdatachannel. Keep this ABI-stable
   and free of direct V8 or NAN APIs.
 - `CMakeLists.txt`: native build and pinned libdatachannel integration.
 - `index.d.ts`: hand-written public TypeScript declarations. `npm run types:check`
@@ -70,6 +76,10 @@ Install with the lockfile:
 ```sh
 npm ci
 ```
+
+Use `npm run doctor` for local prerequisites, `npm run verify:fast` for tooling,
+`npm run verify -- --changed` for path-based checks and `npm run verify` for full
+local validation. Full selected WPT runs belong in GitHub Actions.
 
 Common validation path for runtime, native, public API, package, or test
 changes:

@@ -8,5 +8,6 @@ Project-facing docs:
 - [Architecture](architecture.md)
 - [Conformance](conformance.md)
 - [Development](development.md)
+- [Troubleshooting and upstream contributions](troubleshooting.md)
 - [Intentional Divergences](divergences.md)
 - [Nonstandard libdatachannel Extensions](nonstandard.md)

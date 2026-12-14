@@ -77,6 +77,26 @@ static linkage, and optimization of the addon and libdatachannel are retained.
 This trades OpenSSL C-code performance for working connections; removing the
 workaround requires validating an optimized build with a data-channel exchange.
 
+## Choosing a local check
+
+Run `npm run doctor` to inspect Node and Node-API versions, Git, CMake, the
+compiler, dependencies, configured OpenSSL headers, local checkouts and the
+built addon. It reads local state without fetching sources or changing it.
+A missing optional cache is informational.
+
+| Command                       | Coverage                                                                                                                                 |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run verify:fast`         | Biome, declaration checks and tooling tests. Works before the native build.                                                              |
+| `npm run verify`              | Fast checks, native integration, build, native tests, runtime API checks, WPT selection and smoke, Chrome and local packed installation. |
+| `npm run verify -- --changed` | Fast checks plus local jobs selected by the CI path rules.                                                                               |
+
+Changed mode compares with the merge base of `HEAD` and the local
+`origin/main` reference. It includes staged, unstaged and untracked files
+and both paths of a rename. Fetch the latest main branch first for a current
+comparison. An unavailable comparison selects full local verification.
+Each command stops on the first failure. Run the full selected WPT suite in
+GitHub Actions.
+
 ## Local Checks
 
 Run `npm run check` for documentation-only changes. For runtime, native, API,
