@@ -49,7 +49,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Build Linux prebuild
         run: |
@@ -103,7 +103,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || github.sha }}
+          ref: ${{ github.sha }}
 
       - uses: actions/setup-node@v7
         with:
@@ -160,7 +160,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || github.sha }}
+          ref: ${{ github.sha }}
 
       - uses: actions/setup-node@v7
         with:
@@ -223,7 +223,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || github.sha }}
+          ref: ${{ github.sha }}
 
       - uses: actions/setup-node@v7
         with:
@@ -269,10 +269,18 @@ jobs:
             exit 1
           fi
 
+  # The local reusable workflow runs from the caller's commit. It accepts no
+  # selector, so a focused diagnostic cannot satisfy the full release gate.
+  conformance:
+    name: Release conformance
+    uses: ./.github/workflows/conformance.yml
+    permissions:
+      contents: read
+
   publish:
     name: Publish npm package
     if: github.event_name == 'release'
-    needs: validate
+    needs: [validate, conformance]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: npm
@@ -283,7 +291,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24

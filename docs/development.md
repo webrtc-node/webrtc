@@ -257,7 +257,13 @@ To check a release locally, package a built addon with
 platform package, installs it with the main package from local tarballs with
 lifecycle scripts disabled, and loads the addon through CommonJS and ESM.
 
-Publishing a GitHub release runs the Release workflow, which publishes every
+The Release workflow builds all eight prebuilds and calls the full Conformance
+workflow at the same commit. Validation and publication also check out that
+commit. The publish job requires successful prebuild validation and the complete
+WPT matrix. A focused diagnostic or a passing run on an earlier commit cannot
+satisfy this gate. Manual runs exercise both checks and skip publication.
+
+Publishing a GitHub release enables the publish job, which publishes every
 platform package and then the main package with `scripts/publish-npm.js`.
 The script compares each package with the registry first: a version already
 published with identical contents is skipped and a different one stops the
