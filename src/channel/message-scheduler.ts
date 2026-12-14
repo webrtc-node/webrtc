@@ -1,5 +1,5 @@
 import { performance } from "node:perf_hooks";
-import type { RTCDataChannel } from "./data-channel";
+import type { RTCDataChannel } from "../data-channel";
 
 const MAX_CALLBACKS = 8;
 const MAX_WINDOW_MS = 0.5;

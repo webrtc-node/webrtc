@@ -1,33 +1,37 @@
 import {
-  BUFFERED_AMOUNT_NATIVE_DRAIN_POLL_INTERVAL_MS,
-  CLOSE_FLUSH_DELAY_MS,
-  CLOSE_FLUSH_POLL_INTERVAL_MS,
-  CLOSE_FLUSH_TIMEOUT_MS,
-  DATA_CHANNEL_OPEN_REPAIR_INTERVAL_MS,
-  DATA_CHANNEL_OPEN_REPAIR_TIMEOUT_MS,
-  DEFAULT_SCTP_MAX_MESSAGE_SIZE,
-  MESSAGE_CONSUMER_GATE_TIMEOUT_MS,
-  REMOTE_CLOSE_MESSAGE_GRACE_MS,
-} from "./constants";
-import { kInternalConstruct, makeDOMException, mapNativeError, RTCError } from "./errors";
+  dispatchNativeMessageBatch,
+  flushQueuedMessageEvents,
+  gateMessageEventsAfterAnnouncement,
+  gateMessageEventsUntilConsumer,
+  queueMessageEvent,
+  queueMessageEvents,
+  releaseMessageConsumerGate,
+  scheduleMessageEventFlush,
+} from "./channel/delivery";
 import {
-  dispatchDirectEvent,
-  makeDataMessageEvent,
-  makeEvent,
-  RTCErrorEvent,
-  SimpleEventTarget,
-} from "./events";
+  announceOpenAfterDataChannelEvent,
+  closeChannel,
+  dispatchOpenEvent,
+  finishRemoteClose,
+  handleClose,
+  handlePeerConnectionFailure,
+  queueNativeCloseEvent,
+  repairMissedOpenEvent,
+} from "./channel/lifecycle";
+import {
+  hasPendingSends,
+  increaseBufferedAmount,
+  nativeReadyForSend,
+  scheduleBufferedAmountDecrease,
+  sendData,
+  sendNativeBinary,
+} from "./channel/send";
+import { DEFAULT_SCTP_MAX_MESSAGE_SIZE } from "./constants";
+import { kInternalConstruct, RTCError } from "./errors";
+import { RTCErrorEvent, SimpleEventTarget } from "./events";
 import type { NativeDataChannel, NativeDataChannelEvent } from "./native/binding";
 import type { RTCPeerConnection } from "./peer-connection";
-import { delay } from "./timing";
-import {
-  byteLength,
-  enforceRange,
-  toDictionary,
-  toUint8Array,
-  toUnsignedLong,
-  toUSVString,
-} from "./webidl";
+import { enforceRange, toDictionary, toUnsignedLong, toUSVString } from "./webidl";
 
 export type RTCDataChannelState = "connecting" | "open" | "closing" | "closed";
 export type BinaryType = "arraybuffer" | "blob";
@@ -49,10 +53,6 @@ export interface NormalizedDataChannelInit {
   negotiated: boolean;
   id?: number;
 }
-
-// Match ChannelBinding::BacklogCost, including a charge for empty messages.
-const SEND_MESSAGE_OVERHEAD = 64;
-const FALLBACK_SEND_CAPACITY = 64 * 1024 * 1024;
 
 // The channel options a backend reports back to RTCDataChannel.
 export interface DataChannelBackendOptions {
@@ -316,117 +316,23 @@ export class RTCDataChannel extends SimpleEventTarget {
     this._onmessage =
       typeof callback === "function" ? (callback as (event: unknown) => unknown) : null;
     this._refreshEventInterest?.();
-    if (this._onmessage) this._releaseMessageConsumerGate();
+    if (this._onmessage) releaseMessageConsumerGate(this);
   }
 
   send(data: unknown): void {
-    if (this._readyState === "connecting") {
-      throw makeDOMException("RTCDataChannel is not open", "InvalidStateError");
-    }
-    if (this._readyState === "closing" || this._readyState === "closed") {
-      throw makeDOMException("RTCDataChannel is closing or closed", "InvalidStateError");
-    }
-
-    if (typeof data === "string") {
-      const payload = data;
-      const size = byteLength(payload);
-      this._assertWithinMaxMessageSize(size);
-      if (
-        this._hasPendingSends() ||
-        !this._nativeReadyForSend() ||
-        !this._sendNativeString(payload)
-      ) {
-        this._enqueueSend(payload, size);
-      } else {
-        this._increaseBufferedAmount(size);
-      }
-      return;
-    }
-
-    if (typeof Blob !== "undefined" && data instanceof Blob) {
-      const size = data.size;
-      this._assertWithinMaxMessageSize(size);
-      this._enqueueSend(data, size);
-      return;
-    }
-
-    const view = toUint8Array(data);
-    const size = view.byteLength;
-    this._assertWithinMaxMessageSize(size);
-    if (this._hasPendingSends() || !this._nativeReadyForSend() || !this._sendNativeBinary(view)) {
-      this._enqueueSend(view, size);
-    } else {
-      this._increaseBufferedAmount(size);
-    }
+    sendData(this, data);
   }
 
   close() {
-    if (this._readyState === "closing" || this._readyState === "closed") return;
-    this._readyState = "closing";
-    if (!this._pairedChannel) {
-      this._pc._pairDataChannelById(this, this._effectiveId());
-    }
-    const shouldDrainBeforeClose =
-      this._bufferedAmount > 0 || this._hasPendingSends() || this._pendingPairedDeliveryBytes > 0;
-    if (!this._nativeCloseScheduled) {
-      this._nativeCloseScheduled = true;
-      const closeNative = () => {
-        if (this._readyState === "closed") return;
-        const close = () => {
-          if (this._readyState === "closed") return;
-          this._native.close();
-          setTimeout(() => {
-            if (this._readyState === "closing") this._handleClose();
-          }, 0);
-        };
-        if (shouldDrainBeforeClose) {
-          this._closeNativeAfterBufferedSends(close);
-        } else {
-          setImmediate(close);
-        }
-      };
-      if (this._hasPendingSends()) {
-        this._sendTail.then(closeNative, closeNative);
-      } else {
-        closeNative();
-      }
-    }
+    return closeChannel(this);
   }
 
   _increaseBufferedAmount(size: number): void {
-    this._bufferedAmount += size;
-    this._queueBufferedAmountDecrease(size);
-  }
-
-  _queueBufferedAmountDecrease(size: number): void {
-    if (!size) this._emptySendPending = true;
-    this._pendingBufferedAmountDecrease += size;
-    this._scheduleBufferedAmountDecrease();
+    increaseBufferedAmount(this, size);
   }
 
   _scheduleBufferedAmountDecrease(waitForNativeDrain = false) {
-    if (this._bufferedAmountDecreaseScheduled) return;
-    const run = () => {
-      this._bufferedAmountDrainTimer = undefined;
-      this._bufferedAmountDecreaseScheduled = false;
-      this._flushBufferedAmountDecrease();
-      // A new send belongs to a later burst and must not hold an old receipt.
-      if (!this._pendingBufferedAmountDecrease || this._pendingPairedDeliveryBytes) {
-        this._resumePairedDelivery();
-      }
-    };
-    if (waitForNativeDrain) {
-      this._bufferedAmountDrainTimer ??= setTimeout(
-        run,
-        BUFFERED_AMOUNT_NATIVE_DRAIN_POLL_INTERVAL_MS,
-      );
-      return;
-    }
-    // A send or drain notification takes priority over the fallback poll.
-    clearTimeout(this._bufferedAmountDrainTimer);
-    this._bufferedAmountDrainTimer = undefined;
-    this._bufferedAmountDecreaseScheduled = true;
-    setImmediate(run);
+    return scheduleBufferedAmountDecrease(this, waitForNativeDrain);
   }
 
   _resumePairedDelivery() {
@@ -435,32 +341,8 @@ export class RTCDataChannel extends SimpleEventTarget {
     this._pairedChannel?._scheduleMessageEventFlush();
   }
 
-  // Bytes handed to native stay counted until native reports them drained.
-  // Only a scheduled check can release them, after the current task.
-  _flushBufferedAmountDecrease() {
-    if (!this._pendingBufferedAmountDecrease && !this._emptySendPending) return;
-    const nativeBufferedAmount =
-      this._readyState === "closed" ? 0 : Number(this._native?.bufferedAmount || 0);
-    const drained = Math.max(0, this._pendingBufferedAmountDecrease - nativeBufferedAmount);
-    if (drained > 0) {
-      this._pendingBufferedAmountDecrease -= drained;
-      this._decreaseBufferedAmount(drained);
-    }
-    // A scheduled poll keeps the channel and its peer alive through handoff,
-    // including queued empty messages that contribute no buffered bytes.
-    if (
-      this._emptySendPending &&
-      (this._readyState === "closed" || !this._native.hasPendingSends)
-    ) {
-      this._emptySendPending = false;
-    }
-    if (this._pendingBufferedAmountDecrease > 0 || this._emptySendPending) {
-      this._scheduleBufferedAmountDecrease(true);
-    }
-  }
-
   _hasPendingSends() {
-    return this._pendingSendCount > 0;
+    return hasPendingSends(this);
   }
 
   _effectiveId() {
@@ -473,208 +355,12 @@ export class RTCDataChannel extends SimpleEventTarget {
     this._pc._registerDataChannelId(this, id);
   }
 
-  _assertWithinMaxMessageSize(size: number): void {
-    const maxMessageSize = this._pc._sctpTransport?._maxMessageSize;
-    if (
-      maxMessageSize != null &&
-      maxMessageSize !== Number.POSITIVE_INFINITY &&
-      size > maxMessageSize
-    ) {
-      throw new TypeError("RTCDataChannel message exceeds RTCSctpTransport.maxMessageSize");
-    }
-  }
-
-  async _readBlob(blob: Blob) {
-    try {
-      return await new Promise<ArrayBuffer | undefined>((resolve, reject) => {
-        this._cancelBlobRead = () => resolve(undefined);
-        blob.arrayBuffer().then(resolve, reject);
-      });
-    } finally {
-      this._cancelBlobRead = undefined;
-    }
-  }
-
-  _enqueueSend(data: string | Uint8Array | Blob, size: number): void {
-    const cost = size + SEND_MESSAGE_OVERHEAD;
-    const available = this._native.availableSendBytes ?? FALLBACK_SEND_CAPACITY;
-    if (!Number.isSafeInteger(size) || size < 0 || cost > available - this._deferredSendCost) {
-      throw makeDOMException("Native send queue is full", "OperationError");
-    }
-    // Take the caller's snapshot only after admission. Native can only drain
-    // while this channel's sends are serialized behind the current operation.
-    const payload = data instanceof Uint8Array ? new Uint8Array(data) : data;
-    this._deferredSendCost += cost;
-    this._pendingSendCount += 1;
-    if (this._pendingSendCount === 1) this._refreshEventInterest?.();
-    this._bufferedAmount += size;
-    const run = async () => {
-      try {
-        await this._sendDeferred(payload, size);
-      } catch (error) {
-        if (this._readyState === "closed") return;
-        this.dispatchEvent(
-          new RTCErrorEvent("error", {
-            error: new RTCError(
-              { errorDetail: "data-channel-failure" },
-              (error as Error | undefined)?.message || String(error),
-            ),
-          }),
-        );
-      } finally {
-        this._pendingSendCount -= 1;
-        if (this._readyState !== "closed") this._queueBufferedAmountDecrease(size);
-      }
-      if (!this._pendingSendCount) this._refreshEventInterest?.();
-    };
-    this._sendTail = this._sendTail.then(run, run);
-  }
-
   _nativeReadyForSend() {
-    return Boolean(this._native?.isOpen);
-  }
-
-  async _waitForNativeSendReady() {
-    if (this._nativeReadyForSend()) return;
-    const deadline = Date.now() + DATA_CHANNEL_OPEN_REPAIR_TIMEOUT_MS;
-    while (!this._nativeReadyForSend() && this._readyState !== "closed" && Date.now() < deadline) {
-      await delay(DATA_CHANNEL_OPEN_REPAIR_INTERVAL_MS);
-    }
-    if (!this._nativeReadyForSend()) {
-      throw makeDOMException("RTCDataChannel is not open", "InvalidStateError");
-    }
-  }
-
-  _sendCancelled() {
-    return this._readyState === "closed";
-  }
-
-  async _sendDeferred(payload: string | Uint8Array | Blob, size: number): Promise<void> {
-    try {
-      if (this._sendCancelled()) return;
-      await this._waitForNativeSendReady();
-      if (this._sendCancelled()) return;
-      let message: string | Uint8Array;
-      if (typeof payload === "string" || payload instanceof Uint8Array) {
-        message = payload;
-      } else {
-        const buffer = await this._readBlob(payload);
-        if (!buffer) return;
-        message = new Uint8Array(buffer);
-        if (message.byteLength !== size) throw new Error("Blob size changed during read");
-      }
-      const deadline = Date.now() + DATA_CHANNEL_OPEN_REPAIR_TIMEOUT_MS;
-      while (Date.now() < deadline) {
-        if (this._sendCancelled()) return;
-        const sent =
-          typeof message === "string"
-            ? this._sendNativeString(message)
-            : this._sendNativeBinary(message);
-        if (sent) return;
-        await delay(DATA_CHANNEL_OPEN_REPAIR_INTERVAL_MS);
-        await this._waitForNativeSendReady();
-      }
-      throw makeDOMException("RTCDataChannel send was not accepted", "OperationError");
-    } finally {
-      // At handoff native owns the charge. Failure and cancellation also
-      // release it here, before any listener or subsequent send can run.
-      this._deferredSendCost -= size + SEND_MESSAGE_OVERHEAD;
-    }
-  }
-
-  _sendNativeString(data: string): boolean {
-    try {
-      let sent = this._native.sendString(data);
-      if (sent !== false) {
-        sent = true;
-      } else {
-        sent = Boolean(this._native?.isOpen);
-      }
-      if (sent && this._pairedChannel) this._pendingPairedDeliveryBytes += byteLength(data);
-      return sent;
-    } catch (error) {
-      throw mapNativeError(error, "OperationError");
-    }
+    return nativeReadyForSend(this);
   }
 
   _sendNativeBinary(data: unknown): boolean {
-    try {
-      const view = data instanceof Uint8Array ? data : toUint8Array(data);
-      let sent = this._native.sendBinary(view);
-      if (sent !== false) {
-        sent = true;
-      } else {
-        sent = Boolean(this._native?.isOpen);
-      }
-      if (sent && this._pairedChannel && view.byteLength > 0) {
-        this._pendingPairedDeliveryBytes += view.byteLength;
-      }
-      return sent;
-    } catch (error) {
-      throw mapNativeError(error, "OperationError");
-    }
-  }
-
-  _markPairedDeliveryReceived(event: MessagePayload): boolean {
-    if (event._pairedDeliveryReceived) return false;
-    const sender = this._pairedChannel;
-    if (!sender || sender.readyState === "closed") return false;
-    const size = event.binary
-      ? (event.data as ArrayBuffer | undefined)?.byteLength || 0
-      : byteLength(event.data || "");
-    if (size <= 0) return false;
-    event._pairedDeliveryReceived = true;
-    sender._pendingPairedDeliveryBytes = Math.max(0, sender._pendingPairedDeliveryBytes - size);
-    // Receipts coordinate close. A delayed receipt can belong to an already
-    // drained burst, so it must never debit newer sends. Give the final message
-    // a chance to observe native drain even without a low-water listener.
-    if (!sender._pendingBufferedAmountDecrease) return false;
-    if (sender._pendingPairedDeliveryBytes > 0) {
-      const threshold = sender._bufferedAmountLowThreshold;
-      if (sender._bufferedAmount <= threshold || !sender._hasEventConsumer("bufferedamountlow")) {
-        return false;
-      }
-      const deferred = sender._bufferedAmount - sender._pendingBufferedAmountDecrease;
-      if (deferred + sender._native.bufferedAmount > threshold) return false;
-    } else {
-      // The native send worker may still be completing this handoff. Let its
-      // existing drain notification or poll resume delivery in that case.
-      sender._pairedDeliveryWaiting = true;
-    }
-    sender._scheduleBufferedAmountDecrease();
-    return true;
-  }
-
-  _decreaseBufferedAmount(size: number): boolean {
-    if (this._readyState === "closed") return false;
-    const previous = this._bufferedAmount;
-    this._bufferedAmount = Math.max(0, this._bufferedAmount - size);
-    if (
-      previous > this._bufferedAmountLowThreshold &&
-      this._bufferedAmount <= this._bufferedAmountLowThreshold
-    ) {
-      const hasConsumer = this._hasEventConsumer("bufferedamountlow");
-      this.dispatchEvent(makeEvent("bufferedamountlow"));
-      return hasConsumer;
-    }
-    return false;
-  }
-
-  _closeNativeAfterBufferedSends(close: () => void): void {
-    const deadline = Date.now() + CLOSE_FLUSH_TIMEOUT_MS;
-    const poll = () => {
-      if (this._readyState === "closed") return;
-      const nativeBufferedAmount = Number(this._native?.bufferedAmount || 0);
-      const pairedDeliveryDrained = this._pendingPairedDeliveryBytes === 0;
-      const nativeBufferDrained = this._bufferedAmount === 0 && nativeBufferedAmount === 0;
-      const drained = this._pairedChannel ? pairedDeliveryDrained : nativeBufferDrained;
-      if (drained || Date.now() >= deadline) {
-        setTimeout(close, CLOSE_FLUSH_DELAY_MS);
-        return;
-      }
-      setTimeout(poll, CLOSE_FLUSH_POLL_INTERVAL_MS);
-    };
-    poll();
+    return sendNativeBinary(this, data);
   }
 
   _handleNativeEvent(event: ChannelEvent, fromQueue = false): void {
@@ -698,7 +384,7 @@ export class RTCDataChannel extends SimpleEventTarget {
         if (this._readyState === "connecting" || this._readyState === "open") {
           this._readyState = "open";
           this._pc._registerDataChannelId(this);
-          this._dispatchOpenEvent();
+          dispatchOpenEvent(this);
         }
         break;
       case "message":
@@ -724,170 +410,27 @@ export class RTCDataChannel extends SimpleEventTarget {
   }
 
   _queueNativeCloseEvent(peerFailure = false) {
-    if (this._readyState === "closed") return;
-    if (peerFailure) {
-      this._peerFailureClosePending = true;
-      if (this._readyState === "open") this._readyState = "closing";
-    }
-    if (this._nativeCloseEventQueued) return;
-    this._nativeCloseEventQueued = true;
-    this._deferRemoteCloseUntilMessagesFlushed(() => {
-      this._nativeCloseEventQueued = false;
-      if (this._peerFailureClosePending) {
-        this._peerFailureClosePending = false;
-        this._handlePeerConnectionFailure();
-      } else {
-        this._handleNativeCloseEvent();
-      }
-    });
-  }
-
-  _deferRemoteCloseUntilMessagesFlushed(callback: () => void): void {
-    const notBefore = Date.now() + REMOTE_CLOSE_MESSAGE_GRACE_MS;
-    const closeAfterMessages = () => {
-      if (this._readyState === "closed") return;
-      if (
-        Date.now() < notBefore ||
-        this._messageEventGateActive ||
-        this._messageEventFlushScheduled ||
-        this._queuedMessageEvents.length > 0
-      ) {
-        setTimeout(closeAfterMessages, 0);
-        return;
-      }
-      callback();
-    };
-    setTimeout(closeAfterMessages, 0);
-  }
-
-  _handleNativeCloseEvent() {
-    if (this._readyState === "open") {
-      this._readyState = "closing";
-      this.dispatchEvent(makeEvent("closing"));
-      setTimeout(() => this._finishRemoteClose(), 0);
-    } else {
-      this._handleClose();
-    }
+    return queueNativeCloseEvent(this, peerFailure);
   }
 
   _finishRemoteClose() {
-    if (this._readyState !== "closing") return;
-    const peerFailed =
-      this._pc.connectionState === "closed" ||
-      this._pc.connectionState === "disconnected" ||
-      this._pc.connectionState === "failed" ||
-      this._pc.iceConnectionState === "closed" ||
-      this._pc.iceConnectionState === "disconnected" ||
-      this._pc.iceConnectionState === "failed";
-    if (peerFailed) this._handlePeerConnectionFailure();
-    else this._handleClose();
+    return finishRemoteClose(this);
   }
 
   _handlePeerConnectionFailure() {
-    if (this._readyState === "closed") return;
-    if (this._readyState === "open") {
-      this._readyState = "closing";
-    }
-    this.dispatchEvent(
-      new RTCErrorEvent("error", {
-        error: new RTCError(
-          {
-            errorDetail: "sctp-failure",
-            sctpCauseCode: null,
-          },
-          "The SCTP association was closed",
-        ),
-      }),
-    );
-    this._handleClose();
+    return handlePeerConnectionFailure(this);
   }
 
   _handleClose() {
-    if (this._readyState === "closed") return;
-    const id = this._effectiveId();
-    this._readyState = "closed";
-    this._cancelBlobRead?.();
-    this._queuedNativeEvents.length = 0;
-    this._queuedMessageEvents.length = 0;
-    this._queuedMessageEventIndex = 0;
-    this._resumePairedDelivery();
-    if (this._pairedChannel?._pairedChannel === this) this._pairedChannel._pairedChannel = null;
-    this._pairedChannel = null;
-    this._pc._unregisterDataChannelId(this);
-    if (this._pc._channels.get(this._native.bindingId) === this) {
-      this._pc._channels.delete(this._native.bindingId);
-    }
-    if (!this._createdLocally && id != null) {
-      this._pc._remoteAnnouncedDataChannelIds.delete(id);
-    }
-    this.dispatchEvent(makeEvent("close"));
+    return handleClose(this);
   }
 
   _announceOpenAfterDataChannelEvent() {
-    if (!this._openEventPending) return;
-    this._openEventPending = false;
-    setTimeout(() => {
-      if (this._readyState === "open") this._dispatchOpenEvent();
-    }, 0);
-  }
-
-  _dispatchOpenEvent() {
-    if (this._openEventDispatched || this._readyState !== "open") return;
-    const pendingIcePeer = this._pendingIceEventPeer();
-    if (pendingIcePeer) {
-      if (this._openEventDeferredForIce) return;
-      this._openEventDeferredForIce = true;
-      pendingIcePeer._afterDeferredIceEventsFlushed(() => {
-        this._openEventDeferredForIce = false;
-        this._dispatchOpenEvent();
-      });
-      return;
-    }
-    const pendingDataChannelPeer = this._pendingDataChannelAnnouncementPeer();
-    if (pendingDataChannelPeer) {
-      if (this._openEventDeferredForDataChannel) return;
-      this._openEventDeferredForDataChannel = true;
-      pendingDataChannelPeer._afterDataChannelAnnouncementSettled(
-        this._effectiveId(),
-        (settled: boolean) => {
-          this._openEventDeferredForDataChannel = false;
-          if (!settled) this._openEventDataChannelDeferralExpired = true;
-          this._dispatchOpenEvent();
-        },
-      );
-      return;
-    }
-    this._openEventDispatched = true;
-    this.dispatchEvent(makeEvent("open"));
-  }
-
-  _pendingIceEventPeer() {
-    const peers = [this._pc, this._pc._pairedPeer].filter((peer): peer is RTCPeerConnection =>
-      Boolean(peer),
-    );
-    return peers.find((peer) => peer._hasPendingDeferredIceEvents());
-  }
-
-  _pendingDataChannelAnnouncementPeer() {
-    if (this._openEventDataChannelDeferralExpired) return null;
-    if (!this._createdLocally || this.negotiated) return null;
-    const id = this._effectiveId();
-    const peer = this._pc._pairedPeer;
-    if (!peer || peer._closed || id == null || !peer._hasEventConsumer("datachannel")) return null;
-    return peer._hasSettledDataChannelAnnouncement(id) ? null : peer;
+    return announceOpenAfterDataChannelEvent(this);
   }
 
   _repairMissedOpenEvent() {
-    if (this._readyState !== "connecting" || this._native.isClosed || !this._native.isOpen)
-      return false;
-    this._readyState = "open";
-    this._pc._registerDataChannelId(this);
-    if (this._announcementPending) {
-      this._openEventPending = true;
-    } else {
-      this._dispatchOpenEvent();
-    }
-    return true;
+    return repairMissedOpenEvent(this);
   }
 
   _flushQueuedNativeEventsAfterAnnouncement() {
@@ -907,137 +450,43 @@ export class RTCDataChannel extends SimpleEventTarget {
   }
 
   _queueMessageEvent(event: MessagePayload): void {
-    this._queuedMessageEvents.push(event);
-    this._scheduleMessageEventFlush();
+    queueMessageEvent(this, event);
   }
 
   _queueMessageEvents(events: MessagePayload[]): void {
-    for (const event of events) this._queuedMessageEvents.push(event);
-    this._scheduleMessageEventFlush();
+    queueMessageEvents(this, events);
   }
 
   _scheduleMessageEventFlush() {
-    if (this._messageEventFlushScheduled || !this._queuedMessageEvents.length) return;
-    this._messageEventFlushScheduled = true;
-    this._pc._messageScheduler.enqueue(this);
+    return scheduleMessageEventFlush(this);
   }
 
   _flushQueuedMessageEvents() {
-    if (this._readyState === "closed") {
-      this._queuedMessageEvents.length = 0;
-      this._queuedMessageEventIndex = 0;
-      return;
-    }
-
-    const pendingPeer =
-      this._pc._operationsPending > 0
-        ? this._pc
-        : (this._pc._pairedPeer?._operationsPending ?? 0) > 0
-          ? this._pc._pairedPeer
-          : null;
-    if (pendingPeer) {
-      pendingPeer._afterOperationsIdle(() => this._scheduleMessageEventFlush());
-      return;
-    }
-
-    if (this._messageEventGateActive) return;
-    if (this._pairedChannel?._pairedDeliveryWaiting) return;
-    if (this._messageConsumerGateActive && !this._hasEventConsumer("message")) return;
-    if (this._messageConsumerGateActive) this._messageConsumerGateActive = false;
-
-    const event = this._queuedMessageEvents[this._queuedMessageEventIndex];
-    if (!event) return;
-    if (this._markPairedDeliveryReceived(event)) {
-      // Already posted callbacks can run before the sender's drain check.
-      // Resume only after that check and its low-water continuations.
-      this._messageEventFlushScheduled = true;
-      setImmediate(() => {
-        this._messageEventFlushScheduled = false;
-        this._flushQueuedMessageEvents();
-      });
-      return;
-    }
-
-    this._queuedMessageEventIndex++;
-    const messageEvent = makeDataMessageEvent(this._convertMessage(event));
-    if (this._onmessage && this._messageEventListenerCount === 0) {
-      dispatchDirectEvent(this, messageEvent, this._onmessage);
-    } else {
-      this.dispatchEvent(messageEvent);
-    }
-
-    if (this._queuedMessageEventIndex >= this._queuedMessageEvents.length) {
-      this._queuedMessageEvents.length = 0;
-      this._queuedMessageEventIndex = 0;
-      return;
-    }
-    if (this._queuedMessageEventIndex > 1024) {
-      this._queuedMessageEvents.splice(0, this._queuedMessageEventIndex);
-      this._queuedMessageEventIndex = 0;
-    }
-    // Give microtasks a chance to replace listeners before the next message.
-    this._scheduleMessageEventFlush();
+    return flushQueuedMessageEvents(this);
   }
 
   _dispatchNativeMessageBatch(events: MessagePayload[]): boolean {
-    if (this._readyState === "closed") return true;
-    if (this._queuedMessageEvents.length > 0 || !this._hasEventConsumer("message")) return false;
-    for (const event of events) this._queuedMessageEvents.push(event);
-    this._flushQueuedMessageEvents();
-    return true;
+    return dispatchNativeMessageBatch(this, events);
   }
 
   _gateMessageEventsAfterAnnouncement() {
-    if (this._messageEventGateActive) return;
-    this._messageEventGateActive = true;
-    setTimeout(() => {
-      setTimeout(() => {
-        this._messageEventGateActive = false;
-        this._scheduleMessageEventFlush();
-      }, 0);
-    }, 0);
+    return gateMessageEventsAfterAnnouncement(this);
   }
 
   _gateMessageEventsUntilConsumer() {
-    if (this._hasEventConsumer("message")) return;
-    this._messageConsumerGateActive = true;
-    if (this._messageConsumerGateTimer) clearTimeout(this._messageConsumerGateTimer);
-    // A fallback only; it must not keep the process alive on its own.
-    this._messageConsumerGateTimer = setTimeout(
-      () => this._releaseMessageConsumerGate(),
-      MESSAGE_CONSUMER_GATE_TIMEOUT_MS,
-    );
-    this._messageConsumerGateTimer.unref?.();
-  }
-
-  _releaseMessageConsumerGate() {
-    if (this._messageConsumerGateTimer) {
-      clearTimeout(this._messageConsumerGateTimer);
-      this._messageConsumerGateTimer = null;
-    }
-    if (!this._messageConsumerGateActive) return;
-    this._messageConsumerGateActive = false;
-    this._scheduleMessageEventFlush();
+    return gateMessageEventsUntilConsumer(this);
   }
 
   _eventListenerAdded(type: string): void {
     if (type !== "message") return;
     this._messageEventListenerCount += 1;
-    this._releaseMessageConsumerGate();
+    releaseMessageConsumerGate(this);
   }
 
   _eventListenerRemoved(type: string): void {
     if (type === "message" && this._messageEventListenerCount > 0) {
       this._messageEventListenerCount -= 1;
     }
-  }
-
-  _convertMessage(event: MessagePayload): unknown {
-    if (!event.binary) return event.data;
-    if (this._binaryType === "blob" && typeof Blob !== "undefined") {
-      return new Blob([event.data]);
-    }
-    return event.data;
   }
 }
 
