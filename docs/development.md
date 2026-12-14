@@ -28,6 +28,15 @@ The native dependency is released libdatachannel v0.24.9
 must pass the packed-source build on the oldest supported Linux toolchain as
 well as the native runtime checks.
 
+After `npm ci`, run `npm run test:tooling` to check the CI and packaging
+tools without a native build. After building, `npm run test:native` runs the
+remaining Node tests, including the WPT runner tests that load the addon.
+
+`npm test` runs both suites. It discovers `*.test.js` files recursively under
+`test/` in sorted path order. Put build-independent tooling tests in
+`test/tooling/`. Discovery skips `fixtures/`, `node_modules/` and `e2e/`
+directories. Run browser tests separately with `npm run e2e:chrome`.
+
 `npm test` also builds and runs the small native send-queue test executable.
 These C++ tests cover queue saturation and teardown with a blocked worker; the
 Node tests separately exercise payload conversion and real transport delivery.
@@ -40,6 +49,12 @@ the nested checkouts. Without a local checkout, CMake fetches the pinned
 source with `FetchContent` and checks the same revisions. Each `npm run build`
 refreshes the dependency pin from source, so pass any intentional
 `--CDLIBDATACHANNEL_PINNED_COMMIT` override on each build.
+
+The native integration check scans C/C++ sources and headers under `src/`
+and `test/`. Only `src/native/certificate.cc` includes OpenSSL directly.
+CodeQL builds libdatachannel before tracing the addon and native queue test
+on Linux and Windows. Add new translation units to their CMake targets so
+these builds include them.
 
 Windows CI and release builds use pinned vcpkg dependencies. CI caches vcpkg
 binary packages by the package ABI hashes in the dry-run installation plan.
@@ -82,7 +97,7 @@ The [CI workflow](../.github/workflows/ci.yml) always runs lint and type checks.
 the native matrix, packed-source build, WPT smoke checks and Chrome tests.
 An unavailable base commit triggers all four jobs. The required check rejects
 missing results and any skipped job that the selector requested. Run
-`node --test test/ci-jobs.test.js` to check the selection and skip rules.
+`node --test test/tooling/ci-jobs.test.js` to check the selection and skip rules.
 
 ## Chrome Interoperability
 

@@ -30,6 +30,7 @@ function selectJobs(paths) {
           "index.d.ts",
           "scripts/check-api-surface.js",
           "scripts/check-native-integration.js",
+          "scripts/run-tests.js",
         ].includes(file),
     );
 

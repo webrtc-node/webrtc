@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { selectJobs, verifyJobs } = require("../scripts/ci-jobs");
+const { selectJobs, verifyJobs } = require("../../scripts/ci-jobs");
 
 const full = {
   "build-test": true,
@@ -46,6 +46,7 @@ test("CI combines targeted jobs without expanding documentation-only changes", (
     "package-artifact": true,
     "wpt-smoke": true,
   });
+  assert.deepEqual(selectJobs(["scripts/run-tests.js"]), { ...full, "chrome-e2e": false });
   assert.deepEqual(selectJobs(["test/basic.test.js"]), { ...full, "chrome-e2e": false });
   assert.deepEqual(selectJobs(["test/e2e/run-chrome.js"]), full);
 });
@@ -80,7 +81,7 @@ test("container-only changes require the source package and all three Linux buil
 test("the CLI reads NUL-delimited paths and writes the plan consumed by the gate", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ci-jobs-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const script = require.resolve("../scripts/ci-jobs");
+  const script = require.resolve("../../scripts/ci-jobs");
   for (const [mode, input, expected] of [
     ["all", "", full],
     ["select", "docs/name\nsrc/old.ts\0", docs],

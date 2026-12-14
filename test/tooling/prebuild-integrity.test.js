@@ -15,7 +15,7 @@ const {
   parseChecksumFile,
   sha256,
   validateArchiveFile,
-} = require("../scripts/prebuild-integrity");
+} = require("../../scripts/prebuild-integrity");
 
 function peBinary(machine) {
   const buffer = Buffer.alloc(256);
