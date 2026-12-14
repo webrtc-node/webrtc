@@ -47,6 +47,7 @@
   "scripts": {
     "build": "npm run build:ts && node src/native/build.js",
     "build:ts": "tsc -p tsconfig.build.json",
+    "benchmark:receive": "node scripts/benchmark-receive.js",
     "benchmark:send": "node scripts/benchmark-send-bursts.js",
     "benchmark:cpu": "node scripts/benchmark-cpu.js",
     "benchmark:compare": "node scripts/benchmark-compare.js",

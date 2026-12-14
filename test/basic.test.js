@@ -1492,6 +1492,71 @@ test("peer close discards pending and late native message batches", (t) => {
   assert.equal(pc._pendingNativeDataChannelEvents.size, 0);
 });
 
+test("synchronous handler replacement preserves FIFO across native and queued delivery", async (t) => {
+  const pc = new RTCPeerConnection();
+  t.after(() => pc.close());
+  const vm = require("node:vm");
+  const handlers = [
+    (fn) => fn,
+    (fn) => fn.bind(null),
+    (fn) => vm.runInNewContext("(fn) => (event) => fn(event)")(fn),
+    (fn) => (event) => {
+      // A comment containing [native code] must not affect handler replacement.
+      fn(event);
+    },
+  ];
+  for (const wrap of handlers) {
+    const channel = pc.createDataChannel("replace");
+    const seen = [];
+    const done = new Promise((resolve) => {
+      channel.onmessage = wrap(({ data }) => {
+        seen.push(["initial", data]);
+        channel.onmessage = ({ data }) => {
+          seen.push(["replacement", data]);
+          if (data === "D") resolve();
+        };
+      });
+    });
+    const batch = ["A", "B", "C"].map((data) => ({ binary: false, data }));
+    if (!channel._dispatchNativeMessageBatch(batch)) channel._queueMessageEvents(batch);
+    channel._queueMessageEvents([{ binary: false, data: "D" }]);
+    await done;
+    assert.deepEqual(seen, [
+      ["initial", "A"],
+      ["replacement", "B"],
+      ["replacement", "C"],
+      ["replacement", "D"],
+    ]);
+  }
+});
+
+test("a message listener can replace itself in a microtask before the next queued event", async (t) => {
+  const pc = new RTCPeerConnection();
+  t.after(() => pc.close());
+  const channel = pc.createDataChannel("listener");
+  const seen = [];
+  const done = new Promise((resolve) => {
+    function initial({ data }) {
+      seen.push(["initial", data]);
+      queueMicrotask(() => {
+        channel.removeEventListener("message", initial);
+        channel.addEventListener("message", ({ data }) => {
+          seen.push(["replacement", data]);
+          if (data === "C") resolve();
+        });
+      });
+    }
+    channel.addEventListener("message", initial);
+  });
+  channel._queueMessageEvents(["A", "B", "C"].map((data) => ({ binary: false, data })));
+  await done;
+  assert.deepEqual(seen, [
+    ["initial", "A"],
+    ["replacement", "B"],
+    ["replacement", "C"],
+  ]);
+});
+
 test("native message batches do not overtake queued messages", async (t) => {
   const peerConnection = new RTCPeerConnection();
   t.after(() => closeAllAndWait(peerConnection));
