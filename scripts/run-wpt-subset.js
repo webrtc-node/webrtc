@@ -5,6 +5,7 @@ const { spawnSync } = require("node:child_process");
 const vm = require("node:vm");
 const webrtc = require("..");
 const { ensureWpt } = require("./ensure-wpt");
+const { describePeerStates } = require("./wpt-failure");
 
 const root = path.resolve(__dirname, "..");
 const wptDir = path.resolve(process.env.WPT_DIR || path.join(root, "wpt"));
@@ -625,6 +626,10 @@ async function runFile(spec) {
 
   async function cleanupAfterTest(cleanups) {
     const result = results.at(-1);
+    if (result.status === "FAIL") {
+      const states = describePeerStates(trackedPeerConnections);
+      if (states) result.message = [result.message, states].filter(Boolean).join(" ");
+    }
     for (const cleanup of cleanups.splice(0).reverse()) {
       try {
         const pending = cleanup();
