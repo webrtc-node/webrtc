@@ -917,12 +917,9 @@ export class RTCDataChannel extends SimpleEventTarget {
   }
 
   _scheduleMessageEventFlush() {
-    if (this._messageEventFlushScheduled) return;
+    if (this._messageEventFlushScheduled || !this._queuedMessageEvents.length) return;
     this._messageEventFlushScheduled = true;
-    setImmediate(() => {
-      this._messageEventFlushScheduled = false;
-      this._flushQueuedMessageEvents();
-    });
+    this._pc._messageScheduler.enqueue(this);
   }
 
   _flushQueuedMessageEvents() {
@@ -951,8 +948,13 @@ export class RTCDataChannel extends SimpleEventTarget {
     const event = this._queuedMessageEvents[this._queuedMessageEventIndex];
     if (!event) return;
     if (this._markPairedDeliveryReceived(event)) {
-      // Resume after the sender's drain check and any low-water continuations.
-      this._scheduleMessageEventFlush();
+      // Already posted callbacks can run before the sender's drain check.
+      // Resume only after that check and its low-water continuations.
+      this._messageEventFlushScheduled = true;
+      setImmediate(() => {
+        this._messageEventFlushScheduled = false;
+        this._flushQueuedMessageEvents();
+      });
       return;
     }
 
