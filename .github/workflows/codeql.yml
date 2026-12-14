@@ -35,8 +35,18 @@ jobs:
           category: /language:javascript-typescript
 
   cpp:
-    name: CodeQL C/C++
-    runs-on: ubuntu-latest
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: CodeQL C/C++
+            category: /language:c-cpp
+          - os: windows-latest
+            name: CodeQL C/C++ Windows
+            category: /language:c-cpp/windows
     timeout-minutes: 60
 
     steps:
@@ -52,18 +62,16 @@ jobs:
       - run: npm ci --ignore-scripts
 
       - name: Build native dependencies outside CodeQL tracing
-        run: npm run build
+        run: node src/native/build.js --dependencies-only
 
       - uses: github/codeql-action/init@v4
         with:
           languages: c-cpp
           build-mode: manual
 
-      - name: Rebuild first-party native sources for CodeQL
-        run: |
-          touch src/native/addon.cc src/native/certificate.cc
-          npm run build
+      - name: Trace the addon and native tests
+        run: cmake --build build --config Release --parallel 4 --target webrtc_node webrtc_node_send_queue_test
 
       - uses: github/codeql-action/analyze@v4
         with:
-          category: /language:c-cpp
+          category: ${{ matrix.category }}

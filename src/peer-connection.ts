@@ -32,6 +32,7 @@ import {
   RTCPeerConnectionIceEvent,
   SimpleEventTarget,
 } from "./events";
+import { MessageScheduler } from "./message-scheduler";
 import type {
   NativeDataChannel,
   NativeDataChannelEvent,
@@ -147,6 +148,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _sctpTransport: RTCSctpTransport | null;
   _nativeCertificates: RTCCertificate[] | null;
   _channels: Map<number, RTCDataChannel>;
+  readonly _messageScheduler = new MessageScheduler();
   _remoteAnnouncedDataChannelIds: Set<number>;
   _operationsPending: number;
   _dataChannelIdRefreshNeeded: boolean;

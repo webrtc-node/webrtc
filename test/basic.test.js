@@ -753,21 +753,24 @@ test("old paired receipts cannot drain same-task sends or deferred Blob bytes", 
     await first;
     assert.equal(sender.bufferedAmount, 0);
     const messages = [];
-    let amount;
-    receiver.onmessage = ({ data }) => {
-      messages.push(data);
-      if (data === "A") {
-        sender.send(payload);
-        queueMicrotask(() => {
-          amount = sender.bufferedAmount;
-        });
-      }
-    };
+    let afterSend;
+    const delivered = new Promise((resolve) => {
+      receiver.onmessage = ({ data }) => {
+        messages.push(data);
+        if (data === "A") {
+          sender.send(payload);
+          queueMicrotask(() => {
+            afterSend = [sender.bufferedAmount, messages.length];
+          });
+        }
+        if (messages.length === 2) resolve();
+      };
+    });
     native.bufferedAmount = 1;
     receiver._queueMessageEvents(["A", "B"].map((data) => ({ data, binary: false })));
-    await new Promise(setImmediate);
+    await delivered;
     await sender._sendTail;
-    assert.equal(amount, 1);
+    assert.deepEqual(afterSend, [1, 1]);
     assert.deepEqual(messages, ["A", "B"]);
     assert.equal(sender.bufferedAmount, 1);
     assert.equal(sender._pendingPairedDeliveryBytes, 1);
@@ -1392,18 +1395,22 @@ test("remote peer failure does not discard messages already received", async (t)
   }
 });
 
-test("each binary message in a native batch uses the receiver's current binaryType", (t) => {
+test("each binary message in a native batch uses the receiver's current binaryType", async (t) => {
   const pc = new RTCPeerConnection();
   t.after(() => pc.close());
   const channel = pc.createDataChannel("binary-type");
   const received = [];
-  channel.onmessage = ({ data }) => {
-    received.push(data);
-    channel.binaryType = received.length === 1 ? "blob" : "arraybuffer";
-  };
+  const done = new Promise((resolve) => {
+    channel.onmessage = ({ data }) => {
+      received.push(data);
+      channel.binaryType = received.length === 1 ? "blob" : "arraybuffer";
+      if (received.length === 3) resolve();
+    };
+  });
   const id = channel._native.bindingId;
   const bytes = Uint8Array.of(7).buffer;
   pc._handleNativeMessages(Uint32Array.of(id, id, id), [bytes, bytes, bytes]);
+  await done;
   assert.deepEqual(
     received.map((value) => value.constructor),
     [ArrayBuffer, Blob, ArrayBuffer],
@@ -1492,42 +1499,142 @@ test("peer close discards pending and late native message batches", (t) => {
   assert.equal(pc._pendingNativeDataChannelEvents.size, 0);
 });
 
-test("synchronous handler replacement preserves FIFO across native and queued delivery", async (t) => {
-  const pc = new RTCPeerConnection();
-  t.after(() => pc.close());
-  const vm = require("node:vm");
-  const handlers = [
-    (fn) => fn,
-    (fn) => fn.bind(null),
-    (fn) => vm.runInNewContext("(fn) => (event) => fn(event)")(fn),
-    (fn) => (event) => {
-      // A comment containing [native code] must not affect handler replacement.
-      fn(event);
-    },
-  ];
-  for (const wrap of handlers) {
-    const channel = pc.createDataChannel("replace");
-    const seen = [];
-    const done = new Promise((resolve) => {
-      channel.onmessage = wrap(({ data }) => {
-        seen.push(["initial", data]);
+for (const timing of ["synchronous", "microtask"]) {
+  test(`${timing} handler replacement preserves FIFO across native and queued delivery`, async (t) => {
+    const pc = new RTCPeerConnection();
+    t.after(() => pc.close());
+    const vm = require("node:vm");
+    const handlers = [
+      (fn) => fn,
+      (fn) => fn.bind(null),
+      (fn) => vm.runInNewContext("(fn) => (event) => fn(event)")(fn),
+      (fn) => (event) => {
+        // A comment containing [native code] must not affect handler replacement.
+        fn(event);
+      },
+    ];
+    for (const wrap of handlers) {
+      const channel = pc.createDataChannel("replace");
+      const seen = [];
+      const done = new Promise((resolve) => {
+        channel.onmessage = wrap(({ data }) => {
+          seen.push(["initial", data]);
+          function replace() {
+            channel.onmessage = ({ data }) => {
+              seen.push(["replacement", data]);
+              if (data === "D") resolve();
+            };
+          }
+          if (timing === "synchronous") replace();
+          else queueMicrotask(replace);
+        });
+      });
+      const batch = ["A", "B", "C"].map((data) => ({ binary: false, data }));
+      if (!channel._dispatchNativeMessageBatch(batch)) channel._queueMessageEvents(batch);
+      channel._queueMessageEvents([{ binary: false, data: "D" }]);
+      await done;
+      assert.deepEqual(seen, [
+        ["initial", "A"],
+        ["replacement", "B"],
+        ["replacement", "C"],
+        ["replacement", "D"],
+      ]);
+    }
+  });
+}
+
+for (const defer of [
+  process.nextTick,
+  (fn) => Promise.resolve().then(() => Promise.resolve().then(fn)),
+]) {
+  const timing = defer === process.nextTick ? "nextTick" : "nested promise";
+  test(`queued delivery observes ${timing} handler replacement and peer close`, async (t) => {
+    const pc = new RTCPeerConnection();
+    t.after(() => pc.close());
+    const channel = pc.createDataChannel("deferred");
+    const received = [];
+    const closed = waitFor(channel, "close");
+    channel.onmessage = ({ data }) => {
+      received.push(["original", data]);
+      defer(() => {
         channel.onmessage = ({ data }) => {
-          seen.push(["replacement", data]);
-          if (data === "D") resolve();
+          received.push(["replacement", data]);
+          defer(() => pc.close());
         };
       });
-    });
-    const batch = ["A", "B", "C"].map((data) => ({ binary: false, data }));
-    if (!channel._dispatchNativeMessageBatch(batch)) channel._queueMessageEvents(batch);
-    channel._queueMessageEvents([{ binary: false, data: "D" }]);
-    await done;
-    assert.deepEqual(seen, [
-      ["initial", "A"],
-      ["replacement", "B"],
-      ["replacement", "C"],
-      ["replacement", "D"],
+    };
+    channel._queueMessageEvents(
+      Array.from({ length: 32 }, (_, i) => ({ data: String(i), binary: false })),
+    );
+    await closed;
+    await new Promise(setImmediate);
+    assert.deepEqual(received, [
+      ["original", "0"],
+      ["replacement", "1"],
     ]);
+  });
+}
+
+test("busy channels take turns without reordering messages or starving a new channel", async (t) => {
+  const pc = new RTCPeerConnection();
+  t.after(() => pc.close());
+  const channels = Array.from({ length: 5 }, (_, i) => pc.createDataChannel(String(i)));
+  const received = [];
+  const messages = Array.from({ length: 12 }, (_, i) => ({ data: String(i), binary: false }));
+  const done = new Promise((resolve) => {
+    for (const [index, channel] of channels.entries()) {
+      channel.onmessage = ({ data }) => {
+        received.push([index, Number(data)]);
+        if (received.length === 1) channels[4]._queueMessageEvent({ data: "0", binary: false });
+        if (received.length === 49) resolve();
+      };
+    }
+  });
+  for (const channel of channels.slice(0, 4))
+    channel._queueMessageEvents(messages.map((event) => ({ ...event })));
+  await done;
+  assert.deepEqual(received[4], [4, 0]);
+  assert.deepEqual(
+    received.filter(([i]) => i !== 4),
+    messages.flatMap((_, i) => [0, 1, 2, 3].map((channel) => [channel, i])),
+  );
+});
+
+test("the peer shares its callback limit across busy channels", async (t) => {
+  const pc = new RTCPeerConnection();
+  t.after(() => pc.close());
+  let received = 0;
+  const channels = Array.from({ length: 12 }, (_, i) => pc.createDataChannel(String(i)));
+  for (const channel of channels) {
+    channel.onmessage = () => received++;
+    channel._queueMessageEvents(
+      Array.from({ length: 16 }, () => ({ data: "pending", binary: false })),
+    );
   }
+  await new Promise(setImmediate);
+  assert.ok(received > 0 && received <= 8, `received ${received} messages before yielding`);
+});
+
+test("a slow handler yields the rest of its peer's delivery window", async (t) => {
+  const pc = new RTCPeerConnection();
+  t.after(() => pc.close());
+  const channel = pc.createDataChannel("slow");
+  const received = [];
+  const done = new Promise((resolve) => {
+    channel.onmessage = ({ data }) => {
+      received.push(data);
+      if (data === "A") {
+        // Hold the first callback past the cooperative deadline.
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
+      }
+      if (data === "C") resolve();
+    };
+  });
+  channel._queueMessageEvents(["A", "B", "C"].map((data) => ({ data, binary: false })));
+  await new Promise(setImmediate);
+  assert.deepEqual(received, ["A"]);
+  await done;
+  assert.deepEqual(received, ["A", "B", "C"]);
 });
 
 test("a message listener can replace itself in a microtask before the next queued event", async (t) => {

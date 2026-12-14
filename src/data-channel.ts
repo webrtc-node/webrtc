@@ -10,7 +10,6 @@ import {
   REMOTE_CLOSE_MESSAGE_GRACE_MS,
 } from "./constants";
 import { kInternalConstruct, makeDOMException, mapNativeError, RTCError } from "./errors";
-import type { EventListenerValue } from "./events";
 import {
   dispatchDirectEvent,
   makeDataMessageEvent,
@@ -149,7 +148,6 @@ export class RTCDataChannel extends SimpleEventTarget {
   _messageConsumerGateActive: boolean;
   _messageConsumerGateTimer: ReturnType<typeof setTimeout> | null;
   _messageEventListenerCount: number;
-  _messageHandlerNeedsTaskYield: boolean;
   _pendingPairedDeliveryBytes: number;
   _nativeCloseEventQueued: boolean;
   _peerFailureClosePending: boolean;
@@ -223,7 +221,6 @@ export class RTCDataChannel extends SimpleEventTarget {
     this._messageConsumerGateActive = false;
     this._messageConsumerGateTimer = null;
     this._messageEventListenerCount = 0;
-    this._messageHandlerNeedsTaskYield = false;
     this._pendingPairedDeliveryBytes = 0;
     this._nativeCloseEventQueued = false;
     this._peerFailureClosePending = false;
@@ -318,7 +315,6 @@ export class RTCDataChannel extends SimpleEventTarget {
   set onmessage(callback: unknown) {
     this._onmessage =
       typeof callback === "function" ? (callback as (event: unknown) => unknown) : null;
-    this._messageHandlerNeedsTaskYield = this._messageContinuationNeedsTaskYield(this._onmessage);
     this._refreshEventInterest?.();
     if (this._onmessage) this._releaseMessageConsumerGate();
   }
@@ -921,177 +917,73 @@ export class RTCDataChannel extends SimpleEventTarget {
   }
 
   _scheduleMessageEventFlush() {
-    if (this._messageEventFlushScheduled) return;
+    if (this._messageEventFlushScheduled || !this._queuedMessageEvents.length) return;
     this._messageEventFlushScheduled = true;
-    setImmediate(() => {
-      this._messageEventFlushScheduled = false;
-      this._flushQueuedMessageEvents();
-    });
-  }
-
-  _scheduleMessageEventContinuation({ yieldToTask = false } = {}) {
-    if (this._messageEventFlushScheduled) return;
-    this._messageEventFlushScheduled = true;
-    const schedule = yieldToTask ? setTimeout : setImmediate;
-    schedule(
-      () => {
-        this._messageEventFlushScheduled = false;
-        this._flushQueuedMessageEvents();
-      },
-      yieldToTask ? 1 : 0,
-    );
-  }
-
-  _messageContinuationNeedsTaskYield(handler = this._onmessage) {
-    if (typeof handler !== "function") return false;
-    try {
-      return /\[native code\]/.test(Function.prototype.toString.call(handler));
-    } catch {
-      return false;
-    }
-  }
-
-  _hasMessageEventListeners() {
-    return this._messageEventListenerCount > 0;
-  }
-
-  _canContinueMessageBatchInCurrentTask(
-    handler: EventListenerValue | null,
-    yieldToTask: boolean,
-  ): boolean {
-    return (
-      typeof handler === "function" &&
-      handler instanceof Function &&
-      this._onmessage === handler &&
-      !yieldToTask &&
-      !this._hasMessageEventListeners()
-    );
-  }
-
-  _canUseDirectMessageHandler(
-    handler: EventListenerValue | null,
-    yieldToTask: boolean,
-    hasMessageListeners: boolean,
-  ): boolean {
-    return !hasMessageListeners && this._canContinueMessageBatchInCurrentTask(handler, yieldToTask);
-  }
-
-  _dispatchMessageEvent(event: MessagePayload, directHandler: EventListenerValue | null): void {
-    const messageEvent = makeDataMessageEvent(this._convertMessage(event));
-    if (directHandler) {
-      dispatchDirectEvent(this, messageEvent, directHandler);
-    } else {
-      this.dispatchEvent(messageEvent);
-    }
+    this._pc._messageScheduler.enqueue(this);
   }
 
   _flushQueuedMessageEvents() {
-    while (true) {
-      if (this._readyState === "closed") {
-        this._queuedMessageEvents.length = 0;
-        this._queuedMessageEventIndex = 0;
-        return;
-      }
-
-      const pendingPeer =
-        this._pc._operationsPending > 0
-          ? this._pc
-          : (this._pc._pairedPeer?._operationsPending ?? 0) > 0
-            ? this._pc._pairedPeer
-            : null;
-      if (pendingPeer) {
-        pendingPeer._afterOperationsIdle(() => this._scheduleMessageEventFlush());
-        return;
-      }
-
-      if (this._messageEventGateActive) return;
-      if (this._pairedChannel?._pairedDeliveryWaiting) return;
-      if (this._messageConsumerGateActive && !this._hasEventConsumer("message")) return;
-      if (this._messageConsumerGateActive) this._messageConsumerGateActive = false;
-
-      const event = this._queuedMessageEvents[this._queuedMessageEventIndex++];
-      if (!event) {
-        this._queuedMessageEventIndex = 0;
-        return;
-      }
-      const handler = this._onmessage;
-      const hasMessageListeners = this._hasMessageEventListeners();
-      const yieldToTask = this._messageHandlerNeedsTaskYield;
-      const directHandler = this._canUseDirectMessageHandler(
-        handler,
-        yieldToTask,
-        hasMessageListeners,
-      )
-        ? handler
-        : null;
-      if (this._markPairedDeliveryReceived(event)) {
-        // Resume after the sender's drain check and any low-water continuations.
-        this._queuedMessageEventIndex--;
-        this._scheduleMessageEventContinuation();
-        return;
-      }
-      this._dispatchMessageEvent(event, directHandler);
-
-      if (this._queuedMessageEventIndex >= this._queuedMessageEvents.length) {
-        this._queuedMessageEvents.length = 0;
-        this._queuedMessageEventIndex = 0;
-        return;
-      }
-      if (this._queuedMessageEventIndex > 1024) {
-        this._queuedMessageEvents.splice(0, this._queuedMessageEventIndex);
-        this._queuedMessageEventIndex = 0;
-      }
-      if (!this._canContinueMessageBatchInCurrentTask(handler, yieldToTask)) {
-        this._scheduleMessageEventContinuation({ yieldToTask });
-        return;
-      }
+    if (this._readyState === "closed") {
+      this._queuedMessageEvents.length = 0;
+      this._queuedMessageEventIndex = 0;
+      return;
     }
-  }
 
-  _dispatchNativeMessageBatch(events: MessagePayload[]): boolean {
-    if (this._readyState === "closed") return true;
-    if (this._queuedMessageEvents.length > 0) return false;
     const pendingPeer =
       this._pc._operationsPending > 0
         ? this._pc
         : (this._pc._pairedPeer?._operationsPending ?? 0) > 0
           ? this._pc._pairedPeer
           : null;
-    if (pendingPeer || this._messageEventGateActive) return false;
-    if (this._messageConsumerGateActive && !this._hasEventConsumer("message")) return false;
+    if (pendingPeer) {
+      pendingPeer._afterOperationsIdle(() => this._scheduleMessageEventFlush());
+      return;
+    }
+
+    if (this._messageEventGateActive) return;
+    if (this._pairedChannel?._pairedDeliveryWaiting) return;
+    if (this._messageConsumerGateActive && !this._hasEventConsumer("message")) return;
     if (this._messageConsumerGateActive) this._messageConsumerGateActive = false;
 
-    const handler = this._onmessage;
-    const hasMessageListeners = this._hasMessageEventListeners();
-    const yieldToTask = this._messageHandlerNeedsTaskYield;
-    const directHandler = this._canUseDirectMessageHandler(
-      handler,
-      yieldToTask,
-      hasMessageListeners,
-    )
-      ? handler
-      : null;
-    if (!directHandler) return false;
-
-    for (let index = 0; index < events.length; index += 1) {
-      const event = events[index];
-      if (this._markPairedDeliveryReceived(event)) {
-        this._queueMessageEvents(events.slice(index));
-        return true;
-      }
-      this._dispatchMessageEvent(event, directHandler);
-      if ((this._readyState as RTCDataChannelState) === "closed") return true;
-      if (
-        index + 1 < events.length &&
-        !this._canContinueMessageBatchInCurrentTask(handler, yieldToTask)
-      ) {
-        for (let remaining = index + 1; remaining < events.length; remaining += 1) {
-          this._queuedMessageEvents.push(events[remaining]);
-        }
-        this._scheduleMessageEventContinuation({ yieldToTask: this._messageHandlerNeedsTaskYield });
-        return true;
-      }
+    const event = this._queuedMessageEvents[this._queuedMessageEventIndex];
+    if (!event) return;
+    if (this._markPairedDeliveryReceived(event)) {
+      // Already posted callbacks can run before the sender's drain check.
+      // Resume only after that check and its low-water continuations.
+      this._messageEventFlushScheduled = true;
+      setImmediate(() => {
+        this._messageEventFlushScheduled = false;
+        this._flushQueuedMessageEvents();
+      });
+      return;
     }
+
+    this._queuedMessageEventIndex++;
+    const messageEvent = makeDataMessageEvent(this._convertMessage(event));
+    if (this._onmessage && this._messageEventListenerCount === 0) {
+      dispatchDirectEvent(this, messageEvent, this._onmessage);
+    } else {
+      this.dispatchEvent(messageEvent);
+    }
+
+    if (this._queuedMessageEventIndex >= this._queuedMessageEvents.length) {
+      this._queuedMessageEvents.length = 0;
+      this._queuedMessageEventIndex = 0;
+      return;
+    }
+    if (this._queuedMessageEventIndex > 1024) {
+      this._queuedMessageEvents.splice(0, this._queuedMessageEventIndex);
+      this._queuedMessageEventIndex = 0;
+    }
+    // Give microtasks a chance to replace listeners before the next message.
+    this._scheduleMessageEventFlush();
+  }
+
+  _dispatchNativeMessageBatch(events: MessagePayload[]): boolean {
+    if (this._readyState === "closed") return true;
+    if (this._queuedMessageEvents.length > 0 || !this._hasEventConsumer("message")) return false;
+    for (const event of events) this._queuedMessageEvents.push(event);
+    this._flushQueuedMessageEvents();
     return true;
   }
 

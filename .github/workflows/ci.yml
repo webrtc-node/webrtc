@@ -57,7 +57,7 @@ jobs:
 
       - run: npm run check
 
-      - run: node --test test/ci-jobs.test.js test/prebuild-integrity.test.js
+      - run: npm run test:tooling
 
       - run: npm run types:check
 
