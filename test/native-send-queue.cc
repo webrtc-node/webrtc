@@ -1,10 +1,14 @@
+#include "channel_backlog.hpp"
 #include "send_queue.hpp"
 #include "teardown_tasks.hpp"
 
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <future>
 #include <iostream>
+#include <iterator>
+#include <limits>
 #include <memory>
 #include <set>
 #include <string>
@@ -68,6 +72,58 @@ struct BlockedQueue {
 		gate.WaitUntilStarted();
 	}
 };
+
+struct TestSend {
+	std::unique_ptr<size_t> sequence;
+	size_t size;
+};
+
+using Backlog = webrtc_node::ChannelBacklog<TestSend>;
+
+void ChannelBacklogAdmissionAndHandoff() {
+	Backlog backlog;
+	Require(backlog.Available() == 64 * 1024 * 1024, "Unexpected channel capacity");
+	backlog.Push({std::make_unique<size_t>(1), 0});
+	Require(backlog.Available() == Backlog::Capacity - 64, "Empty message bypassed overhead");
+	backlog.Push({std::make_unique<size_t>(2), Backlog::Capacity - 128});
+	Require(backlog.Available() == 0, "Boundary message was not charged");
+	Rejects([&]() { backlog.CheckAdmission(0); }, "Native send queue is full");
+	Rejects([&]() { backlog.CheckAdmission(std::numeric_limits<size_t>::max()); },
+	        "Native send queue is full");
+	auto batch = backlog.TakeBatch();
+	Require(batch.messages.size() == 2 && *batch.messages[0].sequence == 1 &&
+	            *batch.messages[1].sequence == 2,
+	        "Channel batch lost FIFO order");
+	Require(!backlog.HasQueued() && backlog.HasPending(), "Lost in-flight handoff");
+	Rejects([&]() { backlog.CheckAdmission(1); }, "Native send queue is full");
+	backlog.Complete(batch);
+	Require(!backlog.HasPending() && backlog.Available() == Backlog::Capacity,
+	        "Handoff did not release its charge");
+}
+
+void ChannelBacklogTurnLimitsAndDiscard() {
+	Backlog backlog;
+	for (size_t i = 0; i < 257; ++i)
+		backlog.Push({std::make_unique<size_t>(i), 0});
+	auto empty = backlog.TakeBatch();
+	Require(empty.messages.size() == 256 && backlog.HasQueued(), "Unbounded empty-message turn");
+	backlog.Push({std::make_unique<size_t>(257), 1024 * 1024});
+	backlog.Push({std::make_unique<size_t>(258), 17});
+	backlog.Complete(empty);
+	auto large = backlog.TakeBatch();
+	Require(large.messages.size() == 2 && *large.messages.front().sequence == 256 &&
+	            *large.messages.back().sequence == 257,
+	        "Byte limit did not yield at the next message boundary");
+	backlog.Complete(large);
+	Require(backlog.Available() == Backlog::Capacity - 81, "Released a newer send's charge");
+	std::deque<TestSend> discarded;
+	backlog.Discard(discarded);
+	Require(discarded.size() == 1 && *discarded.front().sequence == 258,
+	        "Shutdown discarded the wrong payload");
+	Require(!backlog.HasQueued() && !backlog.HasPending(), "Shutdown retained a charge");
+	backlog.Push({std::make_unique<size_t>(259), 1});
+	Require(backlog.Available() == Backlog::Capacity - 65, "Capacity did not recover");
+}
 
 void ByteLimitAndPayloadAdmission() {
 	std::vector<int> order;
@@ -339,17 +395,23 @@ void PeerCloseExpiresWhileSendIsQueued() {
 
 int main() {
 	try {
-		ByteLimitAndPayloadAdmission();
-		EmptyMessagesRespectJobLimit();
-		ShutdownDiscardsAndJoins();
-		TeardownJoinsThroughThreadExit();
-		SlowTeardownDoesNotDelayOthers();
-		SequentialTeardownsReuseAThread();
-		TeardownBurstRunsEveryTask();
-		RepeatedBurstsKeepReusingWorkers();
-		PeerCloseWaitsOnlyForItsOwnSends();
-		PeerCloseExpiresWhileSendIsQueued();
-		std::cout << "Native send queue and teardown: 10 cases passed\n";
+		constexpr void (*cases[])() = {
+		    ChannelBacklogAdmissionAndHandoff,
+		    ChannelBacklogTurnLimitsAndDiscard,
+		    ByteLimitAndPayloadAdmission,
+		    EmptyMessagesRespectJobLimit,
+		    ShutdownDiscardsAndJoins,
+		    TeardownJoinsThroughThreadExit,
+		    SlowTeardownDoesNotDelayOthers,
+		    SequentialTeardownsReuseAThread,
+		    TeardownBurstRunsEveryTask,
+		    RepeatedBurstsKeepReusingWorkers,
+		    PeerCloseWaitsOnlyForItsOwnSends,
+		    PeerCloseExpiresWhileSendIsQueued,
+		};
+		for (auto run : cases)
+			run();
+		std::cout << "Native send queue and teardown: " << std::size(cases) << " cases passed\n";
 		return 0;
 	} catch (const std::exception &error) {
 		std::cerr << error.what() << '\n';

@@ -19,6 +19,7 @@
 #include <variant>
 #include <vector>
 
+#include "channel_backlog.hpp"
 #include "event_dispatcher.hpp"
 
 namespace {
@@ -89,19 +90,16 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 			throw std::runtime_error("DataChannel is not open");
 		if (size > dataChannel->maxMessageSize())
 			throw std::invalid_argument("Message size exceeds limit");
-		const size_t cost = BacklogCost(size);
 		{
 			std::lock_guard lock(sendMutex);
-			if (cost > MAX_CHANNEL_BACKLOG_BYTES - backlogBytes)
-				throw std::runtime_error("Native send queue is full");
+			backlog.CheckAdmission(size);
 		}
 		// Only this channel's JavaScript thread admits payloads, so capacity cannot shrink here.
 		auto data = produce();
 		bool schedule = false;
 		{
 			std::lock_guard lock(sendMutex);
-			backlog.push_back({std::move(data), size});
-			backlogBytes += cost;
+			backlog.Push({std::move(data), size});
 			pendingSendBytes.fetch_add(size);
 			schedule = BeginDrainLocked();
 		}
@@ -112,7 +110,7 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 
 	size_t AvailableSendBytes() {
 		std::lock_guard lock(sendMutex);
-		return MAX_CHANNEL_BACKLOG_BYTES - backlogBytes;
+		return backlog.Available();
 	}
 
 	size_t BufferedAmount() const {
@@ -123,7 +121,7 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 
 	bool HasPendingSends() {
 		std::lock_guard lock(sendMutex);
-		return backlogBytes != 0;
+		return backlog.HasPending();
 	}
 
 	void Close() {
@@ -163,17 +161,7 @@ private:
 		size_t size;
 	};
 
-	// Per-channel backlog bound, matching browser-style per-channel buffering.
-	// Each message is charged a fixed overhead so empty messages stay bounded.
-	static constexpr size_t MAX_CHANNEL_BACKLOG_BYTES = 64 * 1024 * 1024;
-	static constexpr size_t BACKLOG_MESSAGE_OVERHEAD = 64;
-	static constexpr size_t DRAIN_TURN_MESSAGES = 256;
-	static constexpr size_t DRAIN_TURN_BYTES = 1024 * 1024;
-
-	static size_t BacklogCost(size_t size) {
-		return size > MAX_CHANNEL_BACKLOG_BYTES ? MAX_CHANNEL_BACKLOG_BYTES + 1
-		                                        : size + BACKLOG_MESSAGE_OVERHEAD;
-	}
+	using Backlog = webrtc_node::ChannelBacklog<PendingSend>;
 
 	// A busy channel holds one peer handoff token until its backlog is handed
 	// to SCTP, so peer teardown still waits for every accepted send.
@@ -190,8 +178,7 @@ private:
 		std::deque<PendingSend> discarded;
 		{
 			std::lock_guard lock(sendMutex);
-			discarded.swap(backlog);
-			backlogBytes = 0;
+			backlog.Discard(discarded);
 			closeQueued = false;
 			drainQueued = false;
 			handoffPending.reset();
@@ -230,27 +217,19 @@ private:
 	// Runs on the send worker. One turn sends a bounded batch, then yields the
 	// worker to other channels by re-queueing itself if more work remains.
 	void Drain() {
-		std::vector<PendingSend> batch;
+		Backlog::Batch batch;
 		bool closeNow = false;
 		{
 			std::lock_guard lock(sendMutex);
-			size_t batchBytes = 0;
-			while (!backlog.empty() && batch.size() < DRAIN_TURN_MESSAGES &&
-			       (batch.empty() || batchBytes < DRAIN_TURN_BYTES)) {
-				batchBytes += backlog.front().size;
-				batch.push_back(std::move(backlog.front()));
-				backlog.pop_front();
-			}
-			if (backlog.empty() && closeQueued) {
+			batch = backlog.TakeBatch();
+			if (!backlog.HasQueued() && closeQueued) {
 				closeQueued = false;
 				closeNow = true;
 			}
 		}
 
 		size_t sentBytes = 0;
-		size_t cost = 0;
-		for (auto &pending : batch) {
-			cost += BacklogCost(pending.size);
+		for (auto &pending : batch.messages) {
 			if (!sendsCancelled.load() && handoff->CanHandoff()) {
 				try {
 					// A false result means SCTP buffered the accepted message; never resend it.
@@ -268,7 +247,7 @@ private:
 			pendingSendBytes.fetch_sub(pending.size);
 			sentBytes += pending.size;
 		}
-		batch.clear();
+		batch.messages.clear();
 
 		if (closeNow) {
 			try {
@@ -280,8 +259,8 @@ private:
 		bool more = false;
 		{
 			std::lock_guard lock(sendMutex);
-			backlogBytes -= std::min(backlogBytes, cost);
-			more = !backlog.empty() || closeQueued;
+			backlog.Complete(batch);
+			more = backlog.HasQueued() || closeQueued;
 			if (!more) {
 				drainQueued = false;
 				handoffPending.reset();
@@ -392,8 +371,7 @@ private:
 	bool callbacksActive = true;
 	std::shared_ptr<SendQueue> sendQueue;
 	std::mutex sendMutex;
-	std::deque<PendingSend> backlog;  // guarded by sendMutex
-	size_t backlogBytes = 0;          // guarded by sendMutex; payload plus overhead
+	Backlog backlog; // guarded by sendMutex, including in-flight charges
 	bool drainQueued = false;         // guarded by sendMutex
 	bool closeQueued = false;         // guarded by sendMutex
 	std::shared_ptr<PeerSendHandoff> handoff;

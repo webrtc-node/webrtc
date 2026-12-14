@@ -12,7 +12,7 @@ import { makeEvent, RTCErrorEvent } from "../events";
 import { delay } from "../timing";
 import { byteLength, toUint8Array } from "../webidl";
 
-// Match ChannelBinding::BacklogCost, including a charge for empty messages.
+// Match native ChannelBacklog admission, including a charge for empty messages.
 const SEND_MESSAGE_OVERHEAD = 64;
 const FALLBACK_SEND_CAPACITY = 64 * 1024 * 1024;
 
