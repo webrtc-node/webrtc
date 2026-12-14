@@ -1,6 +1,7 @@
 name: Conformance
 
 on:
+  workflow_call:
   workflow_dispatch:
     inputs:
       selector:
@@ -42,6 +43,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
 
       - uses: actions/setup-node@v7
         with:
@@ -72,6 +75,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
 
       - uses: actions/setup-node@v7
         with:

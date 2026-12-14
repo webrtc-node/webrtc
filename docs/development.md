@@ -77,6 +77,26 @@ static linkage, and optimization of the addon and libdatachannel are retained.
 This trades OpenSSL C-code performance for working connections; removing the
 workaround requires validating an optimized build with a data-channel exchange.
 
+## Choosing a local check
+
+Run `npm run doctor` to inspect Node and Node-API versions, Git, CMake, the
+compiler, dependencies, configured OpenSSL headers, local checkouts and the
+built addon. It reads local state without fetching sources or changing it.
+A missing optional cache is informational.
+
+| Command                       | Coverage                                                                                                                                 |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run verify:fast`         | Biome, declaration checks and tooling tests. Works before the native build.                                                              |
+| `npm run verify`              | Fast checks, native integration, build, native tests, runtime API checks, WPT selection and smoke, Chrome and local packed installation. |
+| `npm run verify -- --changed` | Fast checks plus local jobs selected by the CI path rules.                                                                               |
+
+Changed mode compares with the merge base of `HEAD` and the local
+`origin/main` reference. It includes staged, unstaged and untracked files
+and both paths of a rename. Fetch the latest main branch first for a current
+comparison. An unavailable comparison selects full local verification.
+Each command stops on the first failure. Run the full selected WPT suite in
+GitHub Actions.
+
 ## Local Checks
 
 Run `npm run check` for documentation-only changes. For runtime, native, API,
@@ -237,7 +257,13 @@ To check a release locally, package a built addon with
 platform package, installs it with the main package from local tarballs with
 lifecycle scripts disabled, and loads the addon through CommonJS and ESM.
 
-Publishing a GitHub release runs the Release workflow, which publishes every
+The Release workflow builds all eight prebuilds and calls the full Conformance
+workflow at the same commit. Validation and publication also check out that
+commit. The publish job requires successful prebuild validation and the complete
+WPT matrix. A focused diagnostic or a passing run on an earlier commit cannot
+satisfy this gate. Manual runs exercise both checks and skip publication.
+
+Publishing a GitHub release enables the publish job, which publishes every
 platform package and then the main package with `scripts/publish-npm.js`.
 The script compares each package with the registry first: a version already
 published with identical contents is skipped and a different one stops the

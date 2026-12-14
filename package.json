@@ -45,6 +45,10 @@
     "index.d.ts"
   ],
   "scripts": {
+    "doctor": "node scripts/doctor.js",
+    "verify": "node scripts/verify.js",
+    "verify:fast": "node scripts/verify.js --fast",
+    "prebuild:install": "node scripts/validate-prebuild-install.js",
     "build": "npm run build:ts && node src/native/build.js",
     "build:ts": "tsc -p tsconfig.build.json",
     "benchmark:receive": "node scripts/benchmark-receive.js",

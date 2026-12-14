@@ -5,9 +5,17 @@ browser-compatible JavaScript facade.
 
 ## Native Addon
 
-`src/native/addon.cc` owns `libdatachannel` handles and exposes a small
-Node-API surface to JavaScript. It must remain ABI-stable and must not use
-direct V8 or NAN APIs.
+The addon keeps one translation unit and one Node-API registration point in
+`src/native/addon.cc`. Its private headers keep native handles and callbacks
+inside the binding. Avoid direct V8 or NAN APIs to preserve Node-API compatibility.
+
+| Native file                                  | Ownership                                                               |
+| -------------------------------------------- | ----------------------------------------------------------------------- |
+| `environment.hpp`                            | Per-environment queues, certificate pool and cleanup ordering.          |
+| `event_dispatcher.hpp`                       | Thread-safe function lifetime, pending announcements and event batches. |
+| `peer_binding.hpp`, `peer_teardown.hpp`      | Peer handles, channel lookup, callback shutdown and asynchronous close. |
+| `channel_binding.hpp`, `channel_backlog.hpp` | One native channel, payload admission and charges through handoff.      |
+| `ice_udp_mux.hpp`                            | UDP mux registration, callbacks and listener teardown.                  |
 
 Native callbacks never call JavaScript directly from `libdatachannel` callback
 threads. They dispatch back to Node through a thread-safe function.
@@ -67,6 +75,20 @@ candidate additions when the peer closes, leaving those promises pending as
 required by WebRTC.
 
 ## JavaScript Facade
+
+The public objects keep their class identities and own the per-instance state.
+Their methods delegate to internal functions that take the owning peer or channel.
+
+| Directory            | Responsibilities                                                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `src/signaling/`     | Serialize peer operations, settle idle callbacks, commit or roll back descriptions, and track ICE candidates.                   |
+| `src/channel/`       | Allocate stream IDs, register native bindings, admit sends, account for buffered bytes, dispatch messages and coordinate close. |
+| `src/compatibility/` | Match reciprocal local SDP owners, coordinate same-process teardown and track paired message receipts.                          |
+
+The compatibility code coordinates event order for peers in one JavaScript
+environment. A copied description alone cannot establish a reciprocal match.
+Only native endpoints can open channels and carry payloads. Keep cross-process
+tests when changing pairing so they exercise SCTP independently of these hints.
 
 The TypeScript modules in `src/` implement the W3C-facing behavior, with the
 public exports in `src/index.ts`:
@@ -142,6 +164,14 @@ single element store. Binary payloads up to 16 KiB are copied into ordinary
 `ArrayBuffer`s; larger payloads are handed over as external buffers without a
 copy.
 
+The receive scheduler visits ready channels on the same peer in round-robin
+order. It posts up to eight separate callbacks and checks a cooperative 0.5 ms
+budget before starting another delivery. A running listener can exceed the
+budget. Each callback dispatches one message, so next ticks and nested promises
+can replace handlers or close the peer before the next delivery. An immediate
+posted by a listener can run after other callbacks in that window. A paired
+receipt that needs a sender drain check resumes in a later turn.
+
 An incoming channel can produce callbacks before JavaScript receives its
 `datachannel` announcement. The dispatcher tracks incoming binding IDs from
 callback registration until it delivers the announcement. The facade buffers
@@ -159,6 +189,9 @@ so it carries only W3C-shaped types, not the facade internals.
 `test/declarations.ts` checks at compile time that every exported class in `src/`
 conforms to it; `npm run types:check` runs that check. Any runtime API change
 must update the declarations and `scripts/check-api-surface.js` as needed.
+The runtime check reads value symbols through the installed TypeScript compiler
+and obtains the channel, transports and selected ICE pair from connected peers
+in separate Node environments.
 
 ## Scope Boundary
 
