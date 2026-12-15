@@ -38,13 +38,15 @@ Node tests separately exercise payload conversion and real transport delivery.
 ### Native dependency pins
 
 CMake and `wpt-manifest.json` pin the same repository and full commit.
-The [libdatachannel build](https://github.com/webrtc-node/libdatachannel/commit/cfc399a7ad899c91b6a4049218d28996b3fa318e)
+The [libdatachannel build](https://github.com/webrtc-node/libdatachannel/commit/04cb44035381344fa80fc7a85214baa75f4f2bb7)
 starts at [v0.25.0](https://github.com/paullouisageneau/libdatachannel/releases/tag/v0.25.0).
 Its `deps/libjuice` submodule starts at [v1.7.6](https://github.com/paullouisageneau/libjuice/releases/tag/v1.7.6).
 The only changes on top of those releases are listed below.
 
 | Dependency     | Backport                                                                                                                                                                                                                                                                     | When to remove                                                                                                                                   |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| libdatachannel | [6536990e](https://github.com/webrtc-node/libdatachannel/commit/6536990e2a6444120a965646f0d0882e4d46621e) from [#1683](https://github.com/paullouisageneau/libdatachannel/pull/1683)                                                                                         | The release starts SCTP before replaying an early remote INIT and passes delayed signaling tests.                                                |
+| libdatachannel | [04cb4403](https://github.com/webrtc-node/libdatachannel/commit/04cb44035381344fa80fc7a85214baa75f4f2bb7) from [#1692](https://github.com/paullouisageneau/libdatachannel/pull/1692)                                                                                         | The release synchronizes callback reset with active buffered amount notifications and passes teardown tests.                                     |
 | libdatachannel | [e862d417](https://github.com/webrtc-node/libdatachannel/commit/e862d417f5f912f1099d9baa9bafbf557d63fffe) from [#1685](https://github.com/paullouisageneau/libdatachannel/pull/1685)                                                                                         | The release builds the packed source on Bullseye with GCC 10.                                                                                    |
 | libdatachannel | [bb5ef745](https://github.com/webrtc-node/libdatachannel/commit/bb5ef74529b8625d4437b14d99f5a28866986416) from [#1689](https://github.com/paullouisageneau/libdatachannel/pull/1689)                                                                                         | The release serializes receive queue flushes and passes the message ordering test.                                                               |
 | libjuice       | [b3b7e53](https://github.com/webrtc-node/libjuice/commit/b3b7e531be22295d212018e972b38b3164aecbf3) and [2b70fb6](https://github.com/webrtc-node/libjuice/commit/2b70fb6d16ae6430226478bd6f8de0fbfa5dec61) from [#393](https://github.com/paullouisageneau/libjuice/pull/393) | A release prevents Darwin dual-stack binds on occupied IPv4 ports and passes the collision test.                                                 |
@@ -53,8 +55,9 @@ The only changes on top of those releases are listed below.
 During a dependency update, fast-forward the fork's default branch from upstream
 and fetch the release tags. In each fork, run
 `git cherry -v <new-release> <current-pin> <current-base>`. A minus marks an
-equivalent patch in the release. Check the linked changes for squashed or
-modified fixes too. Start from the new tag and carry only the missing changes
+equivalent patch in the release. Use `git merge-base --is-ancestor <original-commit> <new-release>`
+to check the source commits too. An adjusted backport can have a different patch ID.
+Review squashed changes separately. Start from the new tag and carry only the missing changes
 on a new versioned branch. Keep published commits reachable. Use the upstream
 repository directly when no overrides remain. Verify the nested pins, packaged
 source build, ordering, macOS ICE, Chrome, conformance and all prebuilds before

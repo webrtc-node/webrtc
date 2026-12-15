@@ -4,6 +4,25 @@ Notable changes to `@webrtc-node/webrtc`. Each release links to its GitHub
 release notes, which include the validation evidence for that version. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.6] - 2026-12-15
+
+### Fixed
+
+- Prevent a macOS ICE stall when a dual-stack UDP socket would otherwise
+  claim a port already in use by an IPv4 listener.
+- Prevent SCTP startup from hanging when a remote INIT arrives before the
+  local transport starts.
+- Keep queued data channel messages in order when a receive callback is
+  installed while more messages arrive.
+- Synchronize buffered amount callbacks with transport shutdown.
+
+### Build
+
+- Pin libdatachannel v0.25.0 and libjuice v1.7.6 with
+  [targeted backports](docs/development.md#native-dependency-pins), including
+  GCC 10 compatibility for source builds.
+- Refresh the cached dependency repository and revision together.
+
 ## [0.3.5] - 2026-12-14
 
 ### Fixed
@@ -243,6 +262,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[0.3.6]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.6
 [0.3.5]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.5
 [0.3.4]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.4
 [0.3.3]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.3
