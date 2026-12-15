@@ -36,11 +36,11 @@ if(NOT NODE_API_INCLUDE_DIR OR NOT NODE_ADDON_API_DIR)
   message(FATAL_ERROR "Use npm run build to configure the Node-API headers.")
 endif()
 
-# Released libdatachannel v0.24.9.
-set(LIBDATACHANNEL_PINNED_COMMIT "bdd115e4f8f303591cb8d1932efed4375036a112" CACHE STRING
+# Temporary backports on libdatachannel v0.25.0. See docs/development.md.
+set(LIBDATACHANNEL_PINNED_COMMIT "cfc399a7ad899c91b6a4049218d28996b3fa318e" CACHE STRING
     "Audited libdatachannel commit for this binding.")
 
-set(LIBDATACHANNEL_REPOSITORY "https://github.com/paullouisageneau/libdatachannel.git" CACHE STRING
+set(LIBDATACHANNEL_REPOSITORY "https://github.com/webrtc-node/libdatachannel.git" CACHE STRING
     "Repository used when the pinned libdatachannel checkout is not present locally.")
 
 set(LIBDATACHANNEL_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libdatachannel" CACHE PATH

@@ -22,12 +22,6 @@ what the package entry points, tests, and examples load. `npm run build`
 compiles it before the native addon; after changing only TypeScript, run
 `npm run build:ts`.
 
-The native dependency is released libdatachannel v0.24.9
-(`bdd115e4f8f303591cb8d1932efed4375036a112`). The CMake pin and
-`wpt-manifest.json` dependency metadata must stay in sync. Dependency upgrades
-must pass the packed-source build on the oldest supported Linux toolchain as
-well as the native runtime checks.
-
 After `npm ci`, run `npm run test:tooling` to check the CI and packaging
 tools without a native build. After building, `npm run test:native` runs the
 remaining Node tests, including the WPT runner tests that load the addon.
@@ -41,13 +35,40 @@ directories. Run browser tests separately with `npm run e2e:chrome`.
 These C++ tests cover queue saturation and teardown with a blocked worker; the
 Node tests separately exercise payload conversion and real transport delivery.
 
+### Native dependency pins
+
+CMake and `wpt-manifest.json` pin the same repository and full commit.
+The [libdatachannel build](https://github.com/webrtc-node/libdatachannel/commit/cfc399a7ad899c91b6a4049218d28996b3fa318e)
+starts at [v0.25.0](https://github.com/paullouisageneau/libdatachannel/releases/tag/v0.25.0).
+Its `deps/libjuice` submodule starts at [v1.7.6](https://github.com/paullouisageneau/libjuice/releases/tag/v1.7.6).
+The only changes on top of those releases are listed below.
+
+| Dependency     | Backport                                                                                                                                                                                                                                                                     | When to remove                                                                                                                                   |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| libdatachannel | [e862d417](https://github.com/webrtc-node/libdatachannel/commit/e862d417f5f912f1099d9baa9bafbf557d63fffe) from [#1685](https://github.com/paullouisageneau/libdatachannel/pull/1685)                                                                                         | The release builds the packed source on Bullseye with GCC 10.                                                                                    |
+| libdatachannel | [bb5ef745](https://github.com/webrtc-node/libdatachannel/commit/bb5ef74529b8625d4437b14d99f5a28866986416) from [#1689](https://github.com/paullouisageneau/libdatachannel/pull/1689)                                                                                         | The release serializes receive queue flushes and passes the message ordering test.                                                               |
+| libjuice       | [b3b7e53](https://github.com/webrtc-node/libjuice/commit/b3b7e531be22295d212018e972b38b3164aecbf3) and [2b70fb6](https://github.com/webrtc-node/libjuice/commit/2b70fb6d16ae6430226478bd6f8de0fbfa5dec61) from [#393](https://github.com/paullouisageneau/libjuice/pull/393) | A release prevents Darwin dual-stack binds on occupied IPv4 ports and passes the collision test.                                                 |
+| libdatachannel | [cfc399a7](https://github.com/webrtc-node/libdatachannel/commit/cfc399a7ad899c91b6a4049218d28996b3fa318e) selects the patched libjuice repository and gitlink.                                                                                                               | Switch the submodule back to upstream as soon as a verified libjuice release includes the fix. Remove this override when libdatachannel pins it. |
+
+During a dependency update, fast-forward the fork's default branch from upstream
+and fetch the release tags. In each fork, run
+`git cherry -v <new-release> <current-pin> <current-base>`. A minus marks an
+equivalent patch in the release. Check the linked changes for squashed or
+modified fixes too. Start from the new tag and carry only the missing changes
+on a new versioned branch. Keep published commits reachable. Use the upstream
+repository directly when no overrides remain. Verify the nested pins, packaged
+source build, ordering, macOS ICE, Chrome, conformance and all prebuilds before
+adopting the new pin.
+
 For a local Git checkout, `npm run native:check` and CMake verify both the
 pinned libdatachannel commit and the libjuice revision it records. After
 switching libdatachannel revisions, run
+`git -C libdatachannel submodule sync --recursive` followed by
 `git -C libdatachannel submodule update --init --recursive` to synchronize
 the nested checkouts. Without a local checkout, CMake fetches the pinned
 source with `FetchContent` and checks the same revisions. Each `npm run build`
-refreshes the dependency pin from source, so pass any intentional
+refreshes the repository and commit from source. Pass any intentional
+`--CDLIBDATACHANNEL_REPOSITORY` or
 `--CDLIBDATACHANNEL_PINNED_COMMIT` override on each build.
 
 The native integration check scans C/C++ sources and headers under `src/`
