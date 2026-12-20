@@ -23,10 +23,9 @@ if (process.platform === "win32") {
   });
 }
 
-test("the native build checks libjuice against the committed libdatachannel gitlink", (t) => {
+test("the native build checks each required submodule against the committed gitlink", (t) => {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), "webrtc pins-"));
   t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
-  const juice = path.join(parent, "deps", "libjuice");
   // A Git hook may export the caller's repository and index to this process.
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)),
@@ -47,11 +46,15 @@ test("the native build checks libjuice against the committed libdatachannel gitl
   }
 
   git(parent, "init", "--quiet", "--template=");
-  fs.mkdirSync(juice, { recursive: true });
-  git(juice, "init", "--quiet", "--template=");
-  const expected = commit(juice, "pinned");
-  git(parent, "update-index", "--add", "--cacheinfo", `160000,${expected},deps/libjuice`);
-  const pin = commit(parent, "record libjuice");
+  const modules = ["libjuice", "plog", "usrsctp"].map((name) => {
+    const dir = path.join(parent, "deps", name);
+    fs.mkdirSync(dir, { recursive: true });
+    git(dir, "init", "--quiet", "--template=");
+    const expected = commit(dir, `pin ${name}`);
+    git(parent, "update-index", "--add", "--cacheinfo", `160000,${expected},deps/${name}`);
+    return { name, dir, expected };
+  });
+  const pin = commit(parent, "record required submodules");
   const verify = () =>
     spawnSync(
       "cmake",
@@ -66,16 +69,20 @@ test("the native build checks libjuice against the committed libdatachannel gitl
 
   const matching = verify();
   assert.equal(matching.status, 0, matching.stderr);
-  const other = commit(juice, "different");
-  // Staging the new gitlink must not change what the pinned commit requires.
-  git(parent, "update-index", "--cacheinfo", `160000,${other},deps/libjuice`);
-  const drift = verify();
-  assert.notEqual(drift.status, 0);
-  assert.ok(drift.stderr.includes(other) && drift.stderr.includes(expected), drift.stderr);
-  fs.rmSync(juice, { recursive: true });
-  const missing = verify();
-  assert.notEqual(missing.status, 0);
-  assert.match(missing.stderr, /libjuice checkout is uninitialized/);
+  for (const { name, dir, expected } of modules) {
+    const other = commit(dir, "different");
+    // Staging the new gitlink must not change what the pinned commit requires.
+    git(parent, "update-index", "--cacheinfo", `160000,${other},deps/${name}`);
+    const drift = verify();
+    assert.notEqual(drift.status, 0, name);
+    assert.ok(drift.stderr.includes(other) && drift.stderr.includes(expected), drift.stderr);
+    git(dir, "update-ref", "HEAD", expected);
+    fs.renameSync(dir, `${dir}-missing`);
+    const missing = verify();
+    assert.notEqual(missing.status, 0, name);
+    assert.ok(missing.stderr.includes(`${name} checkout is uninitialized`), missing.stderr);
+    fs.renameSync(`${dir}-missing`, dir);
+  }
 });
 
 test("native integration checks cover nested sources, headers and test code", (t) => {
@@ -90,6 +97,18 @@ test("native integration checks cover nested sources, headers and test code", (t
 
   const valid = check();
   assert.equal(valid.status, 0, valid.stderr);
+  const cmake = path.join(root, "CMakeLists.txt");
+  const originalBuild = fs.readFileSync(cmake, "utf8");
+  for (const [line, message] of [
+    [/^ *GIT_SUBMODULES .+$/m, "required submodule selection"],
+    [/^ *verify_libdatachannel_pin\(.+$/m, "checkout pin verification"],
+  ]) {
+    fs.writeFileSync(cmake, originalBuild.replace(line, ""));
+    const result = check();
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes(message), result.stderr);
+  }
+  fs.writeFileSync(cmake, originalBuild);
   for (const [file, content] of [
     ["src/native/parts/channel.cpp", "# include <v8.h>"],
     ["src/native/parts/dispatcher.hpp", "v8::Local<Value> value;"],

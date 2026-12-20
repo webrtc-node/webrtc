@@ -63,13 +63,13 @@ repository directly when no overrides remain. Verify the nested pins, packaged
 source build, ordering, macOS ICE, Chrome, conformance and all prebuilds before
 adopting the new pin.
 
-For a local Git checkout, `npm run native:check` and CMake verify both the
-pinned libdatachannel commit and the libjuice revision it records. After
+For a local Git checkout, `npm run native:check` and CMake verify the pinned
+libdatachannel commit and its libjuice, plog and usrsctp revisions. After
 switching libdatachannel revisions, run
 `git -C libdatachannel submodule sync --recursive` followed by
-`git -C libdatachannel submodule update --init --recursive` to synchronize
-the nested checkouts. Without a local checkout, CMake fetches the pinned
-source with `FetchContent` and checks the same revisions. Each `npm run build`
+`git -C libdatachannel submodule update --init --recursive -- deps/libjuice deps/plog deps/usrsctp`.
+Without a local checkout, CMake fetches and verifies the same sources. It skips
+json and libsrtp because examples and media are disabled. Each `npm run build`
 refreshes the repository and commit from source. Pass any intentional
 `--CDLIBDATACHANNEL_REPOSITORY` or
 `--CDLIBDATACHANNEL_PINNED_COMMIT` override on each build.

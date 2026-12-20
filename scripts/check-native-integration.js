@@ -96,9 +96,14 @@ requireMatch(
   /FetchContent_Declare\s*\(\s*libdatachannel_pinned[\s\S]*GIT_TAG\s+"\$\{LIBDATACHANNEL_PINNED_COMMIT\}"/,
 );
 requireMatch(
-  "local checkout pin verification",
+  "required submodule selection",
   cmake,
-  /include\(src\/native\/verify-libdatachannel\.cmake\)/,
+  /GIT_SUBMODULES\s+\$\{LIBDATACHANNEL_REQUIRED_SUBMODULES\}\s*$/m,
+);
+requireMatch(
+  "local and fetched checkout pin verification",
+  cmake,
+  /verify_libdatachannel_pin\("\$\{LIBDATACHANNEL_RESOLVED_SOURCE_DIR\}"\)/,
 );
 requireMatch(
   "NO_MEDIA scoped build",
