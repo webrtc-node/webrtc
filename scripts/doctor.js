@@ -55,7 +55,7 @@ function doctor() {
   let failures = 0;
   function report(ok, label, fix, optional = false) {
     const status = ok ? "ok" : optional ? "info" : "missing";
-    console.log(`[${status}] ${label}${ok ? "" : " — " + fix}`);
+    console.log(`[${status}] ${label}${ok ? "" : ` — ${fix}`}`);
     if (!ok && !optional) failures++;
   }
   report(

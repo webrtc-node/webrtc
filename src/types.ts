@@ -2,20 +2,9 @@
 
 export type RTCSdpType = "offer" | "answer" | "pranswer" | "rollback";
 export type RTCPeerConnectionState =
-  | "new"
-  | "connecting"
-  | "connected"
-  | "disconnected"
-  | "failed"
-  | "closed";
+  "new" | "connecting" | "connected" | "disconnected" | "failed" | "closed";
 export type RTCIceConnectionState =
-  | "new"
-  | "checking"
-  | "connected"
-  | "completed"
-  | "disconnected"
-  | "failed"
-  | "closed";
+  "new" | "checking" | "connected" | "completed" | "disconnected" | "failed" | "closed";
 export type RTCIceGatheringState = "new" | "gathering" | "complete";
 export type RTCSignalingState =
   | "stable"

@@ -5,13 +5,7 @@ export type RTCDtlsTransportState = "new" | "connecting" | "connected" | "closed
 export type RTCIceRole = "unknown" | "controlling" | "controlled";
 export type RTCIceComponent = "rtp" | "rtcp";
 export type RTCIceTransportState =
-  | "new"
-  | "checking"
-  | "connected"
-  | "completed"
-  | "disconnected"
-  | "failed"
-  | "closed";
+  "new" | "checking" | "connected" | "completed" | "disconnected" | "failed" | "closed";
 export type RTCIceGathererState = "new" | "gathering" | "complete";
 
 export interface EventInit {
