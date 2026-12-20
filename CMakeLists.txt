@@ -18,6 +18,7 @@ endif()
 project(webrtc_node LANGUAGES CXX)
 
 include(FetchContent)
+include(src/native/verify-libdatachannel.cmake)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -60,17 +61,17 @@ else()
     GIT_REPOSITORY "${LIBDATACHANNEL_REPOSITORY}"
     GIT_TAG "${LIBDATACHANNEL_PINNED_COMMIT}"
     GIT_SHALLOW FALSE
+    GIT_SUBMODULES ${LIBDATACHANNEL_REQUIRED_SUBMODULES}
     GIT_SUBMODULES_RECURSE TRUE
+    # Fetch only. Verify the pins and configure the build options before add_subdirectory.
+    SOURCE_SUBDIR webrtc-node-fetch-only
   )
-  FetchContent_GetProperties(libdatachannel_pinned)
-  if(NOT libdatachannel_pinned_POPULATED)
-    FetchContent_Populate(libdatachannel_pinned)
-  endif()
+  FetchContent_MakeAvailable(libdatachannel_pinned)
   set(LIBDATACHANNEL_RESOLVED_SOURCE_DIR "${libdatachannel_pinned_SOURCE_DIR}")
 endif()
 
 if(LIBDATACHANNEL_VERIFY_PINNED_COMMIT)
-  include(src/native/verify-libdatachannel.cmake)
+  verify_libdatachannel_pin("${LIBDATACHANNEL_RESOLVED_SOURCE_DIR}")
 endif()
 
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
