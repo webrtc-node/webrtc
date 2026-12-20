@@ -6,10 +6,9 @@ separately with `npm run e2e:chrome`; WPT remains the API semantics contract.
 This project targets the WebRTC data-channel profile exposed through
 `RTCPeerConnection` and `RTCDataChannel`.
 
-The current selected suite contains **620 expected-passing WPT subtests**. CI
-validates this suite on Linux, macOS, and Windows across Node 20, 22, 24, and 26 in
-the Conformance workflow. Ordinary push and pull-request CI runs a faster WPT
-smoke check. The manifest lists the smoke cases in `smokeTests`.
+The Conformance workflow requires all **664 selected WPT subtests** to pass on
+Linux, macOS, and Windows across Node 20, 22, 24, and 26. Ordinary push and
+pull-request CI runs the faster smoke checks listed in the manifest.
 
 ## Selected Scope
 

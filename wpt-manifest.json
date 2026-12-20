@@ -1,9 +1,9 @@
 {
   "libdatachannelRepository": "https://github.com/webrtc-node/libdatachannel.git",
   "libdatachannelCommit": "04cb44035381344fa80fc7a85214baa75f4f2bb7",
-  "wptCommit": "03169f171c797d0953b21d7388561b454fde0ad4",
-  "expectedSelectedSubtests": 620,
-  "selectedSubtestsSha256": "967896888c9496738e4911ec1eff073a1d0fff701352729c3de2e51665e8bb97",
+  "wptCommit": "3a047195e4f0495c684b970a61523c9f66ccafad",
+  "expectedSelectedSubtests": 664,
+  "selectedSubtestsSha256": "a1caf1aafc499cc821dae366f774cb17e67456fb1c59b10958f0ef1fe7535d0f",
   "smokeTests": [
     {
       "file": "webrtc/RTCPeerConnection-createOffer.html",
