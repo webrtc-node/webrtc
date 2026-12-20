@@ -6,8 +6,7 @@ import { enforceRange } from "./webidl";
 
 // A listener is a function or an object with handleEvent, as in the DOM.
 export type EventListenerValue =
-  | ((this: unknown, event: never) => unknown)
-  | { handleEvent(event: never): unknown };
+  ((this: unknown, event: never) => unknown) | { handleEvent(event: never): unknown };
 
 interface ListenerEntry {
   callback: EventListenerValue;
