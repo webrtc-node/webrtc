@@ -118,6 +118,8 @@ channel.addEventListener("custom", (received) => {
   void received.data;
 });
 const maybeSctp: RTCSctpTransport | null = pc.sctp;
+const messageLimit: number | undefined = maybeSctp?.maxMessageSize;
+void messageLimit;
 const maybeDtls: RTCDtlsTransport | undefined = maybeSctp?.transport;
 const maybeIce: RTCIceTransport | undefined = maybeDtls?.iceTransport;
 const maybePair: RTCIceCandidatePair | null | undefined = maybeIce?.getSelectedCandidatePair();

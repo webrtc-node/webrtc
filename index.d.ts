@@ -308,7 +308,7 @@ export class RTCSctpTransport extends EventTarget {
   private constructor();
   readonly transport: RTCDtlsTransport;
   readonly state: RTCSctpTransportState;
-  readonly maxMessageSize: number | null;
+  readonly maxMessageSize: number;
   readonly maxChannels: number | null;
   onstatechange: ((event: Event) => void) | null;
 }

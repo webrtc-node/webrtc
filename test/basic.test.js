@@ -1063,6 +1063,29 @@ test("transport facades are created by RTCPeerConnection, not public constructor
   assert.throws(() => new RTCSctpTransport(), TypeError);
 });
 
+test("SCTP starts at 65536 bytes before negotiation, including after rollback", async (t) => {
+  const a = new RTCPeerConnection();
+  const b = new RTCPeerConnection();
+  t.after(() => closeAllAndWait(a, b));
+  a.createDataChannel("initial-limit");
+  for (let i = 0; i < 2; ++i) {
+    await a.setLocalDescription();
+    await b.setRemoteDescription(descriptionWithMaxMessageSize(a.localDescription, 4096));
+    for (const pc of [a, b]) {
+      assert.equal(pc.sctp.maxMessageSize, 65536);
+      assert.equal(pc.sctp.maxChannels, null);
+    }
+    if (i === 0) {
+      await a.setLocalDescription({ type: "rollback" });
+      await b.setRemoteDescription({ type: "rollback" });
+      assert.equal(a.sctp, null);
+      assert.equal(b.sctp, null);
+    }
+  }
+  await b.setLocalDescription();
+  assert.equal(b.sctp.maxMessageSize, 4096);
+});
+
 test("data-channel DTLS transport is new before remote description", async (t) => {
   const pc = new RTCPeerConnection();
   t.after(() => closeAllAndWait(pc));

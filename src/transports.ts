@@ -1,5 +1,5 @@
 import { certificatePemToArrayBuffer, getCertificateMaterial } from "./certificate";
-import { LIBDATACHANNEL_SCTP_MAX_CHANNELS } from "./constants";
+import { INITIAL_SCTP_MAX_MESSAGE_SIZE, LIBDATACHANNEL_SCTP_MAX_CHANNELS } from "./constants";
 import { kInternalConstruct } from "./errors";
 import { makeEvent, SimpleEventTarget } from "./events";
 import type { RTCPeerConnection } from "./peer-connection";
@@ -242,7 +242,7 @@ export class RTCSctpTransport extends SimpleEventTarget {
   _pc: RTCPeerConnection;
   _transport: RTCDtlsTransport;
   _state: RTCSctpTransportState;
-  _maxMessageSize: number | null;
+  _maxMessageSize: number;
   _maxChannels: number | null;
   onstatechange: EventHandler;
 
@@ -252,7 +252,7 @@ export class RTCSctpTransport extends SimpleEventTarget {
     this._pc = peerConnection;
     this._transport = new RTCDtlsTransport(kInternalConstruct, peerConnection);
     this._state = "connecting";
-    this._maxMessageSize = null;
+    this._maxMessageSize = INITIAL_SCTP_MAX_MESSAGE_SIZE;
     this._maxChannels = null;
     this.onstatechange = null;
     watchTransportEvents(this, ["statechange"]);
@@ -266,7 +266,7 @@ export class RTCSctpTransport extends SimpleEventTarget {
     return this._state;
   }
 
-  get maxMessageSize(): number | null {
+  get maxMessageSize(): number {
     return this._maxMessageSize;
   }
 
@@ -287,7 +287,7 @@ export class RTCSctpTransport extends SimpleEventTarget {
     maxMessageSize,
     maxChannels,
   }: {
-    maxMessageSize: number | null;
+    maxMessageSize: number;
     maxChannels: number | null;
   }): void {
     this._maxMessageSize = maxMessageSize;
