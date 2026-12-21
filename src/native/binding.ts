@@ -12,6 +12,9 @@ export interface NativeDescription {
 
 export interface NativeCandidate {
   candidate: string;
+  address?: string;
+  port?: number;
+  protocol?: string;
   // The native side treats a null or missing mid as unset.
   sdpMid?: string | null;
 }

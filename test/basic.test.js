@@ -1063,6 +1063,29 @@ test("transport facades are created by RTCPeerConnection, not public constructor
   assert.throws(() => new RTCSctpTransport(), TypeError);
 });
 
+test("SCTP starts at 65536 bytes before negotiation, including after rollback", async (t) => {
+  const a = new RTCPeerConnection();
+  const b = new RTCPeerConnection();
+  t.after(() => closeAllAndWait(a, b));
+  a.createDataChannel("initial-limit");
+  for (let i = 0; i < 2; ++i) {
+    await a.setLocalDescription();
+    await b.setRemoteDescription(descriptionWithMaxMessageSize(a.localDescription, 4096));
+    for (const pc of [a, b]) {
+      assert.equal(pc.sctp.maxMessageSize, 65536);
+      assert.equal(pc.sctp.maxChannels, null);
+    }
+    if (i === 0) {
+      await a.setLocalDescription({ type: "rollback" });
+      await b.setRemoteDescription({ type: "rollback" });
+      assert.equal(a.sctp, null);
+      assert.equal(b.sctp, null);
+    }
+  }
+  await b.setLocalDescription();
+  assert.equal(b.sctp.maxMessageSize, 4096);
+});
+
 test("data-channel DTLS transport is new before remote description", async (t) => {
   const pc = new RTCPeerConnection();
   t.after(() => closeAllAndWait(pc));
@@ -1183,6 +1206,39 @@ test("connected data-channel ICE transport does not remain new while candidates 
   answerer.close();
 });
 
+test("a selected native endpoint identifies the matching signaled candidate", (t) => {
+  const pc = new RTCPeerConnection();
+  t.after(() => pc.close());
+  const host = (port) =>
+    new RTCIceCandidate({
+      candidate: `candidate:1 1 UDP 100 192.0.2.1 ${port} typ host`,
+      sdpMid: "0",
+    });
+  pc._localDescription = {
+    type: "offer",
+    sdp: "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n",
+  };
+  pc._iceConnectionState = "connected";
+  pc._updateSctpTransport();
+  const ice = pc.sctp.transport.iceTransport;
+  pc._remoteIceCandidates = [host(5000), host(5001)];
+  const remote = {
+    candidate: "candidate:2 1 UDP 99 192.0.2.1 5001 typ prflx",
+    sdpMid: "0",
+    address: "192.0.2.1",
+    port: 5001,
+    protocol: "udp",
+  };
+  pc._native = {
+    selectedCandidatePair: () => ({ local: host(4000).toJSON(), remote }),
+    close() {},
+  };
+  assert.equal(new RTCIceCandidate(remote).address, null);
+  assert.equal(ice.getSelectedCandidatePair().remote.candidate, host(5001).candidate);
+  remote.port = 5002;
+  assert.equal(ice.getSelectedCandidatePair().remote.address, null);
+});
+
 test("connected data-channel ICE transports expose candidate pairs", async (t) => {
   const offerer = new RTCPeerConnection();
   const answerer = new RTCPeerConnection();
@@ -1216,6 +1272,14 @@ test("connected data-channel ICE transports expose candidate pairs", async (t) =
   assert.equal(typeof answererPair.local.address, "string");
   assert.equal(typeof offererPair.remote.address, "string");
   assert.equal(typeof answererPair.remote.address, "string");
+  for (const pc of [offerer, answerer]) {
+    const { local, remote } = pc._native.selectedCandidatePair();
+    for (const candidate of [local, remote]) {
+      assert.equal(typeof candidate.address, "string");
+      assert.equal(typeof candidate.port, "number");
+      assert.equal(candidate.protocol, "udp");
+    }
+  }
   assert.deepEqual(
     candidateTransportEndpoint(offererPair.local),
     candidateTransportEndpoint(answererPair.remote),

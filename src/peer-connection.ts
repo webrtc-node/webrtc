@@ -30,6 +30,7 @@ import {
   DATA_CHANNEL_OPEN_REPAIR_INTERVAL_MS,
   DATA_CHANNEL_OPEN_REPAIR_TIMEOUT_MS,
   DEFAULT_SCTP_MAX_MESSAGE_SIZE,
+  INITIAL_SCTP_MAX_MESSAGE_SIZE,
   LIBDATACHANNEL_SCTP_MAX_CHANNELS,
   SCTP_CONNECT_POLL_INTERVAL_MS,
   SCTP_CONNECT_POLL_TIMEOUT_MS,
@@ -1597,17 +1598,18 @@ export class RTCPeerConnection extends SimpleEventTarget {
   }
 
   _currentSctpMaxMessageSize() {
-    if (!this._localDescription || !this._remoteDescription) return null;
+    // The transport exists before the first offer/answer exchange completes.
     if (
       !hasDataMediaSection(this._localDescription) ||
-      !hasDataMediaSection(this._remoteDescription)
-    )
-      return null;
-    if (this._selfRemoteDescription && !this._explicitIceCandidateExchange) return null;
+      !hasDataMediaSection(this._remoteDescription) ||
+      (this._selfRemoteDescription && !this._explicitIceCandidateExchange)
+    ) {
+      return INITIAL_SCTP_MAX_MESSAGE_SIZE;
+    }
     const localLimit =
       maxMessageSizeFromSdp(this._localDescription) || DEFAULT_SCTP_MAX_MESSAGE_SIZE;
     const remoteLimit = maxMessageSizeFromSdp(this._remoteDescription);
-    if (remoteLimit === null) return Math.min(65536, localLimit);
+    if (remoteLimit === null) return Math.min(INITIAL_SCTP_MAX_MESSAGE_SIZE, localLimit);
     if (remoteLimit === 0) return localLimit || Number.POSITIVE_INFINITY;
     return localLimit === 0 ? remoteLimit : Math.min(remoteLimit, localLimit);
   }

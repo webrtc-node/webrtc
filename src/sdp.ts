@@ -266,26 +266,77 @@ export function parseCandidate(candidate: unknown): ParsedCandidate {
     relatedAddress: null,
     relatedPort: null,
   };
-  if (typeof candidate !== "string" || !candidate.startsWith("candidate:")) return empty;
-  const parts = candidate.slice("candidate:".length).trim().split(/\s+/);
+  if (
+    typeof candidate !== "string" ||
+    !candidate.startsWith("candidate:") ||
+    /[^\x20-\x7e]/.test(candidate)
+  )
+    return empty;
+  // Only the fixed fields, related endpoint and TCP type affect these attributes.
+  // Bound tokenization even when a candidate carries a long extension list.
+  const parts = candidate.slice("candidate:".length).split(" ", 14);
   if (parts.length < 8) return empty;
-  const result = { ...empty };
-  result.foundation = parts[0] || null;
-  result.component = parts[1] === "1" ? "rtp" : parts[1] === "2" ? "rtcp" : null;
-  result.protocol = parts[2] ? parts[2].toLowerCase() : null;
-  result.priority = Number(parts[3]);
-  result.address = parts[4] || null;
-  result.port = Number(parts[5]);
-  const typIndex = parts.indexOf("typ");
-  if (typIndex !== -1 && parts[typIndex + 1]) result.type = parts[typIndex + 1];
-  const tcpIndex = parts.indexOf("tcptype");
-  if (tcpIndex !== -1 && parts[tcpIndex + 1]) result.tcpType = parts[tcpIndex + 1];
-  const raddrIndex = parts.indexOf("raddr");
-  if (raddrIndex !== -1 && parts[raddrIndex + 1]) result.relatedAddress = parts[raddrIndex + 1];
-  const rportIndex = parts.indexOf("rport");
-  if (rportIndex !== -1 && parts[rportIndex + 1])
-    result.relatedPort = Number(parts[rportIndex + 1]);
-  return result;
+  const [foundation, componentId, transport, priorityText, address, portText, marker, kind] = parts;
+  const protocol = transport.toLowerCase();
+  const type = kind.toLowerCase();
+  const component = Number(componentId);
+  const priority = Number(priorityText);
+  if (
+    !/^[a-zA-Z0-9+/]{1,32}$/.test(foundation) ||
+    !/^\d{1,3}$/.test(componentId) ||
+    component < 1 ||
+    component > 256 ||
+    (protocol !== "udp" && protocol !== "tcp") ||
+    !/^\d{1,10}$/.test(priorityText) ||
+    priority < 1 ||
+    priority > 0x7fffffff ||
+    !address ||
+    !validCandidatePort(portText) ||
+    marker.toLowerCase() !== "typ" ||
+    !["host", "srflx", "prflx", "relay"].includes(type)
+  )
+    return empty;
+
+  let relatedAddress = null;
+  let relatedPort = null;
+  let index = 8;
+  if (type !== "host" || parts[index]?.toLowerCase() === "raddr") {
+    if (
+      parts[index]?.toLowerCase() !== "raddr" ||
+      !parts[index + 1] ||
+      parts[index + 2]?.toLowerCase() !== "rport" ||
+      !validCandidatePort(parts[index + 3])
+    )
+      return empty;
+    relatedAddress = parts[index + 1];
+    relatedPort = Number(parts[index + 3]);
+    index += 4;
+  } else if (parts[index]?.toLowerCase() === "rport") return empty;
+
+  let tcpType = null;
+  if (protocol === "tcp" && (type !== "relay" || parts[index]?.toLowerCase() === "tcptype")) {
+    if (parts[index]?.toLowerCase() !== "tcptype") return empty;
+    const value = parts[index + 1]?.toLowerCase();
+    if (!value || !["active", "passive", "so"].includes(value)) return empty;
+    tcpType = value;
+  }
+
+  return {
+    foundation,
+    component: component === 1 ? "rtp" : component === 2 ? "rtcp" : null,
+    protocol,
+    priority,
+    address,
+    port: Number(portText),
+    type,
+    tcpType,
+    relatedAddress,
+    relatedPort,
+  };
+}
+
+function validCandidatePort(value: string | undefined) {
+  return value !== undefined && /^\d{1,5}$/.test(value) && Number(value) <= 65535;
 }
 
 export function normalizeAddIceCandidateInput(init: unknown): NormalizedCandidateInit {
@@ -559,9 +610,11 @@ export function sameCandidate(left: CandidateInitLike, right: CandidateInitLike)
   );
 }
 
+type CandidateEndpoint = Pick<ParsedCandidate, "component" | "protocol" | "address" | "port">;
+
 export function sameCandidateEndpoint(
   left: ParsedCandidate | null | undefined,
-  right: ParsedCandidate | null | undefined,
+  right: CandidateEndpoint | null | undefined,
 ): boolean {
   if (!left || !right) return false;
   return (
@@ -577,9 +630,20 @@ export function sameCandidateEndpoint(
 export function selectKnownCandidateByEndpoint<T extends ParsedCandidate>(
   candidates: readonly T[],
   selectedCandidate: T,
+  resolved: { address?: string; port?: number; protocol?: string },
 ): T {
+  // A selected pair is a transport observation. Its SDP serialization may
+  // lack optional metadata needed by the public candidate constructor.
+  const endpoint: CandidateEndpoint =
+    resolved.address && resolved.port != null && resolved.protocol
+      ? {
+          component: "rtp",
+          address: resolved.address,
+          port: resolved.port,
+          protocol: resolved.protocol,
+        }
+      : selectedCandidate;
   return (
-    candidates.find((candidate) => sameCandidateEndpoint(candidate, selectedCandidate)) ||
-    selectedCandidate
+    candidates.find((candidate) => sameCandidateEndpoint(candidate, endpoint)) || selectedCandidate
   );
 }
