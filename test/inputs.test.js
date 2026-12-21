@@ -366,6 +366,50 @@ test("closing a peer from a configuration getter prevents the configuration comm
 
 const candidateLine = "candidate:1 1 udp 2113929471 127.0.0.1 12345 typ host";
 
+test("invalid ICE attributes preserve input without partially parsed fields", () => {
+  for (const candidate of [
+    candidateLine.replace("candidate:1", "candidate:_"),
+    candidateLine.replace("1 1 udp", "1 257 udp"),
+    candidateLine.replace("2113929471", "2147483648"),
+    candidateLine.replace("12345", "5000x"),
+    candidateLine.replace("12345", "65536"),
+    candidateLine.replace("host", "srflx raddr 192.0.2.1"),
+    candidateLine.replace("host", "relay raddr 192.0.2.1 rport 1x"),
+    `${candidateLine.replace("udp", "tcp")} generation 1 tcptype active`,
+    `${candidateLine.replace("udp", "tcp")} tcptype invalid`,
+  ]) {
+    const value = new RTCIceCandidate({ candidate, sdpMid: "0" });
+    assert.equal(value.toJSON().candidate, candidate);
+    for (const field of [
+      "foundation",
+      "component",
+      "protocol",
+      "priority",
+      "address",
+      "port",
+      "type",
+      "tcpType",
+      "relatedAddress",
+      "relatedPort",
+    ]) {
+      assert.equal(value[field], null, field);
+    }
+  }
+});
+
+test("ICE fields normalize enums without rewriting the candidate string", () => {
+  const candidate =
+    "candidate:a+/1 2 TCP 2147483647 2001:db8::1 65535 typ SRFLX raddr host.local rport 0 tcptype PASSIVE generation 0";
+  const value = new RTCIceCandidate({ candidate, sdpMid: "0" });
+  assert.equal(value.candidate, candidate);
+  assert.deepEqual(
+    [value.protocol, value.component, value.type, value.tcpType],
+    ["tcp", "rtcp", "srflx", "passive"],
+  );
+  assert.equal(value.address, "2001:db8::1");
+  assert.equal(value.relatedPort, 0);
+});
+
 test("long malformed candidate suffixes do not block the event loop", () => {
   // A subprocess deadline also catches synchronous parsing that blocks timers.
   const script = `
