@@ -120,8 +120,8 @@ export class RTCIceTransport extends SimpleEventTarget {
       const nativeRemote = new RTCIceCandidate(nativePair.remote);
       return new RTCIceCandidatePair(
         kInternalConstruct,
-        selectKnownCandidateByEndpoint(localCandidates, nativeLocal),
-        selectKnownCandidateByEndpoint(remoteCandidates, nativeRemote),
+        selectKnownCandidateByEndpoint(localCandidates, nativeLocal, nativePair.local),
+        selectKnownCandidateByEndpoint(remoteCandidates, nativeRemote, nativePair.remote),
       );
     }
     const pairedPeer = this._pc._pairedPeer;

@@ -610,9 +610,11 @@ export function sameCandidate(left: CandidateInitLike, right: CandidateInitLike)
   );
 }
 
+type CandidateEndpoint = Pick<ParsedCandidate, "component" | "protocol" | "address" | "port">;
+
 export function sameCandidateEndpoint(
   left: ParsedCandidate | null | undefined,
-  right: ParsedCandidate | null | undefined,
+  right: CandidateEndpoint | null | undefined,
 ): boolean {
   if (!left || !right) return false;
   return (
@@ -628,9 +630,20 @@ export function sameCandidateEndpoint(
 export function selectKnownCandidateByEndpoint<T extends ParsedCandidate>(
   candidates: readonly T[],
   selectedCandidate: T,
+  resolved: { address?: string; port?: number; protocol?: string },
 ): T {
+  // A selected pair is a transport observation. Its SDP serialization may
+  // lack optional metadata needed by the public candidate constructor.
+  const endpoint: CandidateEndpoint =
+    resolved.address && resolved.port != null && resolved.protocol
+      ? {
+          component: "rtp",
+          address: resolved.address,
+          port: resolved.port,
+          protocol: resolved.protocol,
+        }
+      : selectedCandidate;
   return (
-    candidates.find((candidate) => sameCandidateEndpoint(candidate, selectedCandidate)) ||
-    selectedCandidate
+    candidates.find((candidate) => sameCandidateEndpoint(candidate, endpoint)) || selectedCandidate
   );
 }

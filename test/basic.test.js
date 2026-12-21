@@ -1206,6 +1206,39 @@ test("connected data-channel ICE transport does not remain new while candidates 
   answerer.close();
 });
 
+test("a selected native endpoint identifies the matching signaled candidate", (t) => {
+  const pc = new RTCPeerConnection();
+  t.after(() => pc.close());
+  const host = (port) =>
+    new RTCIceCandidate({
+      candidate: `candidate:1 1 UDP 100 192.0.2.1 ${port} typ host`,
+      sdpMid: "0",
+    });
+  pc._localDescription = {
+    type: "offer",
+    sdp: "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n",
+  };
+  pc._iceConnectionState = "connected";
+  pc._updateSctpTransport();
+  const ice = pc.sctp.transport.iceTransport;
+  pc._remoteIceCandidates = [host(5000), host(5001)];
+  const remote = {
+    candidate: "candidate:2 1 UDP 99 192.0.2.1 5001 typ prflx",
+    sdpMid: "0",
+    address: "192.0.2.1",
+    port: 5001,
+    protocol: "udp",
+  };
+  pc._native = {
+    selectedCandidatePair: () => ({ local: host(4000).toJSON(), remote }),
+    close() {},
+  };
+  assert.equal(new RTCIceCandidate(remote).address, null);
+  assert.equal(ice.getSelectedCandidatePair().remote.candidate, host(5001).candidate);
+  remote.port = 5002;
+  assert.equal(ice.getSelectedCandidatePair().remote.address, null);
+});
+
 test("connected data-channel ICE transports expose candidate pairs", async (t) => {
   const offerer = new RTCPeerConnection();
   const answerer = new RTCPeerConnection();
@@ -1239,6 +1272,14 @@ test("connected data-channel ICE transports expose candidate pairs", async (t) =
   assert.equal(typeof answererPair.local.address, "string");
   assert.equal(typeof offererPair.remote.address, "string");
   assert.equal(typeof answererPair.remote.address, "string");
+  for (const pc of [offerer, answerer]) {
+    const { local, remote } = pc._native.selectedCandidatePair();
+    for (const candidate of [local, remote]) {
+      assert.equal(typeof candidate.address, "string");
+      assert.equal(typeof candidate.port, "number");
+      assert.equal(candidate.protocol, "udp");
+    }
+  }
   assert.deepEqual(
     candidateTransportEndpoint(offererPair.local),
     candidateTransportEndpoint(answererPair.remote),

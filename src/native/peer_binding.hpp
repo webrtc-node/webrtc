@@ -122,6 +122,12 @@ Napi::Object CandidateToObject(Napi::Env env, const rtc::Candidate &candidate) {
 	Napi::Object object = Napi::Object::New(env);
 	object.Set("candidate", candidate.candidate());
 	object.Set("sdpMid", candidate.mid());
+	if (auto address = candidate.address())
+		object.Set("address", *address);
+	if (auto port = candidate.port())
+		object.Set("port", *port);
+	if (candidate.transportType() == rtc::Candidate::TransportType::Udp)
+		object.Set("protocol", "udp");
 	return object;
 }
 
