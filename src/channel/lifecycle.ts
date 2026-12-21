@@ -44,7 +44,9 @@ export function queueNativeCloseEvent(channel: RTCDataChannel, peerFailure = fal
   if (channel._readyState === "closed") return;
   if (peerFailure) {
     channel._peerFailureClosePending = true;
-    if (channel._readyState === "open") channel._readyState = "closing";
+    // Preserve preceding receive tasks. A local close still takes effect immediately.
+    if (channel._readyState === "open" && !channel._queuedMessageEvents.length)
+      channel._readyState = "closing";
   }
   if (channel._nativeCloseEventQueued) return;
   channel._nativeCloseEventQueued = true;

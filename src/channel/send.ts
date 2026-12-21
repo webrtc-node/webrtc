@@ -20,7 +20,11 @@ export function sendData(channel: RTCDataChannel, data: unknown): void {
   if (channel._readyState === "connecting") {
     throw makeDOMException("RTCDataChannel is not open", "InvalidStateError");
   }
-  if (channel._readyState === "closing" || channel._readyState === "closed") {
+  if (
+    channel._peerFailureClosePending ||
+    channel._readyState === "closing" ||
+    channel._readyState === "closed"
+  ) {
     throw makeDOMException("RTCDataChannel is closing or closed", "InvalidStateError");
   }
 

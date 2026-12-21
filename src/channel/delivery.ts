@@ -4,11 +4,13 @@ import type { MessagePayload, RTCDataChannel } from "../data-channel";
 import { dispatchDirectEvent, makeDataMessageEvent } from "../events";
 
 export function queueMessageEvent(channel: RTCDataChannel, event: MessagePayload): void {
+  if (channel._peerFailureClosePending) return;
   channel._queuedMessageEvents.push(event);
   channel._scheduleMessageEventFlush();
 }
 
 export function queueMessageEvents(channel: RTCDataChannel, events: MessagePayload[]): void {
+  if (channel._peerFailureClosePending) return;
   for (const event of events) channel._queuedMessageEvents.push(event);
   channel._scheduleMessageEventFlush();
 }
@@ -20,7 +22,14 @@ export function scheduleMessageEventFlush(channel: RTCDataChannel) {
 }
 
 export function flushQueuedMessageEvents(channel: RTCDataChannel) {
-  if (channel._readyState === "closed") {
+  if (channel._readyState !== "open") {
+    // The remote sender can still be waiting for transport receipts during close.
+    // Retire them without dispatching messages or cancelling this side's sends.
+    if (channel._readyState === "closing" && channel._pairedChannel) {
+      for (let i = channel._queuedMessageEventIndex; i < channel._queuedMessageEvents.length; i++) {
+        markPairedDeliveryReceived(channel, channel._queuedMessageEvents[i]);
+      }
+    }
     channel._queuedMessageEvents.length = 0;
     channel._queuedMessageEventIndex = 0;
     return;
@@ -80,7 +89,7 @@ export function dispatchNativeMessageBatch(
   channel: RTCDataChannel,
   events: MessagePayload[],
 ): boolean {
-  if (channel._readyState === "closed") return true;
+  if (channel._readyState === "closed" || channel._peerFailureClosePending) return true;
   if (channel._queuedMessageEvents.length > 0 || !channel._hasEventConsumer("message"))
     return false;
   for (const event of events) channel._queuedMessageEvents.push(event);

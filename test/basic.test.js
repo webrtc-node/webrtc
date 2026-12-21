@@ -1453,16 +1453,42 @@ test("remote peer failure does not discard messages already received", async (t)
     }
     peer._handleNativeEvent({ type: "iceconnectionstatechange", state: "closed" });
     peer._handleNativeEvent({ type: "connectionstatechange", state: "closed" });
-    assert.equal(channel.readyState, "closing");
+    assert.equal(channel.readyState, "open");
+    assert.throws(() => channel.send("after failure"), { name: "InvalidStateError" });
+    channel._handleNativeEvent({ type: "message", data: "late", binary: false });
+    channel._queueMessageEvents([{ data: "late batch", binary: false }]);
     await closed;
     assert.deepEqual(events, ["last message", "sctp-failure", "close"]);
   }
 });
 
+// Inject native traffic only after simulating the native open notification.
+function openForDelivery(peer, label) {
+  const channel = peer.createDataChannel(label);
+  channel._handleNativeEvent({ type: "open" });
+  return channel;
+}
+
+test("a local close in a microtask stops a queued receive batch", async (t) => {
+  const pc = new RTCPeerConnection();
+  t.after(() => pc.close());
+  const channel = openForDelivery(pc, "stop-batch");
+  const seen = [];
+  const closed = waitFor(channel, "close");
+  channel.onmessage = ({ data }) => {
+    seen.push([data, channel.readyState]);
+    queueMicrotask(() => channel.close());
+  };
+  channel._queueMessageEvents(["one", "two", "three"].map((data) => ({ data, binary: false })));
+  await closed;
+  assert.deepEqual(seen, [["one", "open"]]);
+  assert.equal(channel._queuedMessageEvents.length, 0);
+});
+
 test("each binary message in a native batch uses the receiver's current binaryType", async (t) => {
   const pc = new RTCPeerConnection();
   t.after(() => pc.close());
-  const channel = pc.createDataChannel("binary-type");
+  const channel = openForDelivery(pc, "binary-type");
   const received = [];
   const done = new Promise((resolve) => {
     channel.onmessage = ({ data }) => {
@@ -1543,7 +1569,7 @@ test("only unannounced bindings buffer early events and stream reuse cannot revi
 test("peer close discards pending and late native message batches", (t) => {
   const pc = new RTCPeerConnection();
   t.after(() => pc.close());
-  const channel = pc.createDataChannel("close-during-batch");
+  const channel = openForDelivery(pc, "close-during-batch");
   const id = channel._native.bindingId;
   const unknownId = id + 1;
   const native = pc._native;
@@ -1578,7 +1604,7 @@ for (const timing of ["synchronous", "microtask"]) {
       },
     ];
     for (const wrap of handlers) {
-      const channel = pc.createDataChannel("replace");
+      const channel = openForDelivery(pc, "replace");
       const seen = [];
       const done = new Promise((resolve) => {
         channel.onmessage = wrap(({ data }) => {
@@ -1615,7 +1641,7 @@ for (const defer of [
   test(`queued delivery observes ${timing} handler replacement and peer close`, async (t) => {
     const pc = new RTCPeerConnection();
     t.after(() => pc.close());
-    const channel = pc.createDataChannel("deferred");
+    const channel = openForDelivery(pc, "deferred");
     const received = [];
     const closed = waitFor(channel, "close");
     channel.onmessage = ({ data }) => {
@@ -1642,7 +1668,7 @@ for (const defer of [
 test("busy channels take turns without reordering messages or starving a new channel", async (t) => {
   const pc = new RTCPeerConnection();
   t.after(() => pc.close());
-  const channels = Array.from({ length: 5 }, (_, i) => pc.createDataChannel(String(i)));
+  const channels = Array.from({ length: 5 }, (_, i) => openForDelivery(pc, String(i)));
   const received = [];
   const messages = Array.from({ length: 12 }, (_, i) => ({ data: String(i), binary: false }));
   const done = new Promise((resolve) => {
@@ -1668,7 +1694,7 @@ test("the peer shares its callback limit across busy channels", async (t) => {
   const pc = new RTCPeerConnection();
   t.after(() => pc.close());
   let received = 0;
-  const channels = Array.from({ length: 12 }, (_, i) => pc.createDataChannel(String(i)));
+  const channels = Array.from({ length: 12 }, (_, i) => openForDelivery(pc, String(i)));
   for (const channel of channels) {
     channel.onmessage = () => received++;
     channel._queueMessageEvents(
@@ -1682,7 +1708,7 @@ test("the peer shares its callback limit across busy channels", async (t) => {
 test("a slow handler yields the rest of its peer's delivery window", async (t) => {
   const pc = new RTCPeerConnection();
   t.after(() => pc.close());
-  const channel = pc.createDataChannel("slow");
+  const channel = openForDelivery(pc, "slow");
   const received = [];
   const done = new Promise((resolve) => {
     channel.onmessage = ({ data }) => {
@@ -1704,7 +1730,7 @@ test("a slow handler yields the rest of its peer's delivery window", async (t) =
 test("a message listener can replace itself in a microtask before the next queued event", async (t) => {
   const pc = new RTCPeerConnection();
   t.after(() => pc.close());
-  const channel = pc.createDataChannel("listener");
+  const channel = openForDelivery(pc, "listener");
   const seen = [];
   const done = new Promise((resolve) => {
     function initial({ data }) {
@@ -1731,7 +1757,7 @@ test("a message listener can replace itself in a microtask before the next queue
 test("native message batches do not overtake queued messages", async (t) => {
   const peerConnection = new RTCPeerConnection();
   t.after(() => closeAllAndWait(peerConnection));
-  const channel = peerConnection.createDataChannel("queued-before-native-batch");
+  const channel = openForDelivery(peerConnection, "queued-before-native-batch");
   const queuedEvents = ["message 0", "message 1"].map((data) => ({
     type: "message",
     binary: false,
