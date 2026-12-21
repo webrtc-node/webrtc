@@ -121,7 +121,32 @@ export function handlePeerConnectionFailure(channel: RTCDataChannel) {
   channel._handleClose();
 }
 
-export function handleClose(channel: RTCDataChannel) {
+export function exceedsStreamLimit(
+  channel: RTCDataChannel,
+  limit = channel._pc._currentSctpMaxChannels(),
+) {
+  // Native assigns in-band streams after reporting Connected. A null
+  // stream here is not evidence that assignment failed.
+  const id = channel._native.id;
+  return id !== null && limit !== null && id >= limit;
+}
+
+export function failChannelCreation(channel: RTCDataChannel) {
+  // Announce the failure in its own task after the transport state change.
+  setImmediate(() => {
+    if (channel._readyState !== "connecting") return;
+    channel._native.close();
+    handleClose(
+      channel,
+      new RTCError(
+        { errorDetail: "data-channel-failure" },
+        "No SCTP stream is available for this data channel",
+      ),
+    );
+  });
+}
+
+export function handleClose(channel: RTCDataChannel, error?: RTCError) {
   if (channel._readyState === "closed") return;
   const id = channel._effectiveId();
   channel._readyState = "closed";
@@ -140,6 +165,7 @@ export function handleClose(channel: RTCDataChannel) {
   if (!channel._createdLocally && id != null) {
     channel._pc._remoteAnnouncedDataChannelIds.delete(id);
   }
+  if (error) channel.dispatchEvent(new RTCErrorEvent("error", { error }));
   channel.dispatchEvent(makeEvent("close"));
 }
 
@@ -200,6 +226,7 @@ function pendingDataChannelAnnouncementPeer(channel: RTCDataChannel) {
 export function repairMissedOpenEvent(channel: RTCDataChannel) {
   if (channel._readyState !== "connecting" || channel._native.isClosed || !channel._native.isOpen)
     return false;
+  if (channel._createdLocally && exceedsStreamLimit(channel)) return false;
   channel._readyState = "open";
   channel._pc._registerDataChannelId(channel);
   if (channel._announcementPending) {

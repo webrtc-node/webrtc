@@ -5,6 +5,7 @@ import {
   getCertificateMaterial,
   sameCertificateSet,
 } from "./certificate";
+import { exceedsStreamLimit, failChannelCreation } from "./channel/lifecycle";
 import { MessageScheduler } from "./channel/message-scheduler";
 import {
   assignDataChannelIdsFromDtlsRole,
@@ -479,6 +480,13 @@ export class RTCPeerConnection extends SimpleEventTarget {
       throw new TypeError("negotiated RTCDataChannel requires an id");
     }
     if (options.id === 65535) throw new TypeError("id must be an integer between 0 and 65534");
+    const maxChannels = this._sctpTransport?.maxChannels;
+    if (options.id !== undefined && maxChannels != null && options.id >= maxChannels) {
+      throw makeDOMException(
+        "RTCDataChannel id exceeds the negotiated stream limit",
+        "OperationError",
+      );
+    }
     if (options.id !== undefined && isDataChannelIdInUse(this, options.id)) {
       throw makeDOMException("RTCDataChannel id is already in use", "OperationError");
     }
@@ -1288,36 +1296,14 @@ export class RTCPeerConnection extends SimpleEventTarget {
       this._iceConnectionState === "failed" ||
       this._connectionState === "disconnected" ||
       this._iceConnectionState === "disconnected";
-    const dataTransportNegotiated =
-      hasDataMediaSection(this._localDescription) && hasDataMediaSection(this._remoteDescription);
-    const pairedDataTransportNegotiated =
-      this._pairedPeer &&
-      hasDataMediaSection(this._pairedPeer._localDescription) &&
-      hasDataMediaSection(this._pairedPeer._remoteDescription);
-    const nativeTransportConnected =
-      this._connectionState === "connected" ||
-      this._iceConnectionState === "connected" ||
-      this._iceConnectionState === "completed";
-    const pairedNativeTransportConnected =
-      this._pairedPeer &&
-      (this._pairedPeer._connectionState === "connected" ||
-        this._pairedPeer._iceConnectionState === "connected" ||
-        this._pairedPeer._iceConnectionState === "completed");
-    const nativeConnected =
-      nativeTransportConnected &&
-      dataTransportNegotiated &&
-      (!this._pairedPeer || pairedDataTransportNegotiated) &&
-      !this._selfRemoteDescription;
-    const sameProcessConnected =
-      this._sameProcessIceCandidateExchange &&
-      dataTransportNegotiated &&
-      pairedDataTransportNegotiated &&
-      (nativeTransportConnected || pairedNativeTransportConnected);
-    const operationsSettled =
-      (this._operationsPending === 0 &&
-        (!this._pairedPeer || this._pairedPeer._operationsPending === 0)) ||
-      this._sctpTransport.state === "connected";
-    const shouldConnect = (nativeConnected || sameProcessConnected) && operationsSettled;
+    // ICE connectivity alone does not tell us the negotiated number of SCTP streams.
+    // With an application section, native Connected requires the local association.
+    const shouldConnect =
+      !closed &&
+      this._native?.connectionState === "connected" &&
+      this._hasNegotiatedDataTransport() &&
+      !this._selfRemoteDescription &&
+      (this._operationsPending === 0 || this._sctpTransport.state === "connected");
     let connected = shouldConnect;
     if (closed || !shouldConnect) this._sctpConnectedTransitionReady = false;
     if (
@@ -1328,9 +1314,16 @@ export class RTCPeerConnection extends SimpleEventTarget {
       this._scheduleSctpConnectedTransition();
       connected = false;
     }
+    const maxChannels = connected ? this._currentSctpMaxChannels() : null;
+    if (maxChannels !== null && this._sctpTransport.state !== "connected") {
+      for (const channel of this._channels.values()) {
+        if (!channel._createdLocally || channel.readyState !== "connecting") continue;
+        if (exceedsStreamLimit(channel, maxChannels)) failChannelCreation(channel);
+      }
+    }
     this._sctpTransport._setLimits({
       maxMessageSize: this._currentSctpMaxMessageSize(),
-      maxChannels: connected ? this._currentSctpMaxChannels() : null,
+      maxChannels,
     });
     this._sctpTransport._setState(closed ? "closed" : connected ? "connected" : "connecting");
     if (connected || closed) this._sctpConnectPollDeadline = 0;
@@ -1615,10 +1608,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   }
 
   _currentSctpMaxChannels() {
-    const connected =
-      this._connectionState === "connected" || this._sctpTransport?.state === "connected";
-    if (!connected || this._selfRemoteDescription) return null;
-    if (!this._native) return null;
+    if (this._selfRemoteDescription || this._native?.connectionState !== "connected") return null;
     const maxId = Number(this._native.maxDataChannelId);
     return Number.isFinite(maxId) && maxId >= 0 ? maxId + 1 : LIBDATACHANNEL_SCTP_MAX_CHANNELS;
   }

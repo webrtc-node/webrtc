@@ -992,6 +992,64 @@ test("createDataChannel preserves W3C high negotiated id construction", () => {
   pc.close();
 });
 
+test("ICE connectivity alone does not publish SCTP stream limits", async (t) => {
+  const config = { iceTransportPolicy: "relay", iceServers: [] };
+  const a = new RTCPeerConnection(config);
+  const b = new RTCPeerConnection(config);
+  t.after(() => closeAllAndWait(a, b));
+  a.createDataChannel("control");
+  await exchangeSessionDescriptions(a, b);
+  assert.notEqual(a._native.connectionState, "connected");
+  // Exercise the interval between an ICE check and the SCTP handshake.
+  a._iceConnectionState = "connected";
+  a._sctpConnectedTransitionReady = true;
+  a._updateSctpTransport();
+  assert.equal(a.sctp.state, "connecting");
+  assert.equal(a.sctp.maxChannels, null);
+  const high = a.createDataChannel("high", { negotiated: true, id: 65534 });
+  assert.equal(high.readyState, "connecting");
+});
+
+test("SCTP stream limits close preallocated channels and reject new out-of-range IDs", async (t) => {
+  const a = new RTCPeerConnection();
+  const b = new RTCPeerConnection();
+  t.after(() => closeAllAndWait(a, b));
+  const invalid = a.createDataChannel("out-of-range", { negotiated: true, id: 65534 });
+  const valid = a.createDataChannel("control", { negotiated: true, id: 2 });
+  const remote = b.createDataChannel("control", { negotiated: true, id: 2 });
+  const events = [];
+  invalid.onopen = () => events.push("open");
+  invalid.onerror = ({ error }) => events.push([error.errorDetail, invalid.readyState]);
+  invalid.onclose = () => events.push(["close", invalid.readyState]);
+  a.onsignalingstatechange = () => {
+    if (a.sctp)
+      a.sctp.onstatechange = () => {
+        events.push(a.sctp.state);
+        if (a.sctp.state === "connected") invalid._handleNativeEvent({ type: "open" });
+      };
+  };
+  exchangeIceCandidates(a, b);
+  await exchangeSessionDescriptions(a, b);
+  await waitForSctpConnected(a, b);
+  await Promise.all([waitForOpen(valid), waitForOpen(remote)]);
+  const max = a.sctp.maxChannels;
+  assert.equal(max, a._native.maxDataChannelId + 1);
+  assert.equal(max, b.sctp.maxChannels);
+  const before = a._channels.size;
+  assert.throws(() => a.createDataChannel("overflow", { negotiated: true, id: max }), {
+    name: "OperationError",
+  });
+  assert.equal(a._channels.size, before);
+  const last = a.createDataChannel("last", { negotiated: true, id: max - 1 });
+  await waitForOpen(last);
+  const received = waitFor(remote, "message");
+  valid.send("still open");
+  assert.equal((await received).data, "still open");
+  assert.deepEqual(events, ["connected", ["data-channel-failure", "closed"], ["close", "closed"]]);
+  assert.equal(a._usedDataChannelIds.has(65534), false);
+  assert.equal(a._channels.has(invalid._native.bindingId), false);
+});
+
 test("restartIce renegotiates without closing data channels", async (t) => {
   const offerer = new RTCPeerConnection();
   const answerer = new RTCPeerConnection();

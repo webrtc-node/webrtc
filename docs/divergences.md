@@ -317,14 +317,12 @@ signaling remain outside the current expected-pass set.
 ## SCTP stream limit
 
 The audited libdatachannel commit negotiates up to 1024 SCTP streams internally.
-The JS facade exposes that connected-state `RTCSctpTransport.maxChannels` limit
-even if the native limit read arrives slightly after the SCTP connected event.
-Browser WebRTC/WPT includes cases around stream ids up to 65534.
-For WebIDL construction compatibility, negotiated channels with ids above the
-native limit can be constructed and keep their requested `id` while remaining in
-the `"connecting"` state. They are not backed by a native SCTP stream and are
-not expected to become usable until libdatachannel can negotiate that stream
-range.
+The facade reports `RTCSctpTransport.maxChannels` once the local SCTP
+association connects. Until then, a negotiated channel may request an ID up
+to 65534. If the negotiated limit excludes that ID, the channel closes with a
+`data-channel-failure` error followed by a `close` event. Once connected,
+`createDataChannel()` throws `OperationError` for a negotiated ID greater than
+or equal to `maxChannels`.
 
 Impact: the selected WPT suite covers the construction-time negotiated id
 `65534` case. Functional high-id transport cases remain outside expected-pass
