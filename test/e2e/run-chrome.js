@@ -5,6 +5,7 @@ const path = require("node:path");
 
 const testFile = path.join(__dirname, "chrome.test.js");
 const scenarios = [
+  "closing the receiving channel stops a Chrome burst with full SDP and trickle",
   "Node offerer interoperates with Chrome for text, binary, and close",
   "buffer sources match Chrome for detached, shared, and resizable inputs",
   "pipelined signaling interoperates with Chrome in both offerer directions",

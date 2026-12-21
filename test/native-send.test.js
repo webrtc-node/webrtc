@@ -14,6 +14,23 @@ const { answerer, endpoint } = require("./fixtures/transport-parity");
 
 for (const separate of [true, false]) {
   const location = separate ? "child process" : "same process";
+  test(`closing during a burst stops inbound messages and drains an accepted Blob with ${location}`, async (t) => {
+    const local = endpoint();
+    t.after(() => local("stop"));
+    const remote = answerer(t, separate);
+    const pid = await remote("start", { negotiated: true });
+    assert.equal(pid !== process.pid, separate);
+    await local("start", { offerer: true, negotiated: true });
+    await remote("remote", await local("description", { delayed: false }));
+    await local("remote", await remote("description", { delayed: false }));
+    await Promise.all([local("open"), remote("open")]);
+    await remote("closeOnFirst");
+    await local("burst");
+    const [rx, tx] = await Promise.all([remote("closed"), local("closed")]);
+    assert.deepEqual(rx.messages, [["0", "open"]]);
+    assert.deepEqual(tx.messages, [[97, 99, 107]]);
+    assert.equal(rx.events.filter((e) => e === "close").length, 1);
+  });
   const cases = ["ordinary", "relay", "negotiated relay", "delayed", "close before"];
   for (const mode of cases) {
     test(`transport parity: ${mode} ICE with ${location}`, async (t) => {

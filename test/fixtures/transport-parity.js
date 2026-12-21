@@ -146,6 +146,18 @@ function endpoint() {
         channel.send(data);
         channel.send(Uint8Array.of(0, 128, 255));
         return;
+      case "closeOnFirst":
+        channel.onmessage = ({ data }) => {
+          messages.push([data, channel.readyState]);
+          if (messages.length === 1) {
+            channel.send(new Blob(["ack"]));
+            channel.close();
+          }
+        };
+        return;
+      case "burst":
+        for (let i = 0; i < 32; i++) channel.send(String(i));
+        return;
       case "received":
         await until(() => messages.length >= 2);
         return snapshot();

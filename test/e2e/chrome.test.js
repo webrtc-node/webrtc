@@ -54,6 +54,29 @@ async function closeChannelGracefully(page, channel) {
   });
 }
 
+test("closing the receiving channel stops a Chrome burst with full SDP and trickle", async () => {
+  await withPage(async (page) => {
+    for (const connect of [connectNodeOfferer, connectChromeOffererTrickle]) {
+      const { peerConnection, channel } = await connect(page);
+      try {
+        const messages = [];
+        const closed = waitFor(channel, "close");
+        channel.onmessage = ({ data }) => {
+          messages.push([data, channel.readyState]);
+          channel.close();
+        };
+        await page.evaluate(() => {
+          for (let i = 0; i < 32; i++) window.chromeE2E.sendString(String(i));
+        });
+        await closed;
+        assert.deepEqual(messages, [["0", "open"]]);
+      } finally {
+        await closePair(page, peerConnection);
+      }
+    }
+  });
+});
+
 test("Node offerer interoperates with Chrome for text, binary, and close", async () => {
   await withPage(async (page) => {
     const { channel, peerConnection } = await connectNodeOfferer(page);
