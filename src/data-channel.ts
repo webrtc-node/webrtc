@@ -12,6 +12,7 @@ import {
   announceOpenAfterDataChannelEvent,
   closeChannel,
   dispatchOpenEvent,
+  exceedsStreamLimit,
   finishRemoteClose,
   handleClose,
   handlePeerConnectionFailure,
@@ -364,6 +365,8 @@ export class RTCDataChannel extends SimpleEventTarget {
   }
 
   _handleNativeEvent(event: ChannelEvent, fromQueue = false): void {
+    // An early open must not overtake the association's creation-failure task.
+    if (event.type === "open" && this._createdLocally && exceedsStreamLimit(this)) return;
     if (!fromQueue && (this._announcementPending || this._nativeEventDrainActive)) {
       if (event.type === "open") {
         this._readyState = "open";
