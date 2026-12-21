@@ -4,6 +4,28 @@ Notable changes to `@webrtc-node/webrtc`. Each release links to its GitHub
 release notes, which include the validation evidence for that version. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.7] - 2026-12-21
+
+### Fixed
+
+- Stop delivering queued messages when the receiving data channel calls
+  `close()`. Previously accepted outbound messages can still drain.
+- Validate ICE candidate fields before exposing parsed attributes. Match
+  selected UDP endpoints to signaled candidates using resolved addresses and
+  ports.
+- Initialize `RTCSctpTransport.maxMessageSize` to 65,536 bytes before
+  negotiation and after rollback. The TypeScript declaration now returns
+  `number`. Use `sctp.state` to check whether the association is connected.
+- Enforce the negotiated SCTP stream limit. Once connected, an ID at or above
+  `maxChannels` throws `OperationError`. A channel created earlier with an
+  unsupported ID reports `data-channel-failure` and closes.
+
+### Build and tests
+
+- Fetch and verify only the three libdatachannel submodules used by the build.
+- Refresh the Web Platform Tests baseline from 620 to 664 selected cases
+  while retaining Node.js 20 support.
+
 ## [0.3.6] - 2026-12-15
 
 ### Fixed
@@ -262,6 +284,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[0.3.7]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.7
 [0.3.6]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.6
 [0.3.5]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.5
 [0.3.4]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.4
