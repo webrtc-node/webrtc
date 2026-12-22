@@ -69,6 +69,34 @@ test("original and pre-gathering offers coordinate SCTP without claiming the cal
   assert.ok(caller._pairedPeer === callee);
 });
 
+test("candidate updates preserve offer snapshots within the pairing limit", async (t) => {
+  const [caller, callee] = peers(t);
+  caller.createDataChannel("multiple interfaces");
+  const offer = await caller.createOffer();
+  let early;
+  caller.onsignalingstatechange = () => {
+    early ??= caller.localDescription.toJSON();
+  };
+  await caller.setLocalDescription(offer);
+  for (let index = 1; index <= 8; index++) {
+    caller._handleNativeEvent({
+      type: "localcandidate",
+      candidate: {
+        sdpMid: "0",
+        candidate: `candidate:${index} 1 UDP 2122260223 192.0.2.${index} 5000 typ host`,
+      },
+    });
+  }
+  assert.match(caller.localDescription.sdp, /192\.0\.2\.8 /);
+  assert.ok(caller._localDescriptionPairingKeys.size <= 4);
+  for (const snapshot of [offer, early, caller.localDescription]) {
+    assert.ok(caller._localDescriptionPairingKeys.has(`offer\n${snapshot.sdp}`));
+  }
+  await callee.setRemoteDescription({ ...offer });
+  assert.equal(callee._pairedPeer, caller);
+  assert.equal(caller._pairedPeer, null);
+});
+
 test("pipelined offer, answer, and description operations negotiate a usable data channel", async (t) => {
   const [offerer, answerer] = peers(t);
   const local = offerer.createDataChannel("pipeline");

@@ -19,6 +19,7 @@ import {
   pairDataChannelById,
   pairExistingDataChannels,
   pairWithRemoteDescription,
+  registerAppliedLocalDescription,
   registerLocalDescriptionForPairing,
   unregisterLocalDescriptionsForPairing,
 } from "./compatibility/local-peers";
@@ -839,10 +840,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         this._syncSignalingStateFromDescriptions();
         this._flushPendingRemoteCandidatesForNative();
       }
-      // Signaling can use the validated input or the candidate-free snapshot
-      // exposed by signalingstatechange before gathering refreshes the SDP.
-      if (normalized) registerLocalDescriptionForPairing(this, normalized);
-      registerLocalDescriptionForPairing(this);
+      registerAppliedLocalDescription(this, normalized ?? null);
       this._clearNegotiationNeededIfDataMLineIsPresent();
       this._refreshIceRole();
       // The native callback can arrive after the next signaling operation starts.

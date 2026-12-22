@@ -9,6 +9,24 @@ import {
   localDescriptionOwners,
 } from "./pairing";
 
+// Gathering can produce more snapshots than the registry can hold. Keep
+// the two forms applications can signal before any candidates arrive.
+const appliedKeys = new WeakMap<RTCPeerConnection, Set<string>>();
+
+export function registerAppliedLocalDescription(
+  pc: RTCPeerConnection,
+  input: SessionDescriptionType | null,
+) {
+  const keys = new Set<string>();
+  appliedKeys.set(pc, keys);
+  for (const description of [input, pc._localDescription]) {
+    const key = descriptionPairingKey(description);
+    if (!key || keys.has(key)) continue;
+    keys.add(key);
+    registerLocalDescriptionForPairing(pc, description);
+  }
+}
+
 export function registerLocalDescriptionForPairing(
   pc: RTCPeerConnection,
   description = pc._localDescription,
@@ -26,6 +44,7 @@ export function registerLocalDescriptionForPairing(
   // bound the registry for long-lived peers that renegotiate repeatedly.
   for (const oldKey of pc._localDescriptionPairingKeys) {
     if (pc._localDescriptionPairingKeys.size <= MAX_LOCAL_DESCRIPTION_PAIRING_KEYS) break;
+    if (appliedKeys.get(pc)?.has(oldKey)) continue;
     pc._localDescriptionPairingKeys.delete(oldKey);
     if (localDescriptionOwners.get(oldKey)?.deref() === pc) localDescriptionOwners.delete(oldKey);
   }
@@ -35,6 +54,7 @@ export function unregisterLocalDescriptionsForPairing(
   pc: RTCPeerConnection,
   { keepPeer = false } = {},
 ) {
+  appliedKeys.delete(pc);
   localDescriptionOwnerFinalizer.unregister(pc);
   for (const key of pc._localDescriptionPairingKeys) {
     const owner = localDescriptionOwners.get(key)?.deref();
