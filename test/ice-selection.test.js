@@ -88,7 +88,7 @@ test("late ICE listeners do not replay earlier transitions", async (t) => {
   }
 });
 test("remote peer reflexive address stays private after an unrelated candidate", async (t) => {
-  const { a } = await connect(t, true, "asymmetric");
+  const { a, b } = await connect(t, true, "asymmetric");
   const before = await a("ice");
   await a("trickle", [
     { sdpMid: "0", candidate: "candidate:42 1 UDP 2113937151 127.0.0.1 9 typ host" },
@@ -103,4 +103,10 @@ test("remote peer reflexive address stays private after an unrelated candidate",
     assert.equal(entry.remoteRelatedPort, 9);
     assert.ok(!entry.remoteList.includes("prflx"));
   }
+  await a("trickle", await b("candidates"));
+  const signaled = await a("ice");
+  assert.equal(signaled.signaled, true);
+  assert.equal(signaled.remoteMatches, true);
+  assert.equal(signaled.matchesSelection, true);
+  assert.equal(signaled.remotePort, before.remotePort);
 });

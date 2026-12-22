@@ -1353,7 +1353,24 @@ test("connected data-channel ICE transports expose candidate pairs", async (t) =
   const local = offerer.createDataChannel("ice-transport");
   const remotePromise = waitFor(answerer, "datachannel");
 
-  await exchangeOfferAnswer(offerer, answerer);
+  // An early check can select a peer-reflexive address. Assert visibility
+  // only after both peers have explicitly signaled their candidates.
+  async function signal(source, target) {
+    const candidates = [];
+    source.onicecandidate = ({ candidate }) => {
+      if (candidate) candidates.push(candidate.toJSON());
+    };
+    await source.setLocalDescription();
+    while (source.iceGatheringState !== "complete")
+      await waitFor(source, "icegatheringstatechange");
+    const description = source.localDescription.toJSON();
+    description.sdp = description.sdp.replace(/^a=(?:candidate:.*|end-of-candidates)\r?\n/gm, "");
+    await target.setRemoteDescription(description);
+    assert.ok(candidates.some(({ candidate }) => candidate));
+    for (const candidate of candidates) await target.addIceCandidate(candidate);
+  }
+  await signal(offerer, answerer);
+  await signal(answerer, offerer);
   const remote = (await remotePromise).channel;
   await waitForOpen(local);
   await waitForOpen(remote);
