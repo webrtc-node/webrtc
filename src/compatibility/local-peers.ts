@@ -25,6 +25,15 @@ export function registerAppliedLocalDescription(
     keys.add(key);
     registerLocalDescriptionForPairing(pc, description);
   }
+
+  // The caller can apply the answer before the callee does. Complete only
+  // the reciprocal link for that exact answer, without applying any SDP.
+  const caller = pc._pairedPeer;
+  if (!caller || caller._closed || caller._pairedPeer || pc._localDescription?.type !== "answer")
+    return;
+  const remoteKey = descriptionPairingKey(caller._remoteDescription);
+  if (remoteKey && keys.has(remoteKey))
+    pairWithRemoteDescription(caller, caller._remoteDescription);
 }
 
 export function registerLocalDescriptionForPairing(

@@ -50,3 +50,24 @@ test("generated and serialized candidates use the same operations chain", {
   await Promise.all([apply, b.addIceCandidate(candidate)]);
   assert.equal(b.signalingState, "have-remote-offer");
 });
+
+test("a remote-first answer links local channels only after both descriptions are applied", async (t) => {
+  const caller = new RTCPeerConnection();
+  const callee = new RTCPeerConnection();
+  t.after(() => {
+    caller.close();
+    callee.close();
+  });
+  const options = { negotiated: true, id: 0 };
+  const sender = caller.createDataChannel("sender", options);
+  const receiver = callee.createDataChannel("receiver", options);
+  await caller.setLocalDescription();
+  await callee.setRemoteDescription(caller.localDescription.toJSON());
+  const answer = await callee.createAnswer();
+  await caller.setRemoteDescription({ ...answer });
+  assert.equal(callee.localDescription, null);
+  assert.equal(sender._pairedChannel, null);
+  await callee.setLocalDescription(answer);
+  assert.ok(sender._pairedChannel === receiver);
+  assert.ok(receiver._pairedChannel === sender);
+});
