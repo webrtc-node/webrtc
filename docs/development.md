@@ -38,7 +38,7 @@ Node tests separately exercise payload conversion and real transport delivery.
 ### Native dependency pins
 
 CMake and `wpt-manifest.json` pin the same repository and full commit.
-The [libdatachannel build](https://github.com/webrtc-node/libdatachannel/commit/04cb44035381344fa80fc7a85214baa75f4f2bb7)
+The [libdatachannel build](https://github.com/webrtc-node/libdatachannel/commit/c1f4e7ee09a92c656f8e40500af640e06adea696)
 starts at [v0.25.0](https://github.com/paullouisageneau/libdatachannel/releases/tag/v0.25.0).
 Its `deps/libjuice` submodule starts at [v1.7.6](https://github.com/paullouisageneau/libjuice/releases/tag/v1.7.6).
 The only changes on top of those releases are listed below.
@@ -51,6 +51,11 @@ The only changes on top of those releases are listed below.
 | libdatachannel | [bb5ef745](https://github.com/webrtc-node/libdatachannel/commit/bb5ef74529b8625d4437b14d99f5a28866986416) from [#1689](https://github.com/paullouisageneau/libdatachannel/pull/1689)                                                                                         | The release serializes receive queue flushes and passes the message ordering test.                                                               |
 | libjuice       | [b3b7e53](https://github.com/webrtc-node/libjuice/commit/b3b7e531be22295d212018e972b38b3164aecbf3) and [2b70fb6](https://github.com/webrtc-node/libjuice/commit/2b70fb6d16ae6430226478bd6f8de0fbfa5dec61) from [#393](https://github.com/paullouisageneau/libjuice/pull/393) | A release prevents Darwin dual-stack binds on occupied IPv4 ports and passes the collision test.                                                 |
 | libdatachannel | [cfc399a7](https://github.com/webrtc-node/libdatachannel/commit/cfc399a7ad899c91b6a4049218d28996b3fa318e) selects the patched libjuice repository and gitlink.                                                                                                               | Switch the submodule back to upstream as soon as a verified libjuice release includes the fix. Remove this override when libdatachannel pins it. |
+
+The current ICE changes also include the following patches.
+
+- [libjuice changes](https://github.com/webrtc-node/libjuice/compare/2b70fb6d16ae6430226478bd6f8de0fbfa5dec61...1f145e713022ac66fa933b1f26bc309af4e24817) include Jasmin Sehic's [relay policy patch](https://github.com/paullouisageneau/libjuice/pull/363) at `356ee79`. The remaining commits handle server updates before gathering, checklist pacing, early checks and selected pair notifications. Retire each change when a release provides equivalent behavior and passes relay, TURN, nomination and candidate exchange tests.
+- [libdatachannel changes](https://github.com/webrtc-node/libdatachannel/compare/04cb44035381344fa80fc7a85214baa75f4f2bb7...c1f4e7ee09a92c656f8e40500af640e06adea696) carry the libjuice pin, configuration updates, candidate metadata, selection snapshots and initial answer handling. Retire these overrides when upstream exposes equivalent transport events and configuration controls, passes full SDP and trickle tests and pins a suitable libjuice release.
 
 During a dependency update, fast-forward the fork's default branch from upstream
 and fetch the release tags. In each fork, run
