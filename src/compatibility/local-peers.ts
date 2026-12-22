@@ -74,25 +74,8 @@ export function pairWithRemoteDescription(
     return;
   }
   pc._pairedPeer = peer;
-  if (pc._explicitIceCandidateExchange || peer._explicitIceCandidateExchange) {
-    pc._explicitIceCandidateExchange = true;
-    peer._explicitIceCandidateExchange = true;
-  }
-  if (pc._sameProcessIceCandidateExchange || peer._sameProcessIceCandidateExchange) {
-    pc._sameProcessIceCandidateExchange = true;
-    peer._sameProcessIceCandidateExchange = true;
-  }
   pc._pairExistingDataChannels();
   peer._pairExistingDataChannels();
-}
-
-export function markExplicitIceCandidateExchange(pc: RTCPeerConnection) {
-  pc._explicitIceCandidateExchange = true;
-  pc._updateSctpTransport();
-  if (pc._pairedPeer && !pc._pairedPeer._explicitIceCandidateExchange) {
-    pc._pairedPeer._explicitIceCandidateExchange = true;
-    pc._pairedPeer._scheduleSctpTransportUpdate();
-  }
 }
 
 export function pairExistingDataChannels(pc: RTCPeerConnection) {
@@ -116,17 +99,6 @@ export function pairDataChannelById(
       return;
     }
   }
-}
-
-export function handleRemotePeerClosed(pc: RTCPeerConnection) {
-  if (pc._closed) return;
-  pc._connectionState = "disconnected";
-  pc._iceConnectionState = "disconnected";
-  pc._updateSctpTransport();
-  pc._iceTransport()?._forceState("disconnected");
-  pc._dispatchIceConnectionStateChange();
-  pc._dispatchConnectionStateChange();
-  pc._closeChannelsOnPeerFailure({ includeDisconnected: true });
 }
 
 export function markPairedDeliveryReceived(

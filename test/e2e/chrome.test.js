@@ -54,11 +54,48 @@ async function closeChannelGracefully(page, channel) {
   });
 }
 
-test("closing the receiving channel stops a Chrome burst with full SDP and trickle", async () => {
+test("ICE policy updates and receive-side close match Chrome", async () => {
   await withPage(async (page) => {
+    const pc = new RTCPeerConnection();
+    try {
+      pc.createDataChannel("policy");
+      await pc.createOffer();
+      pc.setConfiguration({ iceTransportPolicy: "relay", iceServers: [] });
+      const gathered = [];
+      pc.onicecandidate = ({ candidate }) => {
+        if (candidate?.candidate) gathered.push(candidate.type);
+      };
+      const description = await gatherLocalDescription(pc);
+      assert.deepEqual(gathered, []);
+      assert.doesNotMatch(description.sdp, /^a=candidate:/m);
+      const browser = await page.evaluate(async () => {
+        const peer = new RTCPeerConnection();
+        try {
+          peer.createDataChannel("policy");
+          await peer.createOffer();
+          peer.setConfiguration({ iceTransportPolicy: "relay", iceServers: [] });
+          const done = new Promise(
+            (resolve) =>
+              (peer.onicecandidate = ({ candidate }) => {
+                if (candidate === null) resolve();
+              }),
+          );
+          await peer.setLocalDescription();
+          await done;
+          return /^a=candidate:/m.test(peer.localDescription.sdp);
+        } finally {
+          peer.close();
+        }
+      });
+      assert.equal(browser, false);
+    } finally {
+      pc.close();
+    }
     for (const connect of [connectNodeOfferer, connectChromeOffererTrickle]) {
       const { peerConnection, channel } = await connect(page);
       try {
+        const ice = peerConnection.sctp.transport.iceTransport;
+        assert.ok(ice.getSelectedCandidatePair());
         const messages = [];
         const closed = waitFor(channel, "close");
         channel.onmessage = ({ data }) => {

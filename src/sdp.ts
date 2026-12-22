@@ -198,8 +198,6 @@ export class RTCIceCandidate implements CandidateInitLike, ParsedCandidate {
   tcpType: string | null;
   relatedAddress: string | null;
   relatedPort: number | null;
-  // Marks candidates this process gathered; set with defineProperty.
-  declare _webrtcNodeLocalCandidate?: boolean;
 
   constructor(init: unknown = {}) {
     if (init == null || typeof init !== "object")
@@ -607,43 +605,5 @@ export function sameCandidate(left: CandidateInitLike, right: CandidateInitLike)
     left.sdpMid === right.sdpMid &&
     left.sdpMLineIndex === right.sdpMLineIndex &&
     left.usernameFragment === right.usernameFragment
-  );
-}
-
-type CandidateEndpoint = Pick<ParsedCandidate, "component" | "protocol" | "address" | "port">;
-
-export function sameCandidateEndpoint(
-  left: ParsedCandidate | null | undefined,
-  right: CandidateEndpoint | null | undefined,
-): boolean {
-  if (!left || !right) return false;
-  return (
-    left.component === right.component &&
-    left.protocol === right.protocol &&
-    left.address === right.address &&
-    left.port === right.port &&
-    left.address !== null &&
-    left.port !== null
-  );
-}
-
-export function selectKnownCandidateByEndpoint<T extends ParsedCandidate>(
-  candidates: readonly T[],
-  selectedCandidate: T,
-  resolved: { address?: string; port?: number; protocol?: string },
-): T {
-  // A selected pair is a transport observation. Its SDP serialization may
-  // lack optional metadata needed by the public candidate constructor.
-  const endpoint: CandidateEndpoint =
-    resolved.address && resolved.port != null && resolved.protocol
-      ? {
-          component: "rtp",
-          address: resolved.address,
-          port: resolved.port,
-          protocol: resolved.protocol,
-        }
-      : selectedCandidate;
-  return (
-    candidates.find((candidate) => sameCandidateEndpoint(candidate, endpoint)) || selectedCandidate
   );
 }

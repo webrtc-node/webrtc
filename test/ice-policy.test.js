@@ -1,0 +1,74 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { RTCPeerConnection } = require("..");
+const { answerer } = require("./fixtures/transport-parity");
+
+const { waitFor } = require("./fixtures/remote-datachannel");
+
+async function gather(pc) {
+  const types = [];
+  pc.onicecandidate = ({ candidate }) => {
+    if (candidate?.candidate) types.push(candidate.type);
+  };
+  await pc.setLocalDescription();
+  while (pc.iceGatheringState !== "complete") await waitFor(pc, "icegatheringstatechange");
+  return types;
+}
+
+for (const phase of ["constructor", "channel", "offer", "remote offer"]) {
+  test(`relay policy at gathering after ${phase}`, { timeout: 15000 }, async (t) => {
+    const relay = { iceTransportPolicy: "relay", iceServers: [] };
+    const pc = new RTCPeerConnection(phase === "constructor" ? relay : {});
+    t.after(() => pc.close());
+    pc.createDataChannel("policy", { negotiated: true, id: 2 });
+    if (phase === "offer") await pc.createOffer();
+    if (phase === "remote offer") {
+      const remote = answerer(t, true);
+      await remote("start", { offerer: true, negotiated: true });
+      await pc.setRemoteDescription(await remote("description", { delayed: false }));
+    }
+    if (phase !== "constructor") pc.setConfiguration(relay);
+    const types = await gather(pc);
+    assert.deepEqual(types, []);
+    assert.equal(/^a=candidate:/m.test(pc.localDescription.sdp), false);
+    assert.equal(/^a=candidate:/m.test(pc._native.localDescription().sdp), false);
+    assert.equal(pc._native.selectedCandidatePair(), null);
+  });
+}
+
+test("returning to all before gathering permits direct ICE", { timeout: 15000 }, async (t) => {
+  const pc = new RTCPeerConnection({ iceTransportPolicy: "relay" });
+  t.after(() => pc.close());
+  pc.createDataChannel("all");
+  await pc.createOffer();
+  pc.setConfiguration({ iceTransportPolicy: "all" });
+  const types = await gather(pc);
+  assert.ok(types.includes("host"));
+  assert.equal(/^a=candidate:.* typ host/m.test(pc.localDescription.sdp), true);
+});
+
+for (const trickle of [true, false]) {
+  test(`relay-only answerer rejects direct checks from an independent process, trickle=${trickle}`, {
+    timeout: 15000,
+  }, async (t) => {
+    const pc = new RTCPeerConnection();
+    t.after(() => pc.close());
+    const channel = pc.createDataChannel("relay", { negotiated: true, id: 2 });
+    const direct = answerer(t, true);
+    await direct("start", { offerer: true, negotiated: true });
+    await pc.setRemoteDescription(await direct("description", { delayed: trickle }));
+    pc.setConfiguration({ iceTransportPolicy: "relay", iceServers: [] });
+    assert.deepEqual(await gather(pc), []);
+    await direct("remote", pc.localDescription.toJSON());
+    if (trickle)
+      for (const candidate of await direct("candidates")) await pc.addIceCandidate(candidate);
+    assert.ok(pc.sctp.transport.iceTransport.getRemoteCandidates().length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 750));
+    assert.equal(pc.sctp.transport.iceTransport.getSelectedCandidatePair(), null);
+    assert.equal(pc._native.selectedCandidatePair(), null);
+    assert.equal(channel.readyState, "connecting");
+    assert.equal(await direct("probe"), "InvalidStateError");
+  });
+}

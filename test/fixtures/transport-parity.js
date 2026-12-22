@@ -15,6 +15,39 @@ function endpoint() {
   const events = [];
   const candidates = [];
   const messages = [];
+  const changes = [];
+  const selections = [];
+  let observedIce;
+  function observeIce() {
+    const ice = peer.sctp?.transport.iceTransport;
+    if (!ice || observedIce === ice) return;
+    observedIce = ice;
+    const record = (type) =>
+      changes.push([
+        type,
+        ice.state,
+        peer.iceConnectionState,
+        Boolean(ice.getSelectedCandidatePair()),
+        peer.connectionState,
+      ]);
+    ice.onselectedcandidatepairchange = () => {
+      const pair = ice.getSelectedCandidatePair();
+      const key =
+        pair &&
+        [pair.local, pair.remote].map((c) => [
+          c.type,
+          c.protocol,
+          c.address,
+          c.port,
+          c.usernameFragment,
+        ]);
+      selections.push(createHash("sha256").update(JSON.stringify(key)).digest("hex"));
+      record("pair");
+    };
+    ice.onstatechange = () => record("transport");
+    peer.oniceconnectionstatechange = () => record("ice");
+    peer.onconnectionstatechange = () => record("peer");
+  }
 
   function observe(dc) {
     channel = dc;
@@ -58,6 +91,7 @@ function endpoint() {
           iceTransportPolicy: data.relay ? "relay" : "all",
         });
         peer.onsignalingstatechange = () => {
+          if (data.observeIce) observeIce();
           if (peer.localDescription) initial ??= peer.localDescription.toJSON();
         };
         peer.onicecandidate = ({ candidate }) => {
@@ -114,6 +148,56 @@ function endpoint() {
           remote: ice.getRemoteCandidates().map((c) => hash(c.candidate)),
           pair: pair && [hash(pair.local.candidate), hash(pair.remote.candidate)],
           certificates: dtls.getRemoteCertificates().map((cert) => hash(new Uint8Array(cert))),
+        };
+      }
+      case "observeIce":
+        observeIce();
+        return;
+      case "checked":
+        await until(() => peer._native.selectedCandidatePair() != null);
+        return;
+      case "ice": {
+        const ice = peer.sctp?.transport.iceTransport;
+        const pair = ice?.getSelectedCandidatePair();
+        const remote = pair?.remote;
+        const selected = peer._native?.selectedCandidatePair();
+        const signaled = ice
+          ?.getRemoteCandidates()
+          .some((c) => c.address === selected?.remote.address);
+        return {
+          state: peer.iceConnectionState,
+          changes,
+          selections,
+          native: Boolean(selected),
+          matchesSelection:
+            selected &&
+            pair &&
+            pair.local.port === selected.local.port &&
+            pair.local.address === selected.local.address &&
+            remote.port === selected.remote.port &&
+            (selected.remote.peerReflexive
+              ? remote.type === "prflx" &&
+                remote.candidate === "" &&
+                remote.address === (signaled ? selected.remote.address : null)
+              : remote.type === "host" && remote.address === selected.remote.address),
+          localType: pair?.local.type,
+          remoteType: remote?.type,
+          redacted:
+            remote?.address === null &&
+            remote?.candidate === "" &&
+            remote?.toJSON().candidate === "",
+          remotePort: remote?.port,
+          remoteRelatedPort: remote?.relatedPort,
+          remoteRelatedAddressHidden: remote?.relatedAddress === null,
+          publicKind: remote?.type,
+          nativeKind: selected?.remote.peerReflexive ? "prflx" : "host",
+          signaled,
+          localMatches:
+            pair?.local.address === selected?.local.address &&
+            pair?.local.port === selected?.local.port,
+          remoteMatches: remote?.address === selected?.remote.address,
+          remotePortMatches: remote?.port === selected?.remote.port,
+          remoteList: ice?.getRemoteCandidates().map((candidate) => candidate.type),
         };
       }
       case "restart":

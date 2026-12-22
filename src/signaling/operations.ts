@@ -33,9 +33,8 @@ function finishPendingOperation(pc: RTCPeerConnection) {
     if (pc._pairedPeer && !pc._pairedPeer._closed) {
       pc._pairedPeer._scheduleSctpTransportUpdate();
     }
-    pc._flushPendingRemoteCandidatesForNative();
-    pc._pairedPeer?._flushPendingRemoteCandidatesForNative();
     pc._scheduleDeferredIceEventFlush();
+    pc._scheduleIceCompletion();
     const callbacks = pc._operationIdleCallbacks.splice(0);
     for (const callback of callbacks) setImmediate(callback);
   }

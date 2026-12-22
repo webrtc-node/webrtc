@@ -118,19 +118,6 @@ rtc::LocalDescriptionInit ParseLocalDescriptionInit(const Napi::Value &value) {
 	return init;
 }
 
-Napi::Object CandidateToObject(Napi::Env env, const rtc::Candidate &candidate) {
-	Napi::Object object = Napi::Object::New(env);
-	object.Set("candidate", candidate.candidate());
-	object.Set("sdpMid", candidate.mid());
-	if (auto address = candidate.address())
-		object.Set("address", *address);
-	if (auto port = candidate.port())
-		object.Set("port", *port);
-	if (candidate.transportType() == rtc::Candidate::TransportType::Udp)
-		object.Set("protocol", "udp");
-	return object;
-}
-
 void AppendIceServer(rtc::Configuration &config, const Napi::Object &server,
                      const Napi::Value &urlValue) {
 	if (!urlValue.IsString())
@@ -422,7 +409,21 @@ private:
 			}
 		});
 
+		peerConnection->onIceUpdate([weak](rtc::PeerConnection::IceUpdate update) {
+			if (auto self = weak.lock()) {
+				NativeEvent event;
+				event.target = "peerconnection";
+				event.type = "iceconnectionstatechange";
+				event.state = ToString(update.state);
+				event.ice = std::make_shared<const rtc::PeerConnection::IceUpdate>(std::move(update));
+				self->Emit(std::move(event));
+			}
+		});
+
 		peerConnection->onIceStateChange([weak](rtc::PeerConnection::IceState state) {
+			// Closing the peer bypasses the ICE agent's checklist callback.
+			if (state != rtc::PeerConnection::IceState::Closed)
+				return;
 			if (auto self = weak.lock()) {
 				NativeEvent event;
 				event.target = "peerconnection";
@@ -509,6 +510,7 @@ public:
 		        InstanceMethod("setRemoteDescription", &NativePeerConnection::SetRemoteDescription),
 		        InstanceMethod("addRemoteCandidate", &NativePeerConnection::AddRemoteCandidate),
 		        InstanceMethod("gatherLocalCandidates", &NativePeerConnection::GatherLocalCandidates),
+		        InstanceMethod("setIceConfiguration", &NativePeerConnection::SetIceConfiguration),
 		        InstanceMethod("localDescription", &NativePeerConnection::LocalDescription),
 		        InstanceMethod("remoteDescription", &NativePeerConnection::RemoteDescription),
 		        InstanceMethod("remoteFingerprint", &NativePeerConnection::RemoteFingerprint),
@@ -644,6 +646,18 @@ private:
 				mid = object.Get("sdpMid").ToString().Utf8Value();
 			RequirePeer(info.Env())->addRemoteCandidate(rtc::Candidate(candidate, mid));
 			return env.Undefined();
+		} catch (const std::exception &e) {
+			Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
+			return env.Undefined();
+		}
+	}
+
+	Napi::Value SetIceConfiguration(const Napi::CallbackInfo &info) {
+		Napi::Env env = info.Env();
+		try {
+			auto config = ParseConfiguration(info);
+			return Napi::Boolean::New(env, RequirePeer(env)->setIceConfiguration(
+			    config.iceTransportPolicy, std::move(config.iceServers)));
 		} catch (const std::exception &e) {
 			Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
 			return env.Undefined();

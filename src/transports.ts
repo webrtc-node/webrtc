@@ -2,13 +2,9 @@ import { certificatePemToArrayBuffer, getCertificateMaterial } from "./certifica
 import { INITIAL_SCTP_MAX_MESSAGE_SIZE, LIBDATACHANNEL_SCTP_MAX_CHANNELS } from "./constants";
 import { kInternalConstruct } from "./errors";
 import { makeEvent, SimpleEventTarget } from "./events";
+import type { NativeCandidatePair } from "./native/binding";
 import type { RTCPeerConnection } from "./peer-connection";
-import {
-  firstIceParameters,
-  RTCIceCandidate,
-  RTCIceCandidatePair,
-  selectKnownCandidateByEndpoint,
-} from "./sdp";
+import { firstIceParameters, RTCIceCandidate, RTCIceCandidatePair } from "./sdp";
 import type {
   RTCDtlsTransportState,
   RTCIceComponent,
@@ -38,10 +34,13 @@ function watchTransportEvents(
 
 export class RTCIceTransport extends SimpleEventTarget {
   _pc: RTCPeerConnection;
-  _stateOverride: RTCIceTransportState | null;
-  _connectionSequenceRequested: boolean;
-  _connectionSequenceStarted: boolean;
-  _connectionSequenceReplaying: boolean;
+  #selection: {
+    pair: NativeCandidatePair;
+    localUfrag: string;
+    remoteUfrag: string;
+    key: string;
+  } | null = null;
+  #signaled = new Map<string, Set<string>>();
   onstatechange: EventHandler;
   ongatheringstatechange: EventHandler;
   onselectedcandidatepairchange: EventHandler;
@@ -50,10 +49,6 @@ export class RTCIceTransport extends SimpleEventTarget {
     if (token !== kInternalConstruct) throw new TypeError("Illegal constructor");
     super();
     this._pc = peerConnection;
-    this._stateOverride = null;
-    this._connectionSequenceRequested = false;
-    this._connectionSequenceStarted = false;
-    this._connectionSequenceReplaying = false;
     this.onstatechange = null;
     this.ongatheringstatechange = null;
     this.onselectedcandidatepairchange = null;
@@ -74,7 +69,7 @@ export class RTCIceTransport extends SimpleEventTarget {
 
   get state(): RTCIceTransportState {
     if (this._pc._closed) return "closed";
-    return this._stateOverride || this._pc.iceConnectionState;
+    return this._pc.iceConnectionState;
   }
 
   get gatheringState(): RTCIceGatheringState {
@@ -95,48 +90,77 @@ export class RTCIceTransport extends SimpleEventTarget {
   }
 
   getRemoteCandidates(): RTCIceCandidate[] {
-    return this._pc._remoteIceCandidates.map(
-      (candidate) => new RTCIceCandidate(candidate.toJSON()),
-    );
+    return this._pc._remoteIceCandidates
+      .map((candidate) => new RTCIceCandidate(candidate.toJSON()))
+      .filter((c) => c.type !== "prflx");
   }
 
   getSelectedCandidatePair(): RTCIceCandidatePair | null {
-    if (!["connected", "completed"].includes(this.state)) return null;
-    const localCandidates = this.getLocalCandidates();
-    const remoteCandidates = this.getRemoteCandidates();
-    const hasExplicitlyNegotiatedPeerTransport = Boolean(
-      this._pc._hasExplicitlyNegotiatedDataTransport() &&
-        this._pc._pairedPeer?._hasExplicitlyNegotiatedDataTransport(),
-    );
-    const hasJsVisibleRemoteCandidate =
-      remoteCandidates.length > 0 ||
-      this._pc._sameProcessIceCandidateExchange ||
-      this._pc._explicitIceCandidateExchange ||
-      hasExplicitlyNegotiatedPeerTransport;
-    if (!hasJsVisibleRemoteCandidate) return null;
-    const nativePair = this._pc._native?.selectedCandidatePair();
-    if (nativePair?.local && nativePair?.remote) {
-      const nativeLocal = new RTCIceCandidate(nativePair.local);
-      const nativeRemote = new RTCIceCandidate(nativePair.remote);
-      return new RTCIceCandidatePair(
-        kInternalConstruct,
-        selectKnownCandidateByEndpoint(localCandidates, nativeLocal, nativePair.local),
-        selectKnownCandidateByEndpoint(remoteCandidates, nativeRemote, nativePair.remote),
-      );
+    if (this.state === "new" || this.state === "closed" || !this.#selection) return null;
+    const { pair, localUfrag, remoteUfrag } = this.#selection;
+    const local = new RTCIceCandidate({ ...pair.local, usernameFragment: localUfrag });
+    const remote = new RTCIceCandidate({ ...pair.remote, usernameFragment: remoteUfrag });
+    for (const [candidate, native] of [
+      [local, pair.local],
+      [remote, pair.remote],
+    ] as const) {
+      candidate.protocol = native.protocol ?? candidate.protocol;
+      candidate.foundation = native.foundation ?? candidate.foundation;
+      if (native.component === 1 || native.component === 2)
+        candidate.component = native.component === 1 ? "rtp" : "rtcp";
+      candidate.address = native.address ?? candidate.address;
+      candidate.port = native.port ?? candidate.port;
+      candidate.priority = native.priority ?? candidate.priority;
     }
-    const pairedPeer = this._pc._pairedPeer;
-    const pairedLocalCandidates =
-      pairedPeer?._localIceCandidates?.map(
-        (candidate) => new RTCIceCandidate(candidate.toJSON()),
-      ) || [];
-    const pairedRemoteCandidates =
-      pairedPeer?._remoteIceCandidates?.map(
-        (candidate) => new RTCIceCandidate(candidate.toJSON()),
-      ) || [];
-    const local = localCandidates[0] || pairedRemoteCandidates[0] || null;
-    const remote = remoteCandidates[0] || pairedLocalCandidates[0] || null;
-    if (!local || !remote) return null;
+    if (pair.remote.peerReflexive || remote.type === "prflx") {
+      remote.candidate = "";
+      remote.type = "prflx";
+      remote.relatedAddress = null;
+      if (!(remote.address && this.#signaled.get(remoteUfrag)?.has(remote.address)))
+        remote.address = null;
+    }
     return new RTCIceCandidatePair(kInternalConstruct, local, remote);
+  }
+
+  _rememberSignaledAddress(candidate: RTCIceCandidate) {
+    const generation = candidate.usernameFragment ?? this.getRemoteParameters()?.usernameFragment;
+    if (!generation || !candidate.address) return;
+    let addresses = this.#signaled.get(generation);
+    if (!addresses) this.#signaled.set(generation, (addresses = new Set()));
+    addresses.add(candidate.address);
+  }
+
+  _retainRemoteGeneration() {
+    const generations = [
+      this.getRemoteParameters()?.usernameFragment,
+      firstIceParameters(this._pc.currentRemoteDescription)?.usernameFragment,
+    ];
+    for (const key of this.#signaled.keys())
+      if (!generations.includes(key)) this.#signaled.delete(key);
+  }
+
+  _select(pair: NativeCandidatePair | null, localUfrag = "", remoteUfrag = "") {
+    const key =
+      pair &&
+      JSON.stringify([
+        localUfrag,
+        remoteUfrag,
+        pair.local.sdpMid,
+        pair.local.candidate,
+        pair.remote.sdpMid,
+        pair.remote.candidate,
+      ]);
+    if ((this.#selection?.key ?? null) === key) return false;
+    this.#selection =
+      pair && key
+        ? {
+            pair: { local: { ...pair.local }, remote: { ...pair.remote } },
+            localUfrag,
+            remoteUfrag,
+            key,
+          }
+        : null;
+    return true;
   }
 
   getLocalParameters(): ReturnType<typeof firstIceParameters> {
@@ -147,56 +171,10 @@ export class RTCIceTransport extends SimpleEventTarget {
     return firstIceParameters(this._pc.remoteDescription);
   }
 
-  _eventListenerAdded(type: string): void {
-    if (type !== "statechange") return;
-    this._connectionSequenceRequested = true;
-    this._queueConnectedSequenceIfNeeded();
-  }
-
-  _handlePeerIceConnectionState(state: string): void {
-    // Only replay checking for listeners that missed the native transition.
-    if (state === "checking" && this._hasEventConsumer("statechange")) {
-      this._connectionSequenceStarted = true;
-    }
-    if (this._connectionSequenceReplaying && (state === "connected" || state === "completed")) {
-      return;
-    }
-    if ((state === "connected" || state === "completed") && this._queueConnectedSequenceIfNeeded())
-      return;
-
-    this._stateOverride = null;
-    this.dispatchEvent(makeEvent("statechange"));
-  }
-
-  _queueConnectedSequenceIfNeeded(): boolean {
-    if (
-      !this._connectionSequenceRequested ||
-      this._connectionSequenceStarted ||
-      !this._pc._hasNegotiatedDataTransport() ||
-      !["connected", "completed"].includes(this._pc.iceConnectionState)
-    ) {
-      return false;
-    }
-    this._connectionSequenceStarted = true;
-    this._connectionSequenceReplaying = true;
-    setTimeout(() => {
-      if (this._pc._closed || this._stateOverride === "disconnected") return;
-      this._stateOverride = "checking";
-      this.dispatchEvent(makeEvent("statechange"));
-      this._stateOverride = "connected";
-      setTimeout(() => {
-        if (this._pc._closed || this._stateOverride !== "connected") return;
-        this.dispatchEvent(makeEvent("statechange"));
-        this._connectionSequenceReplaying = false;
-      }, 0);
-    }, 0);
-    return true;
-  }
-
-  _forceState(state: RTCIceTransportState, { dispatch = true }: { dispatch?: boolean } = {}): void {
-    this._connectionSequenceStarted = true;
-    this._stateOverride = state;
-    if (dispatch) this.dispatchEvent(makeEvent("statechange"));
+  _dispatchChanges(pairChanged: boolean, stateChanged: boolean) {
+    if (pairChanged && !this._pc._closed)
+      this.dispatchEvent(makeEvent("selectedcandidatepairchange"));
+    if (stateChanged && !this._pc._closed) this.dispatchEvent(makeEvent("statechange"));
   }
 }
 

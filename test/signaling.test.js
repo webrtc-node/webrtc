@@ -74,6 +74,8 @@ test("pipelined offer, answer, and description operations negotiate a usable dat
   const local = offerer.createDataChannel("pipeline");
   const incoming = waitFor(answerer, "datachannel");
   await Promise.all([offerer.createOffer(), offerer.setLocalDescription({ type: "offer" })]);
+  while (offerer.iceGatheringState !== "complete")
+    await waitFor(offerer, "icegatheringstatechange");
   const order = [];
   const record = (name, promise) =>
     promise.then((value) => {
@@ -331,7 +333,10 @@ test("same-process ICE candidates respect operation order and drain without dead
   const order = [];
   const record = (name, promise) => promise.then(() => order.push(name));
   await Promise.all([
-    record("early", answerer.addIceCandidate(candidate)),
+    record(
+      "early",
+      assert.rejects(answerer.addIceCandidate(candidate), { name: "InvalidStateError" }),
+    ),
     record("remote", answerer.setRemoteDescription(offerer.localDescription)),
     record("local", answerer.setLocalDescription()),
     record("late", answerer.addIceCandidate(candidate)),
@@ -427,15 +432,15 @@ test("queued and buffered ICE candidates snapshot mutable candidate objects", as
   await localOfferer.setLocalDescription();
   const { candidate: localCandidate } = await gathered;
   const expected = localCandidate.candidate;
-  const buffered = localAnswerer.addIceCandidate(localCandidate);
-  localCandidate.candidate = "invalid";
-  await buffered;
   const withoutCandidates = localOfferer.localDescription.toJSON();
   withoutCandidates.sdp = withoutCandidates.sdp.replace(
     /^a=(?:candidate:.*|end-of-candidates)\r?\n/gm,
     "",
   );
-  await localAnswerer.setRemoteDescription(withoutCandidates);
+  const applying = localAnswerer.setRemoteDescription(withoutCandidates);
+  const buffered = localAnswerer.addIceCandidate(localCandidate);
+  localCandidate.candidate = "invalid";
+  await Promise.all([applying, buffered]);
   await localAnswerer.setLocalDescription();
   assert.ok(localAnswerer.remoteDescription.sdp.includes(expected));
   while (localAnswerer.iceGatheringState !== "complete")
