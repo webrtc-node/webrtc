@@ -18,6 +18,8 @@ namespace webrtc_node {
 // one per peer. Scheduling and joining belong to the owning Node environment
 // thread.
 class TeardownTasks {
+	friend struct TeardownTasksTestAccess;
+
 	static constexpr auto IDLE_TIMEOUT = std::chrono::seconds(2);
 
 	std::mutex mutex;

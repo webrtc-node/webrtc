@@ -20,6 +20,30 @@ using webrtc_node::PeerSendHandoff;
 using webrtc_node::TeardownTasks;
 using namespace std::chrono_literals;
 
+namespace webrtc_node {
+
+struct TeardownTasksTestAccess {
+	static void WaitUntilIdle(TeardownTasks &tasks) {
+		// Only the owner starts tasks, so the worker list is stable here. A
+		// completed task alone does not mean its worker has rejoined the pool.
+		const auto deadline = std::chrono::steady_clock::now() + 5s;
+		for (;;) {
+			{
+				std::lock_guard lock(tasks.mutex);
+				if (!tasks.exited.empty())
+					throw std::runtime_error("A teardown worker exited before reuse");
+				if (tasks.queue.empty() && tasks.idle == tasks.threads.size())
+					return;
+			}
+			if (std::chrono::steady_clock::now() >= deadline)
+				throw std::runtime_error("Teardown workers did not become idle");
+			std::this_thread::sleep_for(1ms);
+		}
+	}
+};
+
+} // namespace webrtc_node
+
 namespace {
 
 void Require(bool condition, const char *message) {
@@ -262,17 +286,11 @@ void SlowTeardownDoesNotDelayOthers() {
 }
 
 void SequentialTeardownsReuseAThread() {
-	TeardownTasks tasks;
 	std::thread::id first;
 	std::thread::id second;
-	std::promise<void> ran;
-	tasks.Start([&]() {
-		first = std::this_thread::get_id();
-		ran.set_value();
-	});
-	ran.get_future().wait();
-	// Let the worker return to its idle wait before the next close.
-	std::this_thread::sleep_for(50ms);
+	TeardownTasks tasks;
+	tasks.Start([&]() { first = std::this_thread::get_id(); });
+	webrtc_node::TeardownTasksTestAccess::WaitUntilIdle(tasks);
 	tasks.Start([&]() { second = std::this_thread::get_id(); });
 	tasks.Join();
 	Require(first == second, "An idle teardown worker was not reused");
@@ -302,19 +320,21 @@ void TeardownBurstRunsEveryTask() {
 // Back-to-back starts let busy workers take queued tasks before the woken idle
 // worker does. That must not stop later bursts from reusing idle workers.
 void RepeatedBurstsKeepReusingWorkers() {
-	TeardownTasks tasks;
 	std::mutex mutex;
 	std::set<std::thread::id> threads;
+	size_t ran = 0;
+	TeardownTasks tasks;
 	constexpr size_t burst = 50;
-	for (int round = 0; round < 10; ++round) {
+	for (size_t round = 0; round < 10; ++round) {
 		for (size_t i = 0; i < burst; ++i) {
 			tasks.Start([&]() {
 				std::lock_guard lock(mutex);
 				threads.insert(std::this_thread::get_id());
+				++ran;
 			});
 		}
-		// Shorter than the idle timeout, so no worker exits between rounds.
-		std::this_thread::sleep_for(30ms);
+		webrtc_node::TeardownTasksTestAccess::WaitUntilIdle(tasks);
+		Require(ran == (round + 1) * burst, "A teardown in a repeated burst did not run");
 	}
 	tasks.Join();
 	// One burst can need at most one thread per task; later bursts must reuse them.
