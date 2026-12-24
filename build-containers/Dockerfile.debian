@@ -19,6 +19,7 @@ RUN if [ "$DEBIAN_VERSION" = "bullseye" ]; then \
     ca-certificates \
     curl \
     git \
+    libssl-dev \
     ninja-build \
     perl \
     python3 && \
@@ -31,8 +32,9 @@ RUN if [ "$DEBIAN_VERSION" = "bullseye" ]; then \
 
 # Build a pinned, checksummed OpenSSL from source instead of using the distro
 # package: Debian bullseye only ships the end-of-life OpenSSL 1.1.1 series.
-# The static libraries land in /opt/openssl; OPENSSL_ROOT_DIR makes CMake's
-# find_package(OpenSSL) select them. Keep OPENSSL_VERSION in step with
+# The static libraries land in /opt/openssl. Release builds select them with
+# OPENSSL_ROOT_DIR; other source builds still use the distro's OpenSSL. Keep
+# OPENSSL_VERSION in step with
 # scripts/check-openssl-version.js and build-containers/Dockerfile.alpine.
 ARG OPENSSL_VERSION=3.5.10
 ARG OPENSSL_SHA256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
@@ -45,7 +47,5 @@ RUN cd /tmp && \
   make -j"$(nproc)" && \
   make install_sw && \
   cd /tmp && rm -rf "openssl-${OPENSSL_VERSION}" "openssl-${OPENSSL_VERSION}.tar.gz"
-
-ENV OPENSSL_ROOT_DIR=/opt/openssl
 
 WORKDIR /usr/app

@@ -60,6 +60,7 @@ jobs:
           docker run --rm \
             -v "$PWD:/usr/app" \
             -w /usr/app \
+            -e OPENSSL_ROOT_DIR=/opt/openssl \
             "${{ matrix.image }}" \
             sh -lc "npm ci --ignore-scripts && npm run build -- --CDWEBRTC_NODE_STATIC_OPENSSL=ON && npm run native:check && npm test && npm run api:check && npm run types:check && npm run prebuild:package -- --platform=linux --arch=${{ matrix.arch }} --libc=${{ matrix.libc }} && node -e \"const { RTCPeerConnection } = require('./'); const pc = new RTCPeerConnection(); pc.close();\" && npm exec -c \"node scripts/validate-prebuild-install.js\""
 
