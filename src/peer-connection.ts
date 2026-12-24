@@ -108,6 +108,7 @@ import {
   implicitRollbackLocalDescription,
   refreshCurrentOrPendingLocalDescription,
   restoreLocalTransportAfterRollback,
+  rollbackCandidateGathering,
   rollbackLocalDescription,
   rollbackRemoteDescription,
   setPendingLocalDescription,
@@ -234,6 +235,10 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _iceEventIdleCallbacks: Array<() => void>;
   _nativeCandidateGatheringScheduled: boolean;
   _candidateGatheringFailed: boolean;
+  // Native gathers once per peer. Its events are replayed for an offer or
+  // answer that follows the rollback of the initial offer.
+  _nativeGatheringEvents: NativePeerEvent[];
+  _candidateGatheringRolledBack: boolean;
   _operationQueue: Array<() => void>;
   _operationIdleCallbacks: Array<() => void>;
   _negotiationNeeded: boolean;
@@ -308,6 +313,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._lastCreatedAnswer = null;
     this._nativeCandidateGatheringScheduled = false;
     this._candidateGatheringFailed = false;
+    this._nativeGatheringEvents = [];
+    this._candidateGatheringRolledBack = false;
     this._iceRestartPending = false;
     this._nativeRemoteIceCredentials = null;
     this._pendingIceRestartCredentials = null;
@@ -561,6 +568,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
       if (iceRestartRequested && !this._nonstandardLocalIceCredentials) {
         this._iceRestartPending = true;
       }
+      this._discardIceRestartAfterRollback();
       let offer =
         this._prepareNonstandardLocalDescription("offer") || this._createNativeOffer().toJSON();
       const jsOnlyIceRestart = this._iceRestartPending && !this._canApplyNativeIceCredentials();
@@ -694,9 +702,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         restoreLocalTransportAfterRollback(this);
         this._syncStatesFromNative();
         this._signalingState = "stable";
-        if (rollingBackInitialOffer) {
-          this._iceGatheringState = "new";
-        }
+        if (rollingBackInitialOffer) rollbackCandidateGathering(this);
         this._refreshIceRole();
         this._updateSctpTransport();
         if (rollingBackInitialOffer && previousGatheringState !== "new") {
@@ -818,8 +824,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
         this._syncStatesFromNative();
         this._scheduleNativeCandidateGathering();
       } else {
+        this._discardIceRestartAfterRollback();
         const hadIceRestartRequest =
-          (this._iceRestartPending || jsOnlyIceRestartDescription) && type === "offer";
+          (this._iceRestartPending ||
+            (jsOnlyIceRestartDescription && !this._candidateGatheringRolledBack)) &&
+          type === "offer";
         const useJsOnlyIceRestart = hadIceRestartRequest && !this._canApplyNativeIceCredentials();
         if (useJsOnlyIceRestart) {
           const localDescription = new RTCSessionDescription(
@@ -1733,6 +1742,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _canApplyNativeIceCredentials() {
     return (
       this._iceGatheringState === "new" &&
+      !this._candidateGatheringRolledBack &&
       !hasDataMediaSection(this._localDescription) &&
       !hasDataMediaSection(this._currentLocalDescription) &&
       !hasDataMediaSection(this._pendingLocalDescription)
@@ -1801,6 +1811,12 @@ export class RTCPeerConnection extends SimpleEventTarget {
       !hasDifferentIceCredentials(this._pendingLocalDescription, this._currentLocalDescription) &&
       !hasDifferentIceCredentials(description, this._currentRemoteDescription)
     );
+  }
+
+  // Nothing was negotiated before a rolled-back initial offer, so there is no
+  // ICE generation to restart. Its native credentials stay in use.
+  _discardIceRestartAfterRollback() {
+    if (this._candidateGatheringRolledBack) this._clearIceRestartRequest();
   }
 
   _clearIceRestartRequest() {
@@ -1879,17 +1895,26 @@ export class RTCPeerConnection extends SimpleEventTarget {
     setImmediate(() => {
       this._nativeCandidateGatheringScheduled = false;
       if (this._closed || !this._native || !hasDataMediaSection(this._localDescription)) return;
+      if (this._candidateGatheringRolledBack) {
+        this._candidateGatheringRolledBack = false;
+        this._deferredIceEvents.push(...this._nativeGatheringEvents);
+        this._scheduleDeferredIceEventFlush();
+      }
       try {
         this._native.gatherLocalCandidates();
       } catch {
         // Without a local socket, native gathering starts but never reports its end.
         if (this._closed || this._native.iceGatheringState !== "gathering") return;
         this._candidateGatheringFailed = true;
-        this._deferredIceEvents.push(
-          { type: "icegatheringstatechange", state: "gathering" },
-          { type: "icegatheringstatechange", state: "complete" },
-          { target: "peerconnection", type: "iceconnectionstatechange", state: "failed" },
-        );
+        this._nativeGatheringEvents = [
+          { target: "peerconnection", type: "icegatheringstatechange", state: "gathering" },
+          { target: "peerconnection", type: "icegatheringstatechange", state: "complete" },
+        ];
+        this._deferredIceEvents.push(...this._nativeGatheringEvents, {
+          target: "peerconnection",
+          type: "iceconnectionstatechange",
+          state: "failed",
+        });
         this._scheduleDeferredIceEventFlush();
       }
     });
@@ -1940,13 +1965,14 @@ export class RTCPeerConnection extends SimpleEventTarget {
       }
       return;
     }
-    // A failed start already queued these states without waiting for the native thread.
     if (
-      this._candidateGatheringFailed &&
       !this._processingDeferredIceEvent &&
-      event.type === "icegatheringstatechange"
+      (event.type === "localcandidate" || event.type === "icegatheringstatechange")
     ) {
-      return;
+      // A failed start already queued its states without waiting for the native thread.
+      if (this._candidateGatheringFailed) return;
+      this._nativeGatheringEvents.push(event as NativePeerEvent);
+      if (this._candidateGatheringRolledBack) return;
     }
     if (this._shouldDeferIceEvent(event)) {
       this._deferredIceEvents.push(event as DeferredIceEvent);

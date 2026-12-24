@@ -61,6 +61,16 @@ export function rollbackLocalDescription(pc: RTCPeerConnection) {
   pc._localDescription = pc._currentLocalDescription;
 }
 
+// Candidates belong to an applied description. Drop those of the rolled-back
+// initial offer until the next local description replays them.
+export function rollbackCandidateGathering(pc: RTCPeerConnection) {
+  pc._iceGatheringState = "new";
+  pc._candidateGatheringRolledBack = pc._native !== null && pc._native.iceGatheringState !== "new";
+  pc._deferredIceEvents = pc._deferredIceEvents.filter(
+    (event) => event.type !== "localcandidate" && event.type !== "icegatheringstatechange",
+  );
+}
+
 export function restoreLocalTransportAfterRollback(pc: RTCPeerConnection) {
   // Restart offers on an established data transport reuse its native ICE
   // generation. Discard the offer's registration, not that generation.
@@ -116,7 +126,7 @@ export async function implicitRollbackLocalDescription(pc: RTCPeerConnection) {
   restoreLocalTransportAfterRollback(pc);
   pc._syncStatesFromNative();
   pc._signalingState = "stable";
-  if (rollingBackInitialOffer) pc._iceGatheringState = "new";
+  if (rollingBackInitialOffer) rollbackCandidateGathering(pc);
   pc._refreshIceRole();
   pc._updateSctpTransport();
   if (rollingBackInitialOffer && previousGatheringState !== "new") {
