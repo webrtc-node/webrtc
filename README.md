@@ -47,6 +47,10 @@ channel.onopen = () => channel.send("hello from Node.js");
 })();
 ```
 
+An idle connection does not keep Node.js running. A program that only waits for
+messages needs something else to stay open, such as its signaling connection.
+Call `close()` when you are done with a peer.
+
 More in [examples/](examples/): peers in separate processes, and streaming with
 backpressure.
 

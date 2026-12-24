@@ -182,8 +182,8 @@ open/send/close, and peer-close `RTCErrorEvent` cases.
 Same-process channels use native SCTP for delivery and remote channel closure.
 A close from the active binding remains effective during ICE restart. A copied
 offer or matching stream ID alone cannot close an established channel.
-Reciprocally paired peers still coordinate delivery timing and can notify
-each other of peer shutdown before the SCTP handshake completes. Use separate
+Reciprocally paired peers still coordinate delivery timing. Closing one peer
+before the SCTP handshake completes does not notify the other. Use separate
 Node processes to exercise the transport without that coordination.
 
 Explicit `RTCPeerConnection.close()` closes the peer and its channels
@@ -264,9 +264,9 @@ Impact: this is intentionally shimmed in JS. The current WPT runner passes
 ## End-of-candidates
 
 libdatachannel candidate callbacks do not directly match browser
-`icecandidate` event end-of-candidates semantics. The JS facade synthesizes a
-final `icecandidate` event with `candidate === null` when gathering reaches
-`complete`.
+`icecandidate` event end-of-candidates semantics. When gathering finishes, the
+JS facade synthesizes an `icecandidate` event whose candidate string is empty,
+then a final event with `candidate === null` when gathering reaches `complete`.
 
 Generated candidates and plain dictionaries share the signaling operations
 queue. Set the remote description before adding candidates, including when
