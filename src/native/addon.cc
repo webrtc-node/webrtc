@@ -134,6 +134,16 @@ bool ConfigureLibDataChannelThreadLimit(Napi::Env env) {
 	return true;
 }
 
+// SCTP gives up on a peer after too many unanswered retransmissions in a row.
+// libdatachannel allows 5, which ends a busy connection after about 12 seconds without
+// network. The RFC 9260 default of 10 leaves that decision to ICE consent, which takes
+// 30 seconds whether or not data is in flight.
+void ConfigureSctp() {
+	rtc::SctpSettings settings;
+	settings.maxRetransmitAttempts = 10;
+	rtc::SetSctpSettings(std::move(settings));
+}
+
 Napi::Object InitAll(Napi::Env env, Napi::Object exports) {
 	std::lock_guard lock(environmentMutex);
 	static bool configured = false;
@@ -142,6 +152,7 @@ Napi::Object InitAll(Napi::Env env, Napi::Object exports) {
 		if (!ConfigureLibDataChannelThreadLimit(env))
 			return Napi::Object();
 		ConfigureLibDataChannelLogging();
+		ConfigureSctp();
 		configured = true;
 	}
 	auto *state = new EnvironmentState();
