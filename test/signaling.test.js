@@ -681,3 +681,13 @@ test("either side can renegotiate after the remote peer restarted ICE", async (t
     }
   }
 });
+
+test("a lost peer keeps the failed ICE state when native closes the transport", (t) => {
+  const [peer] = peers(t);
+  const states = [];
+  peer.oniceconnectionstatechange = () => states.push(peer.iceConnectionState);
+  for (const state of ["checking", "connected", "failed", "closed"]) {
+    peer._handleNativeEvent({ type: "iceconnectionstatechange", state });
+  }
+  assert.deepEqual(states, ["checking", "connected", "failed"]);
+});

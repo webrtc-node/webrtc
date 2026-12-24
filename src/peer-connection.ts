@@ -1575,7 +1575,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _fromNativeIceConnectionState(state: RTCIceConnectionState): RTCIceConnectionState {
     if (state !== "closed" || this._closed) return state;
     this._remoteTransportClosed = true;
-    return "disconnected";
+    // Native closes the transport after ICE has failed; the failure stands.
+    return this._iceConnectionState === "failed" ? "failed" : "disconnected";
   }
 
   _ensureIceRestartCredentials() {
