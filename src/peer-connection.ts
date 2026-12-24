@@ -7,6 +7,7 @@ import {
 } from "./certificate";
 import { exceedsStreamLimit, failChannelCreation } from "./channel/lifecycle";
 import { MessageScheduler } from "./channel/message-scheduler";
+import { ReceiveWindow } from "./channel/receive-window";
 import {
   assignDataChannelIdsFromDtlsRole,
   flushPendingNativeDataChannelEvents,
@@ -194,6 +195,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _nativeCertificates: RTCCertificate[] | null;
   _channels: Map<number, RTCDataChannel>;
   readonly _messageScheduler = new MessageScheduler();
+  readonly _receiveWindow = new ReceiveWindow(() => this._native);
   _operationsPending: number;
   _dataChannelIdRefreshNeeded: boolean;
   _configuration: NormalizedConfiguration;

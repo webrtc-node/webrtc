@@ -144,6 +144,7 @@ export class RTCDataChannel extends SimpleEventTarget {
   _queuedNativeEvents: ChannelEvent[];
   _queuedMessageEvents: MessagePayload[];
   _queuedMessageEventIndex: number;
+  _queuedMessageCost = 0;
   _messageEventFlushScheduled: boolean;
   _messageEventGateActive: boolean;
   _messageConsumerGateActive: boolean;

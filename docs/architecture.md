@@ -184,6 +184,14 @@ can replace handlers or close the peer before the next delivery. An immediate
 posted by a listener can run after other callbacks in that window. A paired
 receipt that needs a sender drain check resumes in a later turn.
 
+Received messages wait in the native batch and in the channel queues until their
+event is dispatched. When either holds 16 MiB for one peer, including a fixed
+charge per message, the binding pauses that peer's SCTP association and resumes
+it at half that size. Reliable messages are never dropped: they stay in the 1 MiB
+SCTP receive buffer and then at the sender, whose `bufferedAmount` stops falling.
+All channels of a peer share the association, so one slow handler holds back all
+of them. Other peers are unaffected.
+
 An incoming channel can produce callbacks before JavaScript receives its
 `datachannel` announcement. The dispatcher tracks incoming binding IDs from
 callback registration until it delivers the announcement. The facade buffers

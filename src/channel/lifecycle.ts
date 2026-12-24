@@ -153,6 +153,7 @@ export function handleClose(channel: RTCDataChannel, error?: RTCError) {
   channel._queuedNativeEvents.length = 0;
   channel._queuedMessageEvents.length = 0;
   channel._queuedMessageEventIndex = 0;
+  channel._pc._receiveWindow.release(channel);
   channel._resumePairedDelivery();
   releasePairedDeliveryHold(channel);
   if (channel._pairedChannel) releasePairedDeliveryHold(channel._pairedChannel);

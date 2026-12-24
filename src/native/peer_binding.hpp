@@ -368,6 +368,11 @@ private:
 	void AttachCallbacks() {
 		std::weak_ptr<PeerBinding> weak = shared_from_this();
 
+		dispatcher->OnReceivePause([weakPeer = std::weak_ptr(peerConnection)](bool paused) {
+			if (auto peer = weakPeer.lock())
+				peer->setReceivePaused(paused);
+		});
+
 		peerConnection->onLocalDescription([weak](rtc::Description description) {
 			if (auto self = weak.lock()) {
 				NativeEvent event;
@@ -508,6 +513,7 @@ public:
 		        InstanceMethod("remoteDescription", &NativePeerConnection::RemoteDescription),
 		        InstanceMethod("remoteFingerprint", &NativePeerConnection::RemoteFingerprint),
 		        InstanceMethod("selectedCandidatePair", &NativePeerConnection::SelectedCandidatePair),
+		        InstanceMethod("setReceivePaused", &NativePeerConnection::SetReceivePaused),
 		        InstanceMethod("close", &NativePeerConnection::Close),
 		        InstanceAccessor("connectionState", &NativePeerConnection::GetConnectionState, nullptr),
 		        InstanceAccessor("iceConnectionState", &NativePeerConnection::GetIceConnectionState,
@@ -742,6 +748,11 @@ private:
 			Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
 			return env.Undefined();
 		}
+	}
+
+	Napi::Value SetReceivePaused(const Napi::CallbackInfo &info) {
+		binding_->dispatcher->SetConsumerPaused(info[0].ToBoolean().Value());
+		return info.Env().Undefined();
 	}
 
 	Napi::Value Close(const Napi::CallbackInfo &info) {

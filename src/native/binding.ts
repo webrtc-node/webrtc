@@ -167,6 +167,8 @@ export interface NativePeerConnection {
   remoteDescription(): NativeDescription | null;
   remoteFingerprint(): NativeFingerprint | null;
   selectedCandidatePair(): NativeCandidatePair | null;
+  // Leaves further messages in the transport, so the remote sender has to wait.
+  setReceivePaused(paused: boolean): void;
   close(): void;
   readonly connectionState: RTCPeerConnectionState;
   readonly iceConnectionState: RTCIceConnectionState;

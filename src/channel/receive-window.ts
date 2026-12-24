@@ -1,0 +1,41 @@
+import type { MessagePayload, RTCDataChannel } from "../data-channel";
+import type { NativePeerConnection } from "../native/binding";
+
+// Matches MAX_QUEUED_MESSAGE_COST in src/native/event_dispatcher.hpp.
+const MAX_QUEUED_COST = 16 * 1024 * 1024;
+// An event object and its queue entry, which dominate for small messages.
+const MESSAGE_OVERHEAD = 256;
+
+function messageCost({ data }: MessagePayload) {
+  return MESSAGE_OVERHEAD + (typeof data === "string" ? data.length : data.byteLength);
+}
+
+// Counts the messages of one peer that wait for their event. All channels share
+// one SCTP association, so a full window pauses the whole peer.
+export class ReceiveWindow {
+  private queuedCost = 0;
+  private paused = false;
+
+  constructor(private readonly native: () => NativePeerConnection | null | undefined) {}
+
+  add(channel: RTCDataChannel, events: MessagePayload[]) {
+    let cost = 0;
+    for (const event of events) cost += messageCost(event);
+    channel._queuedMessageCost += cost;
+    this.queuedCost += cost;
+    if (!this.paused && this.queuedCost >= MAX_QUEUED_COST) this.setPaused(true);
+  }
+
+  // Without an event, releases everything the channel still holds.
+  release(channel: RTCDataChannel, event?: MessagePayload) {
+    const cost = event ? messageCost(event) : channel._queuedMessageCost;
+    channel._queuedMessageCost -= cost;
+    this.queuedCost -= cost;
+    if (this.paused && this.queuedCost <= MAX_QUEUED_COST / 2) this.setPaused(false);
+  }
+
+  private setPaused(paused: boolean) {
+    this.paused = paused;
+    this.native()?.setReceivePaused(paused);
+  }
+}
