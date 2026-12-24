@@ -43,13 +43,24 @@ async function connect(t, separate, mode) {
   return { a, b, before };
 }
 
+// The native pair can change before its queued event reaches the facade.
+async function settledIce(peer) {
+  const end = Date.now() + 5000;
+  let info = await peer("ice");
+  while (!info.matchesSelection && Date.now() < end) {
+    await delay(5);
+    info = await peer("ice");
+  }
+  return info;
+}
+
 for (const separate of [true, false]) {
   for (const mode of ["full", "early-check", "trickle"]) {
     test(`selected pair and ICE event order with ${mode} signaling, separate=${separate}`, async (t) => {
       const { a, b, before } = await connect(t, separate, mode);
       assert.equal(before.state, "new");
       for (const peer of [a, b]) {
-        const info = await peer("ice");
+        const info = await settledIce(peer);
         const { changes, native, localType, remoteType, selections, matchesSelection } = info;
         assert.equal(native, true);
         assert.equal(localType, "host");
