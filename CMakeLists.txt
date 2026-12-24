@@ -15,6 +15,12 @@ if(DEFINED ENV{VCPKG_INSTALLED_DIR} AND NOT DEFINED VCPKG_INSTALLED_DIR)
       "vcpkg installed package directory provided by the native build environment.")
 endif()
 
+# Without a target, the compiler requires the macOS version of the build machine.
+if(NOT CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET})
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING
+      "Oldest macOS version that the addon supports." FORCE)
+endif()
+
 project(webrtc_node LANGUAGES CXX)
 
 include(FetchContent)

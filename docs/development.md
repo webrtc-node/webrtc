@@ -103,6 +103,10 @@ The addon links the Visual C++ runtime statically, because Node.js does not
 ship it and a clean Windows installation may lack it. Prebuild validation
 rejects an addon that imports those DLLs.
 
+macOS builds target macOS 11, the oldest version that Node.js 22 supports,
+whatever version the build machine runs. Set `MACOSX_DEPLOYMENT_TARGET` to
+build for a newer one. Prebuild validation rejects such an addon.
+
 The ARM64 static
 triplet builds OpenSSL C code with `/Od` to avoid an access violation during
 DTLS handshakes with optimized MSVC builds. OpenSSL assembly implementations,

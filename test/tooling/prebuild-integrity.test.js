@@ -54,10 +54,16 @@ function elfBinary(libcName, machine = 62) {
   return buffer;
 }
 
-function machOBinary(machine) {
+function machOBinary(machine, minimumMacOS = 11) {
   const buffer = Buffer.alloc(256);
   Buffer.from([0xcf, 0xfa, 0xed, 0xfe]).copy(buffer);
   buffer.writeUInt32LE(machine, 4);
+  buffer.writeUInt32LE(2, 16); // Load commands
+  buffer.writeUInt32LE(0x1b, 32); // LC_UUID, which the reader skips
+  buffer.writeUInt32LE(24, 36);
+  buffer.writeUInt32LE(0x32, 56); // LC_BUILD_VERSION
+  buffer.writeUInt32LE(24, 60);
+  buffer.writeUInt32LE(minimumMacOS << 16, 68);
   return buffer;
 }
 
@@ -255,6 +261,14 @@ test("prebuild validator accepts supported macOS architectures", async (t) => {
     arch: "arm64",
   });
   fs.rmSync(path.dirname(arm64Addon), { recursive: true, force: true });
+});
+
+test("prebuild validator rejects a macOS addon built for a newer system", async (t) => {
+  const fixture = await archiveFixture(t, machOBinary(0x0100000c, 15));
+  await assert.rejects(
+    validateArchiveFile({ ...fixture, platform: "darwin", arch: "arm64" }),
+    /needs macOS 15\.0, newer than 11\.0/,
+  );
 });
 
 test("failed validation does not replace an existing addon", async (t) => {

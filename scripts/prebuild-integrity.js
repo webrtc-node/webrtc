@@ -10,6 +10,8 @@ const tar = require("tar-stream");
 const moduleName = "webrtc_node.node";
 const maxArchiveBytes = 64 * 1024 * 1024;
 const maxAddonBytes = 128 * 1024 * 1024;
+// Matches CMAKE_OSX_DEPLOYMENT_TARGET in CMakeLists.txt.
+const maxMinimumMacOS = 11;
 
 function sha256(buffer) {
   return crypto.createHash("sha256").update(buffer).digest("hex");
@@ -161,9 +163,35 @@ function readPeImports(buffer) {
   return names;
 }
 
+// Reads the oldest macOS version a Mach-O file supports, as [major, minor].
+function readMinimumMacOS(buffer) {
+  const commandCount = buffer.readUInt32LE(16);
+  let offset = 32;
+  for (let index = 0; index < commandCount; index += 1) {
+    const command = buffer.readUInt32LE(offset);
+    // LC_BUILD_VERSION stores the platform first; LC_VERSION_MIN_MACOSX does not.
+    if (command === 0x32 || command === 0x24) {
+      const version = buffer.readUInt32LE(offset + (command === 0x32 ? 12 : 8));
+      return [version >>> 16, (version >>> 8) & 0xff];
+    }
+    offset += buffer.readUInt32LE(offset + 4);
+  }
+  throw new Error("prebuild Mach-O binary names no minimum macOS version");
+}
+
 // Rejects an addon that needs more than the operating system Node.js runs on.
 function verifyBinaryRequirements(buffer) {
-  if (readBinaryIdentity(buffer).format !== "PE") return;
+  const { format } = readBinaryIdentity(buffer);
+  if (format === "Mach-O") {
+    const [major, minor] = readMinimumMacOS(buffer);
+    if (major > maxMinimumMacOS) {
+      throw new Error(
+        `prebuild addon needs macOS ${major}.${minor}, newer than ${maxMinimumMacOS}.0`,
+      );
+    }
+    return;
+  }
+  if (format !== "PE") return;
   const runtime = readPeImports(buffer).filter((name) =>
     /^(?:concrt|msvcp|vcruntime)\d/i.test(name),
   );
