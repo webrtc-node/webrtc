@@ -562,6 +562,13 @@ private:
 		return binding_->peerConnection;
 	}
 
+	// A rollback discards a gathering transport without a completion event.
+	void ReleaseUnlessGathering(Napi::Env env) {
+		if (binding_->peerConnection &&
+		    binding_->peerConnection->gatheringState() == rtc::PeerConnection::GatheringState::New)
+			binding_->dispatcher->ReleaseEventLoop(env);
+	}
+
 	Napi::Value IsDataChannelPending(const Napi::CallbackInfo &info) {
 		RequirePeer(info.Env());
 		const uint32_t id = info[0].As<Napi::Number>().Uint32Value();
@@ -614,6 +621,7 @@ private:
 			if (info.Length() > 1)
 				init = ParseLocalDescriptionInit(info[1]);
 			RequirePeer(info.Env())->setLocalDescription(ParseDescriptionType(type), init);
+			ReleaseUnlessGathering(env);
 			return env.Undefined();
 		} catch (const std::exception &e) {
 			Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
@@ -628,6 +636,7 @@ private:
 			std::string type = object.Get("type").ToString().Utf8Value();
 			std::string sdp = object.Get("sdp").ToString().Utf8Value();
 			RequirePeer(info.Env())->setRemoteDescription(rtc::Description(sdp, type));
+			ReleaseUnlessGathering(env);
 			return env.Undefined();
 		} catch (const std::exception &e) {
 			Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
@@ -667,8 +676,12 @@ private:
 	Napi::Value GatherLocalCandidates(const Napi::CallbackInfo &info) {
 		Napi::Env env = info.Env();
 		try {
-			RequirePeer(info.Env())->gatherLocalCandidates();
+			auto peer = RequirePeer(env);
+			if (peer->gatheringState() == rtc::PeerConnection::GatheringState::New)
+				binding_->dispatcher->HoldEventLoop(env);
+			peer->gatherLocalCandidates();
 		} catch (const std::exception &e) {
+			ReleaseUnlessGathering(env);
 			Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
 		}
 		return env.Undefined();

@@ -19,7 +19,7 @@ function waitForOpen(channel) {
 
 async function gather(peer) {
   await peer.setLocalDescription();
-  if (peer.iceGatheringState !== "complete") await once(peer, "icegatheringstatechange");
+  while (peer.iceGatheringState !== "complete") await once(peer, "icegatheringstatechange");
   return peer.localDescription.toJSON();
 }
 
