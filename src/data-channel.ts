@@ -440,13 +440,17 @@ export class RTCDataChannel extends SimpleEventTarget {
     if (!this._queuedNativeEvents.length) return;
     this._nativeEventDrainActive = true;
     const dispatchNext = () => {
-      const event = this._queuedNativeEvents.shift();
-      if (!event) {
-        this._nativeEventDrainActive = false;
-        return;
+      const queue = this._queuedNativeEvents;
+      let messageCount = 0;
+      while (queue[messageCount]?.type === "message") messageCount++;
+      if (messageCount > 0) {
+        // Hand over the whole run. The message queue still delivers one per task.
+        this._queueMessageEvents(queue.splice(0, messageCount) as MessagePayload[]);
+      } else {
+        const event = queue.shift();
+        if (event) this._handleNativeEvent(event, true);
       }
-      this._handleNativeEvent(event, true);
-      if (this._queuedNativeEvents.length) setImmediate(dispatchNext);
+      if (queue.length) setImmediate(dispatchNext);
       else this._nativeEventDrainActive = false;
     };
     setImmediate(dispatchNext);
