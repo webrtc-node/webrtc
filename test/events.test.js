@@ -4,7 +4,9 @@ const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 const test = require("node:test");
-const { Event, EventTarget } = require("..");
+const webrtc = require("..");
+
+const { Event, EventTarget } = webrtc;
 
 test("removing and readding a listener during dispatch defers it to the next event", () => {
   const target = new EventTarget();
@@ -186,4 +188,16 @@ test("errors reading or invoking an object listener are reported and do not stop
     assert.equal(reported[0], failure);
     assert.ok(reported[1] instanceof TypeError);
   `);
+});
+
+test("interfaces name themselves in Object.prototype.toString", (t) => {
+  const peer = new webrtc.RTCPeerConnection();
+  t.after(() => peer.close());
+  const tag = (value) => Object.prototype.toString.call(value);
+  assert.equal(tag(peer), "[object RTCPeerConnection]");
+  assert.equal(tag(peer.createDataChannel("tag")), "[object RTCDataChannel]");
+  assert.equal(
+    tag(new webrtc.RTCSessionDescription({ type: "offer", sdp: "" })),
+    "[object RTCSessionDescription]",
+  );
 });

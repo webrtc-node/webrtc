@@ -41,6 +41,28 @@ export {
   SimpleMessageEvent as MessageEvent,
 };
 
+// Web IDL interfaces name themselves in Object.prototype.toString().
+for (const [name, type] of Object.entries({
+  RTCCertificate,
+  RTCDataChannel,
+  RTCDataChannelEvent,
+  RTCDtlsTransport,
+  RTCErrorEvent,
+  RTCIceCandidate,
+  RTCIceCandidatePair,
+  RTCIceTransport,
+  RTCPeerConnection,
+  RTCPeerConnectionIceErrorEvent,
+  RTCPeerConnectionIceEvent,
+  RTCSctpTransport,
+  RTCSessionDescription,
+})) {
+  Object.defineProperty(type.prototype, Symbol.toStringTag, {
+    value: name,
+    configurable: true,
+  });
+}
+
 // Nonstandard libdatachannel extensions; see docs/nonstandard.md.
 export const nonstandard = {
   IceUdpMuxListener,
