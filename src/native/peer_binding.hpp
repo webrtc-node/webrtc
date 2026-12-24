@@ -295,12 +295,6 @@ struct PeerBinding : public std::enable_shared_from_this<PeerBinding> {
 
 	void Destroy() { ScheduleShutdown(std::chrono::steady_clock::duration::zero()); }
 
-	void DestroySync() {
-		auto work = PrepareShutdown(std::chrono::steady_clock::duration::zero());
-		if (work)
-			RunPeerTeardown(std::move(*work));
-	}
-
 	std::shared_ptr<rtc::PeerConnection> peerConnection;
 	std::shared_ptr<EventDispatcher> dispatcher;
 
@@ -368,9 +362,10 @@ private:
 		if (!work)
 			return;
 
-		teardownTasks->Start([work = std::move(*work), handoff = handoff]() mutable {
-			handoff->WaitForHandoff();
-			RunPeerTeardown(std::move(work));
+		teardownTasks->Start([&](TeardownTasks::Wake wake) -> TeardownTasks::Step {
+			auto teardown =
+			    std::make_shared<PeerTeardown>(std::move(*work), handoff, std::move(wake));
+			return [teardown](auto now) { return teardown->Step(now); };
 		});
 	}
 
@@ -492,7 +487,7 @@ void CloseAllPeerBindings(EnvironmentState *state) {
 	state->peers.clear();
 	for (auto &entry : entries) {
 		if (auto binding = entry.lock())
-			binding->DestroySync();
+			binding->Destroy();
 	}
 }
 

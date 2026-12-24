@@ -58,10 +58,10 @@ Worker termination.
 
 Environment cleanup runs before Node's thread-safe function cleanup hooks, so
 native producers stop while their dispatcher handles are still valid. Peer close
-runs its blocking teardown on a worker thread: an idle worker takes it, and
-otherwise a new thread starts, so a slow teardown never delays another one.
-Workers wait briefly for further closes before exiting, so a burst of closes
-reuses a few threads instead of starting one per peer. Environment cleanup
+runs its teardown on at most four worker threads. A teardown mostly waits for
+its remote side, up to 5 seconds when that side has vanished, so it runs as
+short steps and holds no thread between them. Idle workers exit after 2 seconds.
+Environment cleanup starts the teardown of every open peer before it waits, then
 joins every worker, including thread-local destruction, before releasing the
 final libdatachannel environment.
 
@@ -74,7 +74,7 @@ channel's string and binary payloads in FIFO order, serves busy channels in
 turn, and never calls JavaScript directly. Environment
 cleanup cancels unstarted work and joins the worker before closing the remaining
 native peers. Explicit peer close disables callbacks and new sends immediately.
-The peer's teardown thread gives already admitted sends up to 50 ms from close
+The peer's teardown gives already admitted sends up to 50 ms from close
 to reach libdatachannel before continuing transport teardown. The shared worker
 keeps FIFO order and skips expired jobs. The peer's wait ends as soon as its
 own jobs finish or are discarded. GC and environment cleanup cancel unstarted

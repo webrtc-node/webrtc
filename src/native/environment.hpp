@@ -45,9 +45,10 @@ std::mutex environmentMutex;
 size_t environmentCount = 0;
 
 void CleanupNative(EnvironmentState *state) {
+	// Start every teardown before joining, so unreachable peers wait together.
 	CloseAllPeerBindings(state);
-	CloseAllIceUdpMuxBindings(state);
 	state->teardownTasks->Join();
+	CloseAllIceUdpMuxBindings(state);
 }
 
 void CleanupEnvironment(EnvironmentState *state) {

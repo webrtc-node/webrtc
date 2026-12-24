@@ -10,6 +10,8 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
@@ -29,10 +31,10 @@ struct TeardownTasksTestAccess {
 		const auto deadline = std::chrono::steady_clock::now() + 5s;
 		for (;;) {
 			{
-				std::lock_guard lock(tasks.mutex);
-				if (!tasks.exited.empty())
+				std::lock_guard lock(tasks.state->mutex);
+				if (!tasks.state->exited.empty())
 					throw std::runtime_error("A teardown worker exited before reuse");
-				if (tasks.queue.empty() && tasks.idle == tasks.threads.size())
+				if (tasks.state->queue.empty() && tasks.state->idle == tasks.threads.size())
 					return;
 			}
 			if (std::chrono::steady_clock::now() >= deadline)
@@ -40,11 +42,37 @@ struct TeardownTasksTestAccess {
 			std::this_thread::sleep_for(1ms);
 		}
 	}
+
+	static size_t WorkerLimit() { return TeardownTasks::MAX_WORKERS; }
 };
 
 } // namespace webrtc_node
 
 namespace {
+
+using webrtc_node::TeardownTasksTestAccess;
+
+void WaitForHandoff(PeerSendHandoff &peer) {
+	TeardownTasks tasks;
+	tasks.Start([&](TeardownTasks::Wake wake) -> TeardownTasks::Step {
+		peer.OnHandoff(std::move(wake));
+		return [&](auto now) {
+			auto deadline = peer.HandoffDeadline();
+			return deadline && now < *deadline ? deadline : std::nullopt;
+		};
+	});
+	tasks.Join();
+}
+
+// Starts a teardown that finishes in one step.
+template <typename Work> void StartOnce(TeardownTasks &tasks, Work work) {
+	tasks.Start([&](TeardownTasks::Wake) -> TeardownTasks::Step {
+		return [work = std::move(work)](auto) mutable {
+			work();
+			return std::nullopt;
+		};
+	});
+}
 
 void Require(bool condition, const char *message) {
 	if (!condition)
@@ -252,7 +280,7 @@ void TeardownJoinsThroughThreadExit() {
 		Gate *gate;
 		~ThreadExit() { gate->Block(); }
 	};
-	tasks.Start([&]() {
+	StartOnce(tasks, [&]() {
 		thread_local ThreadExit cleanup{&exitGate};
 	});
 	exitGate.WaitUntilStarted();
@@ -262,7 +290,7 @@ void TeardownJoinsThroughThreadExit() {
 	joined.get();
 	Require(waited, "Teardown returned while thread-local destructors were still running");
 	std::atomic<bool> ran{false};
-	tasks.Start([&]() { ran.store(true); });
+	StartOnce(tasks, [&]() { ran.store(true); });
 	tasks.Join();
 	Require(ran.load(), "Explicit cleanup prevented later teardown work");
 }
@@ -274,11 +302,11 @@ void SlowTeardownDoesNotDelayOthers() {
 		Gate &gate;
 		~OpenOnExit() { gate.Open(); }
 	} openOnExit{slow};
-	tasks.Start([&]() { slow.Block(); });
+	StartOnce(tasks, [&]() { slow.Block(); });
 	slow.WaitUntilStarted();
 	std::promise<void> fast;
 	auto done = fast.get_future();
-	tasks.Start([&]() { fast.set_value(); });
+	StartOnce(tasks, [&]() { fast.set_value(); });
 	Require(done.wait_for(5s) == std::future_status::ready,
 	        "A blocked teardown delayed an unrelated teardown");
 	slow.Open();
@@ -289,9 +317,9 @@ void SequentialTeardownsReuseAThread() {
 	std::thread::id first;
 	std::thread::id second;
 	TeardownTasks tasks;
-	tasks.Start([&]() { first = std::this_thread::get_id(); });
-	webrtc_node::TeardownTasksTestAccess::WaitUntilIdle(tasks);
-	tasks.Start([&]() { second = std::this_thread::get_id(); });
+	StartOnce(tasks, [&]() { first = std::this_thread::get_id(); });
+	TeardownTasksTestAccess::WaitUntilIdle(tasks);
+	StartOnce(tasks, [&]() { second = std::this_thread::get_id(); });
 	tasks.Join();
 	Require(first == second, "An idle teardown worker was not reused");
 }
@@ -302,7 +330,7 @@ void TeardownBurstRunsEveryTask() {
 	std::set<std::thread::id> threads;
 	std::atomic<int> ran{0};
 	for (int i = 0; i < 200; ++i) {
-		tasks.Start([&]() {
+		StartOnce(tasks, [&]() {
 			{
 				std::lock_guard lock(mutex);
 				threads.insert(std::this_thread::get_id());
@@ -314,7 +342,8 @@ void TeardownBurstRunsEveryTask() {
 	}
 	tasks.Join();
 	Require(ran.load() == 200, "A teardown in a burst did not run");
-	Require(threads.size() < 200, "Each teardown in a burst started its own thread");
+	Require(threads.size() <= TeardownTasksTestAccess::WorkerLimit(),
+	        "A burst of teardowns exceeded the worker limit");
 }
 
 // Back-to-back starts let busy workers take queued tasks before the woken idle
@@ -327,19 +356,74 @@ void RepeatedBurstsKeepReusingWorkers() {
 	constexpr size_t burst = 50;
 	for (size_t round = 0; round < 10; ++round) {
 		for (size_t i = 0; i < burst; ++i) {
-			tasks.Start([&]() {
+			StartOnce(tasks, [&]() {
 				std::lock_guard lock(mutex);
 				threads.insert(std::this_thread::get_id());
 				++ran;
 			});
 		}
-		webrtc_node::TeardownTasksTestAccess::WaitUntilIdle(tasks);
+		TeardownTasksTestAccess::WaitUntilIdle(tasks);
 		Require(ran == (round + 1) * burst, "A teardown in a repeated burst did not run");
 	}
 	tasks.Join();
-	// One burst can need at most one thread per task; later bursts must reuse them.
-	Require(threads.size() <= burst,
+	Require(threads.size() <= TeardownTasksTestAccess::WorkerLimit(),
 	        "Repeated teardown bursts kept starting new threads instead of reusing idle ones");
+}
+
+// Peers whose remote side vanished all wait for the full close timeout.
+void WaitingTeardownsShareWorkers() {
+	constexpr int count = 500;
+	std::mutex mutex;
+	std::set<std::thread::id> threads;
+	int finished = 0;
+	TeardownTasks tasks;
+	const auto started = TeardownTasks::Clock::now();
+	const auto deadline = started + 200ms;
+	for (int i = 0; i < count; ++i) {
+		tasks.Start([&](TeardownTasks::Wake) -> TeardownTasks::Step {
+			return [&](auto now) -> std::optional<TeardownTasks::Clock::time_point> {
+				std::lock_guard lock(mutex);
+				threads.insert(std::this_thread::get_id());
+				if (now < deadline)
+					return deadline;
+				++finished;
+				return std::nullopt;
+			};
+		});
+	}
+	std::atomic<bool> ran{false};
+	StartOnce(tasks, [&]() { ran = true; });
+	while (!ran && TeardownTasks::Clock::now() < started + 5s)
+		std::this_thread::sleep_for(1ms);
+	const bool prompt = TeardownTasks::Clock::now() < deadline;
+	tasks.Join();
+	Require(ran.load() && prompt, "Waiting teardowns delayed an unrelated teardown");
+	Require(finished == count, "A waiting teardown did not finish");
+	Require(TeardownTasks::Clock::now() < started + 5s, "Waiting teardowns ran one after another");
+	Require(threads.size() <= TeardownTasksTestAccess::WorkerLimit(),
+	        "Waiting teardowns each held a thread");
+}
+
+void WakeResumesAWaitingTeardown() {
+	TeardownTasks tasks;
+	TeardownTasks::Wake wake;
+	std::atomic<bool> ready{false};
+	std::atomic<int> steps{0};
+	tasks.Start([&](TeardownTasks::Wake wake_) -> TeardownTasks::Step {
+		wake = std::move(wake_);
+		return [&](auto now) -> std::optional<TeardownTasks::Clock::time_point> {
+			++steps;
+			if (!ready)
+				return now + 1h;
+			return std::nullopt;
+		};
+	});
+	TeardownTasksTestAccess::WaitUntilIdle(tasks);
+	ready = true;
+	wake();
+	tasks.Join();
+	Require(steps.load() == 2, "Waking a teardown did not resume it once");
+	wake();
 }
 
 void PeerCloseWaitsOnlyForItsOwnSends() {
@@ -368,7 +452,7 @@ void PeerCloseWaitsOnlyForItsOwnSends() {
 	auto waiting = started.get_future();
 	auto teardown = std::async(std::launch::async, [&]() {
 		started.set_value();
-		peer.WaitForHandoff();
+		WaitForHandoff(peer);
 		return handedOff.load();
 	});
 	waiting.get();
@@ -398,7 +482,7 @@ void PeerCloseExpiresWhileSendIsQueued() {
 	fixture.queue.Enqueue([&]() { resumed.set_value(); }, 0);
 
 	peer.Close(20ms);
-	peer.WaitForHandoff();
+	WaitForHandoff(peer);
 	Require(!peer.CanHandoff(), "Bounded handoff returned before it expired");
 	fixture.gate.Open();
 	Require(next.wait_for(5s) == std::future_status::ready, "Shared send worker did not resume");
@@ -407,7 +491,7 @@ void PeerCloseExpiresWhileSendIsQueued() {
 	PeerSendHandoff destroyed;
 	PeerSendHandoff::Pending pending(destroyed);
 	destroyed.Close(0ms);
-	destroyed.WaitForHandoff();
+	WaitForHandoff(destroyed);
 	Require(!destroyed.CanHandoff(), "Immediate cleanup permitted a send");
 }
 
@@ -426,6 +510,8 @@ int main() {
 		    SequentialTeardownsReuseAThread,
 		    TeardownBurstRunsEveryTask,
 		    RepeatedBurstsKeepReusingWorkers,
+		    WaitingTeardownsShareWorkers,
+		    WakeResumesAWaitingTeardown,
 		    PeerCloseWaitsOnlyForItsOwnSends,
 		    PeerCloseExpiresWhileSendIsQueued,
 		};
