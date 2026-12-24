@@ -951,13 +951,30 @@ test("generateCertificate rejects string-form algorithms", async () => {
   );
 });
 
-test("close resets iceGatheringState to new", () => {
-  const pc = new RTCPeerConnection();
+test("close keeps the last iceGatheringState", async (t) => {
+  const unused = new RTCPeerConnection();
+  unused.close();
+  assert.equal(unused.iceGatheringState, "new");
 
-  pc._iceGatheringState = "complete";
-  pc.close();
-
-  assert.equal(pc.iceGatheringState, "new");
+  const states = [];
+  for (const last of ["gathering", "complete"]) {
+    const pc = new RTCPeerConnection();
+    t.after(() => pc.close());
+    pc.createDataChannel("gathering");
+    const reached = new Promise((resolve) => {
+      pc.addEventListener("icegatheringstatechange", () => {
+        states.push(pc.iceGatheringState);
+        if (pc.iceGatheringState !== last) return;
+        pc.close();
+        resolve();
+      });
+    });
+    await pc.setLocalDescription();
+    await reached;
+    assert.equal(pc.iceGatheringState, last);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual(states, ["gathering", "gathering", "complete"]);
 });
 
 test("local channels start connecting even when native creation completes synchronously", (t) => {

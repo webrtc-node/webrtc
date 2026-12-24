@@ -1215,7 +1215,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._iceConnectionState = "closed";
     this.#pendingIceCompletion = null;
     this._iceTransport()?._select(null);
-    this._iceGatheringState = "new";
     this._deferredIceEvents = [];
     this._pendingDataChannelEvents.length = 0;
     this._pendingNativeDataChannelEvents.clear();

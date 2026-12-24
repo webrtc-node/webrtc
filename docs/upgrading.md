@@ -87,6 +87,17 @@ WEBRTC_NODE_NATIVE_PATH=/opt/missing.node node server.js
 
 Correct the path, or unset the variable. An empty value still counts as unset.
 
+### `close()` keeps the last `iceGatheringState`
+
+It used to reset the state to `"new"`. As in Chrome, the last value now stays.
+
+```js
+peer.close();
+peer.iceGatheringState; // Before: "new". After: "complete", if gathering had finished.
+```
+
+To check for a closed peer, use `peer.signalingState === "closed"`.
+
 ## From 0.3 or earlier
 
 - `RTCSctpTransport.maxMessageSize` is always a number. It is 65,536 before
