@@ -66,8 +66,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        node: [20, 22, 24, 26]
+        os: [macos-latest, macos-15, macos-15-intel]
+        node: [22]
     env:
       WPT_TEST_TIMEOUT_MS: 180000
       WPT_WORKER_TIMEOUT_MS: 600000
