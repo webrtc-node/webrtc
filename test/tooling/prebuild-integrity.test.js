@@ -15,6 +15,7 @@ const {
   parseChecksumFile,
   sha256,
   validateArchiveFile,
+  verifyBinaryRequirements,
 } = require("../../scripts/prebuild-integrity");
 
 function peBinary(machine) {
@@ -23,6 +24,25 @@ function peBinary(machine) {
   buffer.writeUInt32LE(128, 0x3c);
   buffer.write("PE\0\0", 128, "binary");
   buffer.writeUInt16LE(machine, 132);
+  return buffer;
+}
+
+function peBinaryImporting(...names) {
+  const buffer = Buffer.alloc(2048);
+  peBinary(0x8664).copy(buffer);
+  buffer.writeUInt16LE(1, 134); // One section
+  buffer.writeUInt16LE(240, 148); // Optional header size
+  buffer.writeUInt32LE(16, 152 + 108); // Data directories
+  buffer.writeUInt32LE(0x1000, 152 + 112 + 8); // Import table
+  const section = 152 + 240;
+  buffer.writeUInt32LE(0x1000, section + 12);
+  buffer.writeUInt32LE(1024, section + 16);
+  buffer.writeUInt32LE(1024, section + 20);
+  for (const [index, name] of names.entries()) {
+    const nameOffset = 512 + index * 64;
+    buffer.writeUInt32LE(0x1000 + nameOffset, 1024 + index * 20 + 12);
+    buffer.write(name, 1024 + nameOffset, "ascii");
+  }
   return buffer;
 }
 
@@ -137,6 +157,18 @@ test("prebuild validator rejects a wrong-architecture addon", async (t) => {
       arch: "x64",
     }),
     /target mismatch/,
+  );
+});
+
+test("prebuild validator rejects a Windows addon that needs the Visual C++ runtime", async (t) => {
+  verifyBinaryRequirements(peBinaryImporting("KERNEL32.dll", "api-ms-win-crt-heap-l1-1-0.dll"));
+  const fixture = await archiveFixture(
+    t,
+    peBinaryImporting("KERNEL32.dll", "MSVCP140.dll", "VCRUNTIME140_1.dll"),
+  );
+  await assert.rejects(
+    validateArchiveFile({ ...fixture, platform: "win32", arch: "x64" }),
+    /needs the Visual C\+\+ runtime: MSVCP140\.dll, VCRUNTIME140_1\.dll/,
   );
 });
 

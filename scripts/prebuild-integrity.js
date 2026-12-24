@@ -119,6 +119,59 @@ function verifyBinaryTarget(buffer, platform, arch, libcTag = null) {
   }
 }
 
+// Names the DLLs in the import and delay-import tables of a 64-bit PE file.
+function readPeImports(buffer) {
+  const header = buffer.readUInt32LE(0x3c);
+  const sectionCount = buffer.readUInt16LE(header + 6);
+  const optionalSize = buffer.readUInt16LE(header + 20);
+  const optional = header + 24;
+  if (optionalSize === 0) return [];
+  const directoryCount = buffer.readUInt32LE(optional + 108);
+  const sections = Array.from({ length: sectionCount }, (_, index) => {
+    const section = optional + optionalSize + index * 40;
+    return {
+      address: buffer.readUInt32LE(section + 12),
+      size: buffer.readUInt32LE(section + 16),
+      offset: buffer.readUInt32LE(section + 20),
+    };
+  });
+  const fileOffset = (address) => {
+    const section = sections.find(
+      (entry) => address >= entry.address && address < entry.address + entry.size,
+    );
+    if (!section) throw new Error("prebuild PE import table is invalid");
+    return address - section.address + section.offset;
+  };
+  const names = [];
+  // Directory index, descriptor size and offset of the name field.
+  for (const [directory, size, nameField] of [
+    [1, 20, 12],
+    [13, 32, 4],
+  ]) {
+    if (directory >= directoryCount) continue;
+    const table = buffer.readUInt32LE(optional + 112 + directory * 8);
+    if (table === 0) continue;
+    for (let entry = fileOffset(table); ; entry += size) {
+      const address = buffer.readUInt32LE(entry + nameField);
+      if (address === 0) break;
+      const start = fileOffset(address);
+      names.push(buffer.toString("latin1", start, buffer.indexOf(0, start)));
+    }
+  }
+  return names;
+}
+
+// Rejects an addon that needs more than the operating system Node.js runs on.
+function verifyBinaryRequirements(buffer) {
+  if (readBinaryIdentity(buffer).format !== "PE") return;
+  const runtime = readPeImports(buffer).filter((name) =>
+    /^(?:concrt|msvcp|vcruntime)\d/i.test(name),
+  );
+  if (runtime.length > 0) {
+    throw new Error(`prebuild addon needs the Visual C++ runtime: ${runtime.join(", ")}`);
+  }
+}
+
 async function readAddon(archiveBuffer) {
   // Decode only the checksummed bytes. No archive path is ever used for filesystem I/O.
   const data = gunzipSync(archiveBuffer, { maxOutputLength: maxAddonBytes + 1024 * 1024 });
@@ -163,6 +216,7 @@ async function validateArchiveFile({
   verifyArchiveChecksum(archiveBuffer, checksumContents, archiveName);
   const addon = await readAddon(archiveBuffer);
   verifyBinaryTarget(addon, platform, arch, libcTag);
+  verifyBinaryRequirements(addon);
   const extractionRoot = fs.mkdtempSync(path.join(path.dirname(archivePath), ".verified-"));
   try {
     const addonPath = path.join(extractionRoot, moduleName);
@@ -209,6 +263,7 @@ module.exports = {
   sha256,
   validateArchiveFile,
   verifyArchiveChecksum,
+  verifyBinaryRequirements,
   verifyBinaryTarget,
   writeChecksumFile,
 };

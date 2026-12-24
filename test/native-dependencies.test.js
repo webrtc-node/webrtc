@@ -6,6 +6,12 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const { moduleName, verifyBinaryRequirements } = require("../scripts/prebuild-integrity");
+
+test("the built addon needs nothing beyond the supported operating systems", () => {
+  const addon = path.join(__dirname, "..", "build", "Release", moduleName);
+  verifyBinaryRequirements(fs.readFileSync(addon));
+});
 
 if (process.platform === "win32") {
   test("Ninja rejects an MSVC target that differs from the requested Windows architecture", () => {

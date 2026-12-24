@@ -99,6 +99,10 @@ MSVC developer shell targeting the requested architecture, a clean `build/`
 directory and `CMAKE_GENERATOR=Ninja Multi-Config`. The compiler cache is
 optional for local builds.
 
+The addon links the Visual C++ runtime statically, because Node.js does not
+ship it and a clean Windows installation may lack it. Prebuild validation
+rejects an addon that imports those DLLs.
+
 The ARM64 static
 triplet builds OpenSSL C code with `/Od` to avoid an access violation during
 DTLS handshakes with optimized MSVC builds. OpenSSL assembly implementations,

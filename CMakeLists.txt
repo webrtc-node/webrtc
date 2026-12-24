@@ -24,6 +24,14 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+if(MSVC)
+  # Node.js does not ship the Visual C++ runtime, so link it into the addon. The
+  # static OpenSSL packages already use it. Dependencies with an older minimum
+  # CMake version need the policy default to honor the setting.
+  set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 if(DEFINED napi_build_version)
   set(WEBRTC_NODE_NAPI_VERSION "${napi_build_version}")
 else()
