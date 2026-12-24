@@ -270,17 +270,24 @@ private:
 			return Napi::ArrayBuffer::New(env, 0);
 
 		// Copying small payloads is cheaper than a finalizer-tracked external buffer.
-		if (event.bytes.size() <= SMALL_PAYLOAD_COPY_BYTES) {
-			Napi::ArrayBuffer copy = Napi::ArrayBuffer::New(env, event.bytes.size());
-			std::memcpy(copy.Data(), event.bytes.data(), event.bytes.size());
-			return copy;
+		if (event.bytes.size() > SMALL_PAYLOAD_COPY_BYTES) {
+			auto bytes = std::make_unique<rtc::binary>(std::move(event.bytes));
+			napi_value buffer;
+			const napi_status status = napi_create_external_arraybuffer(
+			    env, bytes->data(), bytes->size(),
+			    [](napi_env, void *, void *hint) { delete static_cast<rtc::binary *>(hint); },
+			    bytes.get(), &buffer);
+			if (status == napi_ok) {
+				bytes.release();
+				return Napi::Value(env, buffer);
+			}
+			// Runtimes with a V8 memory cage, such as Electron, reject external buffers.
+			event.bytes = std::move(*bytes);
 		}
 
-		auto *bytes = new rtc::binary(std::move(event.bytes));
-		return Napi::ArrayBuffer::New(
-		    env, bytes->data(), bytes->size(),
-		    [](Napi::Env, void *, rtc::binary *finalizedBytes) { delete finalizedBytes; },
-		    bytes);
+		Napi::ArrayBuffer copy = Napi::ArrayBuffer::New(env, event.bytes.size());
+		std::memcpy(copy.Data(), event.bytes.data(), event.bytes.size());
+		return copy;
 	}
 
 	static Napi::Object EventToObject(Napi::Env env, NativeEvent &event);
