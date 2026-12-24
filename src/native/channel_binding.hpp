@@ -566,6 +566,20 @@ Napi::Object EventDispatcher::EventToObject(Napi::Env env, NativeEvent &event) {
 		object.Set("channelId", event.channelId);
 	if (!event.state.empty())
 		object.Set("state", event.state);
+	if (event.ice) {
+		const auto &ice = *event.ice;
+		object.Set("role", ice.controlling ? "controlling" : "controlled");
+		object.Set("localUfrag", ice.localUfrag);
+		object.Set("remoteUfrag", ice.remoteUfrag);
+		if (ice.local && ice.remote) {
+			auto pair = Napi::Object::New(env);
+			pair.Set("local", CandidateToObject(env, *ice.local));
+			pair.Set("remote", CandidateToObject(env, *ice.remote));
+			object.Set("pair", pair);
+		} else {
+			object.Set("pair", env.Null());
+		}
+	}
 	if (!event.descriptionType.empty()) {
 		Napi::Object description = Napi::Object::New(env);
 		description.Set("type", event.descriptionType);

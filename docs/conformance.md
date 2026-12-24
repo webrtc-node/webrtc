@@ -6,7 +6,7 @@ separately with `npm run e2e:chrome`; WPT remains the API semantics contract.
 This project targets the WebRTC data-channel profile exposed through
 `RTCPeerConnection` and `RTCDataChannel`.
 
-The Conformance workflow requires all **664 selected WPT subtests** to pass on
+The Conformance workflow requires all **672 selected WPT subtests** to pass on
 Linux, macOS, and Windows across Node 20, 22, 24, and 26. Ordinary push and
 pull-request CI runs the faster smoke checks listed in the manifest.
 
@@ -14,6 +14,8 @@ pull-request CI runs the faster smoke checks listed in the manifest.
 
 Expected-pass coverage currently includes:
 
+- Both variants of the candidate exchange protocol tests, including one-way
+  trickle, peer-reflexive candidate privacy and local candidate event ordering.
 - `RTCPeerConnection` construction, descriptions, signaling state, ICE state,
   ICE candidates, and data-channel negotiation
 - `RTCDataChannel` construction, id assignment, negotiated channels, ready

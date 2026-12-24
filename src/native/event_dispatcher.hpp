@@ -67,7 +67,25 @@ public:
 	}
 };
 
+Napi::Object CandidateToObject(Napi::Env env, const rtc::Candidate &candidate) {
+	Napi::Object object = Napi::Object::New(env);
+	object.Set("candidate", candidate.candidate());
+	object.Set("sdpMid", candidate.mid());
+	object.Set("peerReflexive", candidate.type() == rtc::Candidate::Type::PeerReflexive);
+	object.Set("priority", candidate.priority());
+	object.Set("foundation", candidate.foundation());
+	object.Set("component", candidate.component());
+	if (candidate.transportType() == rtc::Candidate::TransportType::Udp)
+		object.Set("protocol", "udp");
+	if (auto address = candidate.address())
+		object.Set("address", *address);
+	if (auto port = candidate.port())
+		object.Set("port", *port);
+	return object;
+}
+
 struct NativeEvent {
+	std::shared_ptr<const rtc::PeerConnection::IceUpdate> ice;
 	std::shared_ptr<EventDispatcher> dispatcher;
 	std::string target;
 	std::string type;

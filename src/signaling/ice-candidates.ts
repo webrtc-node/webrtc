@@ -1,4 +1,3 @@
-import { markExplicitIceCandidateExchange } from "../compatibility/local-peers";
 import { makeDOMException, mapNativeError } from "../errors";
 import type { RTCPeerConnection } from "../peer-connection";
 import type { NormalizedCandidateInit } from "../sdp";
@@ -7,6 +6,7 @@ import {
   RTCIceCandidate,
   resolveCandidateMid,
   sameCandidate,
+  selectCandidateSections,
 } from "../sdp";
 import { nextTask } from "../timing";
 import { refreshCurrentOrPendingRemoteDescription } from "./descriptions";
@@ -23,66 +23,23 @@ export async function addIceCandidate(pc: RTCPeerConnection, normalized: Normali
       refreshCurrentOrPendingRemoteDescription(pc, remoteDescription);
       return;
     }
+    const { targets } = selectCandidateSections(pc._remoteDescription, normalized);
+    if (targets.some((section) => section.lines.includes("a=end-of-candidates"))) return;
     const nativeCandidate = normalized.toJSON();
     if (nativeCandidate.sdpMid === null) {
       nativeCandidate.sdpMid = resolveCandidateMid(pc._remoteDescription, normalized);
     }
-    if (nativeCandidate.candidate) {
-      rememberRemoteIceCandidate(
-        pc,
-        new RTCIceCandidate({
-          candidate: nativeCandidate.candidate,
-          sdpMid: nativeCandidate.sdpMid,
-          sdpMLineIndex: nativeCandidate.sdpMLineIndex,
-          usernameFragment: nativeCandidate.usernameFragment,
-        }),
-      );
-      markExplicitIceCandidateExchange(pc);
-    }
     if (shouldDeferRemoteCandidateUntilLocalAnswer(pc)) {
       queuePendingRemoteCandidatesForNative(pc, [normalized]);
-      refreshCurrentOrPendingRemoteDescription(pc, remoteDescription);
-      return;
-    }
-    pc._ensureNativePeerConnection().addRemoteCandidate(nativeCandidate);
-    refreshCurrentOrPendingRemoteDescription(pc, remoteDescription);
-  } catch (error) {
-    throw mapNativeError(error, "OperationError");
-  }
-}
-
-export async function addExchangedLocalCandidate(
-  pc: RTCPeerConnection,
-  candidate: NormalizedCandidateInit,
-) {
-  if (!candidate.candidate) return;
-  pc._sameProcessIceCandidateExchange = true;
-  if (pc._pairedPeer) pc._pairedPeer._sameProcessIceCandidateExchange = true;
-  rememberRemoteIceCandidate(pc, candidate);
-  markExplicitIceCandidateExchange(pc);
-  if (!pc.remoteDescription) {
-    if (!pc._pendingIce.some((entry) => sameCandidate(entry, candidate))) {
-      pc._pendingIce.push(candidate);
-    }
-    return;
-  }
-
-  if (pc._remoteDescription?.sdp?.includes(candidate.candidate)) return;
-  const nativeCandidate = candidate.toJSON();
-  if (nativeCandidate.sdpMid === null) {
-    nativeCandidate.sdpMid = resolveCandidateMid(pc._remoteDescription, candidate);
-  }
-  try {
-    const remoteDescription = appendRemoteCandidateToDescription(pc._remoteDescription, candidate);
-    if (shouldDeferRemoteCandidateUntilLocalAnswer(pc)) {
-      queuePendingRemoteCandidatesForNative(pc, [candidate]);
     } else {
       pc._ensureNativePeerConnection().addRemoteCandidate(nativeCandidate);
     }
+    const accepted = new RTCIceCandidate(nativeCandidate);
+    rememberRemoteIceCandidate(pc, accepted);
+    pc._iceTransport()?._rememberSignaledAddress(accepted);
     refreshCurrentOrPendingRemoteDescription(pc, remoteDescription);
-  } catch {
-    // Exchanged local candidates are delivered from event handlers that do
-    // not await addIceCandidate(); keep them best-effort like browser ICE.
+  } catch (error) {
+    throw mapNativeError(error, "OperationError");
   }
 }
 
@@ -119,13 +76,7 @@ export function rememberRemoteIceCandidate(
 }
 
 function shouldDeferRemoteCandidateUntilLocalAnswer(pc: RTCPeerConnection) {
-  return (
-    pc._remoteDescription?.type === "offer" &&
-    (pc._signalingState === "have-remote-offer" ||
-      pc._pairedPeer?.signalingState === "have-local-offer" ||
-      pc._operationsPending > 0 ||
-      (pc._pairedPeer?._operationsPending ?? 0) > 0)
-  );
+  return pc._remoteDescription?.type === "offer" && pc._signalingState === "have-remote-offer";
 }
 
 export function queuePendingRemoteCandidatesForNative(
@@ -150,8 +101,8 @@ export function flushPendingRemoteCandidatesForNative(pc: RTCPeerConnection) {
         nativeCandidate.sdpMid = resolveCandidateMid(pc._remoteDescription, candidate);
       }
       pc._ensureNativePeerConnection().addRemoteCandidate(nativeCandidate);
-    } catch {
-      // Same-process and inline SDP candidate races are best-effort.
+    } catch (error) {
+      throw mapNativeError(error, "OperationError");
     }
   }
 }
