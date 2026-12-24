@@ -5,7 +5,7 @@ const path = require("node:path");
 // Read the compiler's value symbols so generics, overloads, type-only
 // exports and nested declaration signatures need no text parsing.
 async function declaredSurface(root = path.resolve(__dirname, "..")) {
-  const { API, SymbolFlags } = await import("typescript/unstable/sync");
+  const { API, SymbolFlags } = await import("typescript/sync");
   const config = path.join(root, "tsconfig.declarations.json");
   const compiler = new API();
   let snapshot;
@@ -17,7 +17,7 @@ async function declaredSurface(root = path.resolve(__dirname, "..")) {
     );
   }
   try {
-    snapshot = compiler.updateSnapshot({ openProjects: [config] });
+    snapshot = compiler.createSnapshot({ openProjects: [config] });
     const { program, checker } = snapshot.getProject(config);
     const file = program.getSourceFile(path.join(root, "index.d.ts"));
     if (!file || program.getSyntacticDiagnostics(file.fileName).length)
