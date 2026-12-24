@@ -1624,6 +1624,88 @@ test("only unannounced bindings buffer early events and stream reuse cannot revi
   assert.deepEqual(delivered.slice(5), ["announced", "current"]);
 });
 
+test("a backlog at channel announcement leaves the announcement queue in one task per message run", async (t) => {
+  const peer = new RTCPeerConnection();
+  t.after(() => peer.close());
+  const incoming = fakeNativeDataChannel();
+  const id = incoming.bindingId;
+  const target = { target: "datachannel", channelId: id };
+  peer._native = { isDataChannelPending: () => true, close() {} };
+  const count = 2000;
+  const sendRun = (start) =>
+    peer._handleNativeMessages(
+      new Uint32Array(count).fill(id),
+      Array.from({ length: count }, (_, i) => String(start + i)),
+    );
+  const nextTask = () => new Promise(setImmediate);
+
+  sendRun(0);
+  peer._handleNativeEvent({ ...target, type: "senddrain" });
+  sendRun(count);
+  peer._handleNativeEvent({
+    target: "peerconnection",
+    type: "datachannel",
+    channel: incoming,
+    channelId: id,
+    channelReadyState: "open",
+  });
+  const { channel } = await waitFor(peer, "datachannel");
+  const received = [];
+  let microtasks = 0;
+  channel.onmessage = ({ data }) => {
+    // Every message still needs its own task, with microtasks run in between.
+    assert.equal(microtasks, received.length);
+    received.push(Number(data));
+    queueMicrotask(() => microtasks++);
+  };
+  const closed = waitFor(channel, "close");
+  // These arrive while the backlog is draining and must stay behind it.
+  sendRun(count * 2);
+  peer._handleNativeEvent({ ...target, type: "close" });
+
+  // Two message runs, one event between them and the trailing close, plus one spare turn.
+  for (let turn = 0; turn < 5; turn++) await nextTask();
+  assert.equal(channel._queuedNativeEvents.length, 0);
+  assert.equal(channel._nativeEventDrainActive, false);
+
+  await closed;
+  assert.deepEqual(
+    received,
+    Array.from({ length: count * 3 }, (_, i) => i),
+  );
+});
+
+test("peer failure does not drop messages still queued behind the channel announcement", async (t) => {
+  const peer = new RTCPeerConnection();
+  t.after(() => peer.close());
+  const incoming = fakeNativeDataChannel();
+  const id = incoming.bindingId;
+  peer._native = { isDataChannelPending: () => true, close() {} };
+  const messages = Array.from({ length: 2000 }, (_, i) => String(i));
+  peer._handleNativeMessages(new Uint32Array(messages.length).fill(id), messages);
+  peer._handleNativeEvent({
+    target: "peerconnection",
+    type: "datachannel",
+    channel: incoming,
+    channelId: id,
+    channelReadyState: "open",
+  });
+  const { channel } = await waitFor(peer, "datachannel");
+  const received = [];
+  const closed = waitFor(channel, "close");
+  channel.onmessage = ({ data }) => {
+    received.push(data);
+    if (received.length > 1) return;
+    peer._handleNativeEvent({
+      target: "peerconnection",
+      type: "connectionstatechange",
+      state: "failed",
+    });
+  };
+  await closed;
+  assert.deepEqual(received, messages);
+});
+
 test("peer close discards pending and late native message batches", (t) => {
   const pc = new RTCPeerConnection();
   t.after(() => pc.close());
