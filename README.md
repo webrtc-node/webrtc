@@ -56,9 +56,10 @@ backpressure.
 
 ## Features
 
-- **Browser-compatible API.** Code written against browser `RTCPeerConnection`
-  and `RTCDataChannel` runs unchanged, including events, `bufferedAmount`, and
-  DOMException errors. Interoperability with Chrome is tested in CI.
+- **Browser-compatible API.** `RTCPeerConnection` and `RTCDataChannel` behave as
+  in browsers, including events, `bufferedAmount`, and DOMException errors.
+  [Divergences](docs/divergences.md) lists the exceptions. Interoperability with
+  Chrome is tested in CI.
 - **Event loop stays free.** SCTP, DTLS, and socket work runs on native threads,
   so heavy sending does not block your application.
 - **Installs without scripts.** Prebuilt binaries for eight targets ship as
@@ -84,11 +85,19 @@ Node.js 20 or newer.
 
 The package manager installs the matching binary as an optional dependency,
 such as `@webrtc-node/webrtc-linux-x64-glibc`, and no install script runs.
-For other platforms, build from source as described in
-[docs/development.md](docs/development.md#native-binaries).
+[Installation](docs/installation.md) covers minimum system versions, containers,
+bundlers, and other platforms.
+
+An idle open connection does not keep Node.js running. See
+[Process lifetime](docs/installation.md#process-lifetime).
 
 ## Documentation
 
+- [Installation](docs/installation.md): system requirements, containers, and
+  bundlers
+- [Compatibility](docs/compatibility.md): what version numbers promise, and
+  supported Node.js versions
+- [Upgrading](docs/upgrading.md): changes that can affect your application
 - [Architecture](docs/architecture.md): native threading, send backlog, and
   event dispatch
 - [Conformance](docs/conformance.md): the selected WPT suite and how it runs

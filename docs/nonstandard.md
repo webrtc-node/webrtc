@@ -2,8 +2,9 @@
 
 The `nonstandard` namespace exposes a small, typed set of libdatachannel
 capabilities for advanced integrations. These APIs are
-implementation-specific, may change between minor releases, and are not part of
-this package's W3C compatibility claims.
+implementation-specific and are not part of this package's W3C compatibility
+claims. [Versioning and compatibility](compatibility.md) says when they can
+change.
 
 ## Raw native binding
 
