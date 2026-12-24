@@ -140,21 +140,21 @@ struct EventDispatcher : public std::enable_shared_from_this<EventDispatcher> {
 			return;
 		}
 
-		bool scheduleDispatch = false;
 		std::lock_guard<std::mutex> lock(lifecycleMutex);
-		if (!active) {
+		if (!active)
+			return;
+		if (openBatch) {
+			openBatch->push_back(std::move(event));
 			return;
 		}
 
-		pendingEvents.push_back(std::move(event));
-		if (!dispatchScheduled) {
-			dispatchScheduled = true;
-			scheduleDispatch = true;
-		}
-		if (!scheduleDispatch)
-			return;
-
-		QueueDispatchLocked();
+		auto batch = std::make_shared<MessageBatch>();
+		batch->push_back(std::move(event));
+		auto *queued = new QueuedBatch{shared_from_this(), batch};
+		if (tsfn.NonBlockingCall(queued, DispatchBatch) == napi_ok)
+			openBatch = std::move(batch);
+		else
+			delete queued;
 	}
 
 	void EmitDirect(NativeEvent event) {
@@ -166,6 +166,8 @@ struct EventDispatcher : public std::enable_shared_from_this<EventDispatcher> {
 			return;
 		}
 
+		// Later messages need a new batch so they cannot arrive before this event.
+		openBatch.reset();
 		napi_status status = tsfn.NonBlockingCall(queued, DispatchDirect);
 		if (status != napi_ok) {
 			if (queued->channel)
@@ -188,9 +190,8 @@ struct EventDispatcher : public std::enable_shared_from_this<EventDispatcher> {
 
 	void Close() {
 		std::lock_guard<std::mutex> lock(lifecycleMutex);
-		pendingEvents.clear();
+		openBatch.reset();
 		pendingChannels.clear();
-		dispatchScheduled = false;
 		if (active) {
 			active = false;
 			tsfn.Release();
@@ -198,22 +199,31 @@ struct EventDispatcher : public std::enable_shared_from_this<EventDispatcher> {
 	}
 
 private:
+	using MessageBatch = std::vector<NativeEvent>;
+
+	// Each batch holds its own place in the thread-safe function queue.
+	struct QueuedBatch {
+		std::shared_ptr<EventDispatcher> dispatcher;
+		std::shared_ptr<MessageBatch> batch;
+	};
+
 	EventDispatcher(Napi::Env env, Napi::Function callback)
 	    : tsfn(NativeDispatcher::New(env, callback, "webrtc-node events")) {
 		tsfn.Unref(env);
 	}
 
-	void Drain(Napi::Env env, Napi::Function callback) {
-		std::vector<NativeEvent> events;
+	void Deliver(Napi::Env env, Napi::Function callback,
+	             const std::shared_ptr<MessageBatch> &batch) {
 		{
 			std::lock_guard<std::mutex> lock(lifecycleMutex);
-			if (pendingEvents.empty()) {
-				dispatchScheduled = false;
+			if (!active)
 				return;
-			}
-			events.swap(pendingEvents);
+			if (openBatch == batch)
+				openBatch.reset();
 		}
 
+		// No producer can reach the batch once it is no longer open.
+		auto &events = *batch;
 		// Message batches cross as (channel ids, payloads) so each message costs one
 		// element store rather than a five-property object built through Node-API.
 		const size_t count = events.size();
@@ -225,32 +235,12 @@ private:
 			payloads.Set(i, MessagePayloadToValue(env, events[i]));
 		}
 		callback.Call({Napi::Uint32Array::New(env, count, idsBuffer, 0), payloads});
-
-		std::lock_guard<std::mutex> lock(lifecycleMutex);
-		if (!active || pendingEvents.empty()) {
-			dispatchScheduled = false;
-			return;
-		}
-		QueueDispatchLocked();
 	}
 
-	void QueueDispatchLocked() {
-		auto *dispatcher = new std::shared_ptr<EventDispatcher>(shared_from_this());
-		napi_status status = tsfn.NonBlockingCall(dispatcher, DispatchQueued);
-		if (status != napi_ok) {
-			dispatchScheduled = false;
-			pendingEvents.clear();
-			delete dispatcher;
-		}
-	}
-
-	static void DispatchQueued(Napi::Env env, Napi::Function callback,
-	                           std::shared_ptr<EventDispatcher> *dispatcher) {
-		std::shared_ptr<EventDispatcher> scoped = std::move(*dispatcher);
-		delete dispatcher;
-		if (!env || !callback)
-			return;
-		scoped->Drain(env, callback);
+	static void DispatchBatch(Napi::Env env, Napi::Function callback, QueuedBatch *queued) {
+		std::unique_ptr<QueuedBatch> scoped(queued);
+		if (env && callback)
+			scoped->dispatcher->Deliver(env, callback, scoped->batch);
 	}
 
 	static void DispatchDirect(Napi::Env env, Napi::Function callback, NativeEvent *event) {
@@ -299,9 +289,8 @@ private:
 
 	bool active = true;
 	std::mutex lifecycleMutex;
-	std::vector<NativeEvent> pendingEvents;
+	std::shared_ptr<MessageBatch> openBatch; // guarded by lifecycleMutex; accepts messages
 	std::unordered_set<uint32_t> pendingChannels;
-	bool dispatchScheduled = false;
 	NativeDispatcher tsfn;
 };
 
