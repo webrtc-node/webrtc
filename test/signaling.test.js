@@ -640,3 +640,44 @@ test("negotiationneeded follows data channels, rollback and restartIce", async (
     await peer.setLocalDescription({ type: "rollback" });
   }
 });
+
+test("either side can renegotiate after the remote peer restarted ICE", async (t) => {
+  const [page, node] = peers(t);
+  const channel = page.createDataChannel("restart");
+  const opened = waitFor(channel, "open");
+  trickle(page, node);
+  await page.setLocalDescription();
+  await node.setRemoteDescription(page.localDescription);
+  await node.setLocalDescription();
+  await page.setRemoteDescription(node.localDescription);
+  await opened;
+
+  // A browser answers and offers with new credentials from here on.
+  const restarted = (type) => ({
+    type,
+    sdp: page.localDescription.sdp
+      .replace(/a=ice-ufrag:.*/g, "a=ice-ufrag:restarted")
+      .replace(/a=ice-pwd:.*/g, "a=ice-pwd:restartedrestartedrestarted")
+      .replace(/a=setup:.*/g, type === "offer" ? "a=setup:actpass" : "a=setup:passive"),
+  });
+  await node.setRemoteDescription(restarted("offer"));
+  await node.setLocalDescription();
+  for (let round = 0; round < 2; round += 1) {
+    await node.setLocalDescription();
+    await node.setRemoteDescription(restarted("answer"));
+    await node.setRemoteDescription(restarted("offer"));
+    await node.setLocalDescription();
+    assert.equal(node.signalingState, "stable");
+  }
+  const message = waitFor(channel, "message");
+  node._channels.values().next().value.send("still connected");
+  assert.equal((await message).data, "still connected");
+
+  function trickle(...pair) {
+    for (const [from, to] of [pair, pair.toReversed()]) {
+      from.addEventListener("icecandidate", ({ candidate }) => {
+        if (candidate) to.addIceCandidate(candidate);
+      });
+    }
+  }
+});

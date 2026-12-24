@@ -78,6 +78,7 @@ import {
   dataOnlyDescription,
   dataSectionMid,
   extractIceCandidatesFromDescription,
+  firstIceParameters,
   hasDataMediaSection,
   hasDifferentIceCredentials,
   hasTrickleIceOption,
@@ -214,6 +215,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _nonstandardPreparedLocalDescriptionType: string | null;
   _pendingIceRestartCredentials: IceCredentials | null;
   _iceRestartPending: boolean;
+  // The remote credentials native ICE uses. A remote restart changes the
+  // descriptions but not the native generation.
+  _nativeRemoteIceCredentials: IceCredentials | null;
   _jsOnlyIceRestartOfferPending: boolean;
   _jsOnlyIceRestartRemoteOffer: boolean;
   _pendingRemoteCandidatesForNative: NormalizedCandidateInit[];
@@ -297,6 +301,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._nativeCandidateGatheringScheduled = false;
     this._candidateGatheringFailed = false;
     this._iceRestartPending = false;
+    this._nativeRemoteIceCredentials = null;
     this._pendingIceRestartCredentials = null;
     this._jsOnlyIceRestartOfferPending = false;
     this._jsOnlyIceRestartRemoteOffer = false;
@@ -1103,10 +1108,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
       if (deferredCandidatesForNative.length > 0) {
         nativeRemoteDescription = stripIceCandidateLinesFromDescription(remoteDescription);
       }
-      const nativePeer = this._ensureNativePeerConnection();
-      nativePeer.setRemoteDescription(
-        dataOnlyDescription(nativeRemoteDescription, this._nativeDataMid()).toJSON(),
-      );
+      this._setNativeRemoteDescription(nativeRemoteDescription);
       if (
         this._pendingRemoteDescription &&
         hasDifferentIceCredentials(this._pendingRemoteDescription, remoteDescription)
@@ -1690,6 +1692,26 @@ export class RTCPeerConnection extends SimpleEventTarget {
   // Native keeps the mid of the data section it negotiated first.
   _nativeDataMid() {
     return dataSectionMid(this._native?.localDescription());
+  }
+
+  _setNativeRemoteDescription(description: SessionDescriptionType) {
+    const native = this._ensureNativePeerConnection();
+    const { type, sdp } = dataOnlyDescription(description, this._nativeDataMid());
+    const established =
+      hasDataMediaSection(this._currentLocalDescription) &&
+      hasDataMediaSection(this._currentRemoteDescription);
+    const credentials = established ? this._nativeRemoteIceCredentials : null;
+    native.setRemoteDescription({
+      type,
+      sdp: credentials ? rewriteIceCredentials(sdp, credentials) : sdp,
+    });
+    const applied = firstIceParameters(description);
+    if (!credentials && applied) {
+      this._nativeRemoteIceCredentials = {
+        iceUfrag: applied.usernameFragment,
+        icePwd: applied.password,
+      };
+    }
   }
 
   _localOfferInit(type: string) {
