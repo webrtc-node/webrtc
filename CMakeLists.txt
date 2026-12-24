@@ -145,6 +145,11 @@ if(UNIX AND NOT APPLE)
   target_link_options(${PROJECT_NAME} PRIVATE
     "LINKER:--exclude-libs,ALL"
   )
+  if(WEBRTC_NODE_STATIC_OPENSSL)
+    # Alpine's static OpenSSL carries debug information that triples the addon
+    # size. Keep the symbol table for readable native stack traces.
+    target_link_options(${PROJECT_NAME} PRIVATE "LINKER:--strip-debug")
+  endif()
 endif()
 
 if(MSVC)
