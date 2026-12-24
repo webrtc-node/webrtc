@@ -36,7 +36,7 @@ function record(peer) {
   };
 }
 
-test("a silent peer is reported as disconnected and recovers", { timeout: 60_000 }, async (t) => {
+async function connect(t) {
   const path = await udpPath(t);
   const a = new RTCPeerConnection();
   const b = new RTCPeerConnection();
@@ -51,6 +51,11 @@ test("a silent peer is reported as disconnected and recovers", { timeout: 60_000
   await b.setLocalDescription();
   await a.setRemoteDescription(path.route(1, await gathered(b)));
   await Promise.all([channel, remote].map((c) => c.readyState === "open" || once(c, "open")));
+  return { path, a, b, channel, remote };
+}
+
+test("a silent peer is reported as disconnected and recovers", { timeout: 60_000 }, async (t) => {
+  const { path, a, b, channel, remote } = await connect(t);
   const peers = [record(a), record(b)];
 
   path.cut = true;
@@ -71,4 +76,16 @@ test("a silent peer is reported as disconnected and recovers", { timeout: 60_000
     assert.match(states[1], /^(connected|completed)\/connected$/);
     assert.equal(states.length, 2);
   }
+});
+
+// The controlling peer has not nominated its pair yet when the path is cut.
+test("a peer lost right after connecting fails when consent expires", async (t) => {
+  const { path, a, b } = await connect(t);
+  const peers = [record(a), record(b)];
+  path.cut = true;
+  const start = Date.now();
+  await Promise.all(peers.map((peer) => peer.reached("failed")));
+  assert.ok(Date.now() - start < 35_000, `took ${Date.now() - start} ms`);
+  for (const { states } of peers)
+    assert.deepEqual(states, ["disconnected/disconnected", "failed/failed"]);
 });

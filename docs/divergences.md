@@ -185,6 +185,9 @@ When a peer disappears without closing, `iceConnectionState` and
 `connectionState` become `"disconnected"` after about 3 to 9 seconds. They
 return to `"connected"` when the peer responds again, or become `"failed"`
 about 30 seconds after its last response. Chrome gives up after about 15 seconds.
+RFC 7675 sends each consent check once. An unanswered check is repeated every
+second here, so that one lost packet is not reported as a lost peer. The
+repeats only go to a peer that has stopped answering.
 libdatachannel stops its transport at remote closure, so the facade reports
 the terminal states immediately instead of reproducing those timers. State
 change events fire only when the reported value changes, and `close()` fires no
