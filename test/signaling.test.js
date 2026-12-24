@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const { setTimeout: delay } = require("node:timers/promises");
 const test = require("node:test");
-const { RTCPeerConnection, RTCSessionDescription, RTCIceCandidate } = require("..");
+const { RTCPeerConnection, RTCSessionDescription, RTCIceCandidate, nonstandard } = require("..");
 
 function peers(t) {
   const offerer = new RTCPeerConnection();
@@ -641,8 +641,9 @@ test("negotiationneeded follows data channels, rollback and restartIce", async (
   }
 });
 
-test("either side can renegotiate after the remote peer restarted ICE", async (t) => {
+test("either side can renegotiate after a remote ICE restart that native cannot follow", async (t) => {
   const [page, node] = peers(t);
+  nonstandard.configurePeerConnection(node, { enableIceUdpMux: true });
   const channel = page.createDataChannel("restart");
   const opened = waitFor(channel, "open");
   trickle(page, node);

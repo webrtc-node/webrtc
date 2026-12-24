@@ -230,6 +230,14 @@ export class RTCPeerConnection extends SimpleEventTarget {
   // The remote credentials native ICE uses. A remote restart changes the
   // descriptions but not the native generation.
   _nativeRemoteIceCredentials: IceCredentials | null;
+  // The ICE generation in use, kept while native ICE restarts in case the
+  // restart is rolled back or the remote peer does not follow it.
+  _previousIceGeneration: {
+    localCandidates: RTCIceCandidate[];
+    remoteCredentials: IceCredentials | null;
+  } | null;
+  // Queued candidates of the replaced generation precede this native event.
+  _staleIceEventsUntil: string | null;
   _jsOnlyIceRestartOfferPending: boolean;
   _jsOnlyIceRestartRemoteOffer: boolean;
   _pendingRemoteCandidatesForNative: NormalizedCandidateInit[];
@@ -323,6 +331,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._candidateGatheringRolledBack = false;
     this._iceRestartPending = false;
     this._nativeRemoteIceCredentials = null;
+    this._previousIceGeneration = null;
+    this._staleIceEventsUntil = null;
     this._pendingIceRestartCredentials = null;
     this._jsOnlyIceRestartOfferPending = false;
     this._jsOnlyIceRestartRemoteOffer = false;
@@ -577,11 +587,17 @@ export class RTCPeerConnection extends SimpleEventTarget {
       this._discardIceRestartAfterRollback();
       let offer =
         this._prepareNonstandardLocalDescription("offer") || this._createNativeOffer().toJSON();
-      const jsOnlyIceRestart = this._iceRestartPending && !this._canApplyNativeIceCredentials();
+      const nativeIceRestart = this._iceRestartPending && this._supportsNativeIceRestart();
+      const jsOnlyIceRestart =
+        this._iceRestartPending && !nativeIceRestart && !this._canApplyNativeIceCredentials();
       if (this._iceRestartPending && !jsOnlyIceRestart) {
+        // Gathered candidates belong to the generation that the restart replaces.
+        const { sdp } = nativeIceRestart
+          ? stripIceCandidateLinesFromDescription(new RTCSessionDescription(offer))
+          : offer;
         offer = {
           type: offer.type,
-          sdp: rewriteIceCredentials(offer.sdp, this._ensureIceRestartCredentials()),
+          sdp: rewriteIceCredentials(sdp, this._ensureIceRestartCredentials()),
         };
       }
       this._lastCreatedOffer = new RTCSessionDescription(offer);
@@ -705,13 +721,14 @@ export class RTCPeerConnection extends SimpleEventTarget {
           }
         }
         rollbackLocalDescription(this);
+        this._restoreIceGeneration();
         restoreLocalTransportAfterRollback(this);
         this._syncStatesFromNative();
         this._signalingState = "stable";
         if (rollingBackInitialOffer) rollbackCandidateGathering(this);
         this._refreshIceRole();
         this._updateSctpTransport();
-        if (rollingBackInitialOffer && previousGatheringState !== "new") {
+        if (previousGatheringState !== this._iceGatheringState) {
           this.dispatchEvent(makeEvent("icegatheringstatechange"));
           this._iceTransport()?.dispatchEvent(makeEvent("gatheringstatechange"));
         }
@@ -835,7 +852,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
           (this._iceRestartPending ||
             (jsOnlyIceRestartDescription && !this._candidateGatheringRolledBack)) &&
           type === "offer";
-        const useJsOnlyIceRestart = hadIceRestartRequest && !this._canApplyNativeIceCredentials();
+        const nativeIceRestart = this._supportsNativeIceRestart();
+        const useJsOnlyIceRestart =
+          hadIceRestartRequest && !nativeIceRestart && !this._canApplyNativeIceCredentials();
         if (useJsOnlyIceRestart) {
           const localDescription = new RTCSessionDescription(
             normalized || this._lastCreatedOffer || this._createNativeOffer(),
@@ -845,9 +864,13 @@ export class RTCPeerConnection extends SimpleEventTarget {
           this._signalingState = "have-local-offer";
           appliedIceRestart = true;
         } else {
-          const localDescriptionInit = this._localOfferInit(type);
-          this._ensureNativePeerConnection().setLocalDescription(type, localDescriptionInit);
-          appliedIceRestart = hadIceRestartRequest;
+          if (nativeIceRestart) {
+            appliedIceRestart = this._setNativeLocalDescription(type, normalized);
+          } else {
+            const localDescriptionInit = this._localOfferInit(type);
+            this._ensureNativePeerConnection().setLocalDescription(type, localDescriptionInit);
+            appliedIceRestart = hadIceRestartRequest;
+          }
           const nativeDescription = this._ensureNativePeerConnection().localDescription();
           this._localDescription = nativeDescription
             ? this._alignLocalDescription(new RTCSessionDescription(nativeDescription))
@@ -876,8 +899,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
         this._dispatchSignalingStateChange();
       }
       if (appliedIceRestart) {
-        if (previousIceGatheringState === "complete") this._queueSyntheticIceRestartGathering();
-        this._restartIceOffered = this._restartIceRequested;
+        if (previousIceGatheringState === "complete" && !this._supportsNativeIceRestart())
+          this._queueSyntheticIceRestartGathering();
+        this._restartIceOffered = type === "offer" && this._restartIceRequested;
         this._clearIceRestartRequest();
       }
       await nextTask();
@@ -993,6 +1017,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
           }
         }
         rollbackRemoteDescription(this);
+        this._restoreIceGeneration();
         this._pendingRemoteCandidatesForNative = [];
         this._remoteCandidatesForwardedToNative = 0;
         this._remoteIceCandidates = extractIceCandidatesFromDescription(this._remoteDescription);
@@ -1110,7 +1135,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
       if (
         normalized.type === "offer" &&
         this._signalingState === "have-remote-offer" &&
-        hasDataMediaSection(this._currentRemoteDescription)
+        hasDataMediaSection(this._currentRemoteDescription) &&
+        !(
+          this._supportsNativeIceRestart() &&
+          hasDifferentIceCredentials(normalized, this._pendingRemoteDescription)
+        )
       ) {
         addRenegotiatedRemoteCandidates(this, normalized);
         setPendingRemoteDescription(this, normalized);
@@ -1144,8 +1173,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
       }
       this._setNativeRemoteDescription(nativeRemoteDescription);
       if (
-        this._pendingRemoteDescription &&
-        hasDifferentIceCredentials(this._pendingRemoteDescription, remoteDescription)
+        (this._pendingRemoteDescription || this._supportsNativeIceRestart()) &&
+        hasDifferentIceCredentials(this._remoteDescription, remoteDescription)
       ) {
         this._pendingRemoteCandidatesForNative = [];
         this._remoteCandidatesForwardedToNative = 0;
@@ -1743,18 +1772,129 @@ export class RTCPeerConnection extends SimpleEventTarget {
     const established =
       hasDataMediaSection(this._currentLocalDescription) &&
       hasDataMediaSection(this._currentRemoteDescription);
-    const credentials = established ? this._nativeRemoteIceCredentials : null;
+    const applied = firstIceParameters(description);
+    const newGeneration =
+      applied?.usernameFragment !== this._nativeRemoteIceCredentials?.iceUfrag ||
+      applied?.password !== this._nativeRemoteIceCredentials?.icePwd;
+    let restarting = false;
+    if (this._supportsNativeIceRestart()) {
+      if (type === "offer") {
+        // Only one restart can be pending, and this offer replaces it.
+        if (this._previousIceGeneration) {
+          this._suppressNextNativeSignalingState = "stable";
+          native.setRemoteDescription({ type: "rollback", sdp: "" });
+          this._restoreIceGeneration();
+        }
+        restarting = newGeneration;
+        if (restarting) this._keepIceGeneration();
+      } else if (this._previousIceGeneration) {
+        restarting = newGeneration;
+      }
+    }
+    const credentials = established && !restarting ? this._nativeRemoteIceCredentials : null;
     native.setRemoteDescription({
       type,
       sdp: credentials ? rewriteIceCredentials(sdp, credentials) : sdp,
     });
-    const applied = firstIceParameters(description);
     if (!credentials && applied) {
       this._nativeRemoteIceCredentials = {
         iceUfrag: applied.usernameFragment,
         icePwd: applied.password,
       };
     }
+    if (type === "answer" && this._previousIceGeneration) {
+      if (restarting) this._previousIceGeneration = null;
+      else {
+        // The remote peer did not follow the restart, so native canceled it.
+        const previousState = this._iceGatheringState;
+        this._restoreIceGeneration();
+        if (this._iceGatheringState !== previousState) {
+          this._iceTransport()?.dispatchEvent(makeEvent("gatheringstatechange"));
+          this.dispatchEvent(makeEvent("icegatheringstatechange"));
+        }
+      }
+    }
+  }
+
+  // Native ICE restarts next to the connected generation. A multiplexed UDP
+  // port cannot carry both, so there the restart only exists in signaling.
+  _supportsNativeIceRestart() {
+    return (
+      !this._nonstandardConfiguration.enableIceUdpMux &&
+      hasDataMediaSection(this._currentLocalDescription) &&
+      hasDataMediaSection(this._currentRemoteDescription)
+    );
+  }
+
+  _keepIceGeneration() {
+    this._previousIceGeneration = {
+      localCandidates: this._localIceCandidates,
+      remoteCredentials: this._nativeRemoteIceCredentials,
+    };
+  }
+
+  // Native went back to the previous generation.
+  _restoreIceGeneration() {
+    const previous = this._previousIceGeneration;
+    if (!previous || !this._native) return;
+    this._previousIceGeneration = null;
+    this._localIceCandidates = previous.localCandidates;
+    this._nativeRemoteIceCredentials = previous.remoteCredentials;
+    this._ignoreStaleIceEvents("stable");
+    const state = this._native.iceGatheringState;
+    if (this._iceGatheringState !== "new") this._iceGatheringState = state;
+  }
+
+  _ignoreStaleIceEvents(nativeSignalingState: string) {
+    this._deferredIceEvents = this._deferredIceEvents.filter(
+      ({ type }) => type !== "localcandidate" && type !== "icegatheringstatechange",
+    );
+    this._staleIceEventsUntil = nativeSignalingState;
+  }
+
+  // Returns whether the description starts a new local ICE generation.
+  _setNativeLocalDescription(type: string, description: SessionDescriptionType | null) {
+    const native = this._ensureNativePeerConnection();
+    if (type !== "offer") {
+      const restarting = this._previousIceGeneration !== null;
+      native.setLocalDescription(type);
+      if (restarting) {
+        this._previousIceGeneration = null;
+        this._startIceGeneration("stable");
+      }
+      return restarting;
+    }
+    let credentials: IceCredentials | undefined;
+    if (!description) {
+      if (this._iceRestartPending) credentials = this._ensureIceRestartCredentials();
+    } else if (hasDifferentIceCredentials(description, this._localDescription)) {
+      const parameters = firstIceParameters(description);
+      if (parameters)
+        credentials = { iceUfrag: parameters.usernameFragment, icePwd: parameters.password };
+    }
+    if (credentials && this._previousIceGeneration) {
+      // Only one restart can be pending, and this offer replaces it.
+      native.setLocalDescription("rollback");
+      this._restoreIceGeneration();
+      const current = firstIceParameters(this._currentLocalDescription);
+      if (current?.usernameFragment === credentials.iceUfrag) credentials = undefined;
+    }
+    native.setLocalDescription(type, credentials);
+    if (!credentials) return false;
+    this._keepIceGeneration();
+    this._startIceGeneration("have-local-offer");
+    return true;
+  }
+
+  _startIceGeneration(nativeSignalingState: string) {
+    this._localIceCandidates = [];
+    this._nativeGatheringEvents = [];
+    this._ignoreStaleIceEvents(nativeSignalingState);
+    // Configuration changes since the last generation apply now.
+    this._native?.setIceConfiguration({
+      iceServers: supportedIceServers(this._configuration.iceServers),
+      iceTransportPolicy: this._configuration.iceTransportPolicy,
+    });
   }
 
   _localOfferInit(type: string) {
@@ -1780,6 +1920,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     if (!hasDataMediaSection(description) || !hasDataMediaSection(this._currentRemoteDescription)) {
       return false;
     }
+    if (this._supportsNativeIceRestart()) return false;
     return hasDifferentIceCredentials(description, this._currentRemoteDescription);
   }
 
@@ -1990,6 +2131,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
         // Closed peers must ignore late native callbacks; channel close is best-effort.
       }
       return;
+    }
+    if (this._staleIceEventsUntil !== null) {
+      if (event.type === "localcandidate" || event.type === "icegatheringstatechange") return;
+      if (event.type === "signalingstatechange" && event.state === this._staleIceEventsUntil)
+        this._staleIceEventsUntil = null;
     }
     if (
       !this._processingDeferredIceEvent &&

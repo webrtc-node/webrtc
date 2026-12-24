@@ -566,7 +566,8 @@ private:
 	// A rollback discards a gathering transport without a completion event.
 	void ReleaseUnlessGathering(Napi::Env env) {
 		if (binding_->peerConnection &&
-		    binding_->peerConnection->gatheringState() == rtc::PeerConnection::GatheringState::New)
+		    binding_->peerConnection->gatheringState() !=
+		        rtc::PeerConnection::GatheringState::InProgress)
 			binding_->dispatcher->ReleaseEventLoop(env);
 	}
 

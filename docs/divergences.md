@@ -325,32 +325,26 @@ expected-pass WPT set until native ICE-server error events are available.
 
 ## ICE restart
 
-The default libdatachannel/libjuice path only accepts custom local ICE
-credentials before candidate gathering starts. After gathering has started, the
-facade treats `restartIce()` as a W3C-shaped renegotiation request and preserves
-existing data channels through the offer/answer exchange. It keeps the existing
-ICE ufrag/password because advertising credentials that the native transport did
-not adopt would disconnect browser peers.
+`restartIce()` and `createOffer({ iceRestart: true })` start a new ICE
+generation with new credentials, candidates and the current configuration. The
+connected generation carries data until the new one connects, so channels stay
+open, and a connection can move after either peer changes network. A restart
+from the remote peer is answered the same way. If the new generation cannot
+connect, the previous one stays in use.
 
-Rolling back a local restart offer preserves the established ICE candidates
-and peer association. Rolling back the initial offer clears the pending
-transport state.
+Impact:
 
-Impact: the selected suite covers data-channel liveness with
-`RTCDataChannel-iceRestart.html`, closed-state no-op behavior from
-`RTCPeerConnection-restartIce.https.html`, and data-channel explicit rollback
-gathering timing from
-`RTCPeerConnection-explicit-rollback-iceGatheringState.html`. When native
-gathering is already complete, the JS facade replays browser-shaped
-`gathering`/`complete` events for the restart offer so WPT-visible task timing
-matches the WebRTC API, but this does not imply fresh native ICE credentials.
-Chrome E2E verifies that this fallback remains connected. A restart that the
-remote peer starts is answered the same way: signaling completes, and the
-existing ICE generation stays in use on both sides. An ICE restart therefore
-cannot recover a connection after either peer changes network. Create a new
-`RTCPeerConnection` in that case. WPT cases that
-assert fresh local ICE credentials, media behavior, or detailed restart
-signaling remain outside the current expected-pass set.
+- The restart has to begin before `iceConnectionState` becomes `"failed"`.
+  libdatachannel closes its transports at that point, about 30 seconds after the
+  last response from the peer. Restart on `"disconnected"`, or create a new
+  `RTCPeerConnection`. Browsers can restart after `"failed"`.
+- `iceConnectionState` keeps its value during a restart instead of returning to
+  `"checking"`.
+- Peers with `enableIceUdpMux` cannot run two generations on their port. They
+  complete the signaling, but keep the credentials and the path in use. A
+  restart cannot recover their connection.
+
+WPT cases that need media remain outside the current expected-pass set.
 
 ## SCTP stream limit
 

@@ -72,8 +72,8 @@ export function rollbackCandidateGathering(pc: RTCPeerConnection) {
 }
 
 export function restoreLocalTransportAfterRollback(pc: RTCPeerConnection) {
-  // Restart offers on an established data transport reuse its native ICE
-  // generation. Discard the offer's registration, not that generation.
+  // An established data transport keeps its ICE generation when an offer is
+  // rolled back. Discard the offer's registration, not that generation.
   const established =
     hasDataMediaSection(pc._currentLocalDescription) &&
     hasDataMediaSection(pc._currentRemoteDescription);
@@ -123,13 +123,14 @@ export async function implicitRollbackLocalDescription(pc: RTCPeerConnection) {
     }
   }
   rollbackLocalDescription(pc);
+  pc._restoreIceGeneration();
   restoreLocalTransportAfterRollback(pc);
   pc._syncStatesFromNative();
   pc._signalingState = "stable";
   if (rollingBackInitialOffer) rollbackCandidateGathering(pc);
   pc._refreshIceRole();
   pc._updateSctpTransport();
-  if (rollingBackInitialOffer && previousGatheringState !== "new") {
+  if (previousGatheringState !== pc._iceGatheringState) {
     pc.dispatchEvent(makeEvent("icegatheringstatechange"));
     pc._iceTransport()?.dispatchEvent(makeEvent("gatheringstatechange"));
   }

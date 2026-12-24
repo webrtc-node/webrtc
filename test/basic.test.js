@@ -1106,10 +1106,12 @@ test("restartIce renegotiates without closing data channels", async (t) => {
   const previousIceUfrag = descriptionIceUfrag(offerer.localDescription);
   offerer.restartIce();
   const restartOffer = await offerer.createOffer();
-  assert.equal(descriptionIceUfrag(restartOffer), previousIceUfrag);
+  assert.notEqual(descriptionIceUfrag(restartOffer), previousIceUfrag);
   await offerer.setLocalDescription(restartOffer);
   await answerer.setRemoteDescription(offerer.localDescription);
+  const previousAnswerUfrag = descriptionIceUfrag(answerer.currentLocalDescription);
   const restartAnswer = await answerer.createAnswer();
+  assert.notEqual(descriptionIceUfrag(restartAnswer), previousAnswerUfrag);
   await answerer.setLocalDescription(restartAnswer);
   await offerer.setRemoteDescription(answerer.localDescription);
 
