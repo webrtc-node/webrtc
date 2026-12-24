@@ -3,6 +3,29 @@
 The [changelog](../CHANGELOG.md) lists every change. This page covers those that
 can need a change in your application.
 
+## From 0.4 or earlier
+
+Version 1.0 makes these breaking changes.
+
+### An open connection keeps Node.js running
+
+A program that relied on exiting with a connection still open now stays up. Call
+`close()` on each peer when you are done with it. The remote peer then fails and
+releases its own process. Use `process.exit()` to leave without closing.
+
+```js
+// Before: the process exited here, even though the connection was open.
+channel.onmessage = ({ data }) => console.log(data);
+
+// After: close the peer to let the process exit.
+channel.onmessage = ({ data }) => {
+  console.log(data);
+  peer.close();
+};
+```
+
+If you kept a timer only to hold the process open, you can remove it.
+
 ## From 0.3 or earlier
 
 - `RTCSctpTransport.maxMessageSize` is always a number. It is 65,536 before

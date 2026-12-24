@@ -53,9 +53,11 @@ the Next.js standalone output, do not find the platform package. Add
 
 ## Process lifetime
 
-An open peer connection does not keep Node.js running, much like an unreferenced
-socket. A server normally stays up through its signaling connection. A script
-without one can exit while an idle connection is open, so keep a timer or
-another handle until you call `close()`. Node.js does stay up while candidates
+An open peer connection keeps Node.js running, like an open socket, until you
+call `close()` or the connection fails. Node.js also stays up while candidates
 gather and while an applied offer and answer connect. Without a usable network
-path, that ends in the `failed` state after about 40 seconds.
+path, that ends in the `failed` state after about 40 seconds. A peer that is
+still waiting for an answer does not keep Node.js running.
+
+If a script does not exit, look for a peer that was not closed. `process.exit()`
+ends the process regardless.

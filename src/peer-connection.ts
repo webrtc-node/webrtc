@@ -32,7 +32,6 @@ import {
   unsupportedIceServerReason,
 } from "./configuration";
 import {
-  CONNECTING_HOLD_TIMEOUT_MS,
   DATA_CHANNEL_ANNOUNCEMENT_WAIT_INTERVAL_MS,
   DATA_CHANNEL_ANNOUNCEMENT_WAIT_TIMEOUT_MS,
   DATA_CHANNEL_OPEN_REPAIR_INTERVAL_MS,
@@ -127,7 +126,8 @@ import {
   rememberRemoteIceCandidate,
 } from "./signaling/ice-candidates";
 import { afterOperationsIdle, chainOperation, closeOperations } from "./signaling/operations";
-import { nextTask } from "./timing";
+import type { EventLoopHold } from "./timing";
+import { holdEventLoop, nextTask } from "./timing";
 import { RTCSctpTransport } from "./transports";
 import { byteLength, toUSVString, validateByteLength } from "./webidl";
 
@@ -263,7 +263,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _associationFailed = false;
   _sctpConnectedTransitionScheduled: boolean;
   _sctpConnectedTransitionReady: boolean;
-  _connectingHold: ReturnType<typeof setTimeout> | null = null;
+  _eventLoopHold: EventLoopHold | null = null;
+  _eventLoopHoldReason: "connecting" | "open" | null = null;
   // Backing field for the ondatachannel accessor, which must stay an accessor.
   _ondatachannel: EventHandler;
   onconnectionstatechange: EventHandler;
@@ -1258,27 +1259,30 @@ export class RTCPeerConnection extends SimpleEventTarget {
   }
 
   // Native events do not keep Node running. Hold the event loop while an
-  // applied offer and answer are connecting, and let the process exit otherwise.
-  _updateConnectingHold() {
-    const connecting =
-      !this._closed &&
-      !this._selfRemoteDescription &&
+  // applied offer and answer are connecting and while the connection is open.
+  _updateEventLoopHold() {
+    let needed: "connecting" | "open" | null = null;
+    if (this._closed || this._selfRemoteDescription) needed = null;
+    else if (this._connectionState === "connected" || this._connectionState === "disconnected") {
+      // ICE either recovers a disconnected transport or reports it as failed.
+      needed = "open";
+    } else if (
       (this._connectionState === "new" || this._connectionState === "connecting") &&
       this._sctpTransport?.state === "connecting" &&
       hasDataMediaSection(this._currentLocalDescription) &&
-      hasDataMediaSection(this._currentRemoteDescription);
-    if (connecting) {
-      // The timer only bounds the hold. ICE normally connects or fails first.
-      this._connectingHold ??= setTimeout(() => {}, CONNECTING_HOLD_TIMEOUT_MS);
-    } else if (this._connectingHold) {
-      clearTimeout(this._connectingHold);
-      this._connectingHold = null;
+      hasDataMediaSection(this._currentRemoteDescription)
+    ) {
+      needed = "connecting";
     }
+    if (needed === this._eventLoopHoldReason) return;
+    this._eventLoopHoldReason = needed;
+    this._eventLoopHold?.release();
+    this._eventLoopHold = needed ? holdEventLoop(this, needed) : null;
   }
 
   _updateSctpTransport() {
     this._refreshSctpTransport();
-    this._updateConnectingHold();
+    this._updateEventLoopHold();
   }
 
   _refreshSctpTransport() {

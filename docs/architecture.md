@@ -31,14 +31,15 @@ collection rules for [peers](https://www.w3.org/TR/webrtc/#garbage-collection)
 and [channels](https://www.w3.org/TR/webrtc/#garbage-collection-0).
 
 The function does not keep the process running while a peer waits for its
-remote side or while an open connection is idle. Three kinds of bounded work
-hold the event loop:
+remote side. The following hold the event loop:
 
 - Candidate gathering, until it completes, the native transport closes or
   `close()` is called.
 - Connecting after an offer and answer are applied, until the data transport
   connects or fails. ICE gives up after about 40 seconds without a working
   candidate pair, and the hold ends after 60 seconds in any case.
+- An open connection, until `close()` is called or the connection fails. A
+  collected peer releases its hold.
 - Delivery between two peers in the same process, for up to one second after
   the sender's bytes drain.
 

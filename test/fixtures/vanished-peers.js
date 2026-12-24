@@ -38,6 +38,8 @@ async function run() {
 
   remote.kill("SIGKILL");
   await once(remote, "exit");
+  // An open connection keeps the process alive. End it as if nothing else did.
+  for (const peer of peers) peer._eventLoopHold?.release();
   process.send({ connected: peers.length });
   process.disconnect();
 }

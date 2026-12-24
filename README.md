@@ -88,7 +88,7 @@ such as `@webrtc-node/webrtc-linux-x64-glibc`, and no install script runs.
 [Installation](docs/installation.md) covers minimum system versions, containers,
 bundlers, and other platforms.
 
-An idle open connection does not keep Node.js running. See
+An open connection keeps Node.js running until you call `close()`. See
 [Process lifetime](docs/installation.md#process-lifetime).
 
 ## Documentation
