@@ -76,3 +76,49 @@ test("closing a gathering peer or never gathering lets the process exit", async 
   );
   assert.equal(output, "closed");
 });
+
+test("a peer without a free socket ends gathering, fails and lets the process exit", {
+  skip: process.platform === "win32" && "requires a file descriptor limit",
+}, async () => {
+  const script = `
+      const fs = require("node:fs");
+      const { RTCPeerConnection } = require(${packagePath});
+      (async () => {
+        // Start the shared native threads before the descriptors run out.
+        const first = new RTCPeerConnection();
+        first.createDataChannel("first");
+        await first.setLocalDescription();
+        await new Promise((resolve) => setImmediate(resolve));
+        const peer = new RTCPeerConnection();
+        const events = [];
+        peer.onicecandidate = ({ candidate }) => events.push(candidate ? "candidate" : "null");
+        peer.onicegatheringstatechange = () => events.push(peer.iceGatheringState);
+        peer.oniceconnectionstatechange = () => events.push(peer.iceConnectionState);
+        peer.onconnectionstatechange = () => {
+          events.push(peer.connectionState);
+          first.close();
+          fs.writeSync(1, events.join(" "));
+        };
+        peer.createDataChannel("no-socket");
+        try {
+          for (;;) fs.openSync("/dev/null");
+        } catch {}
+        await peer.setLocalDescription();
+      })();`;
+  const output = await new Promise((resolve, reject) => {
+    execFile(
+      "/bin/sh",
+      ["-c", 'ulimit -n 256 && exec "$TEST_NODE" -e "$TEST_SCRIPT"'],
+      {
+        env: { ...process.env, TEST_NODE: process.execPath, TEST_SCRIPT: script },
+        timeout: 15000,
+      },
+      (error, stdout, stderr) => {
+        if (error) reject(new Error(`Child failed: ${error.message}\n${stdout}${stderr}`));
+        else resolve(stdout);
+      },
+    );
+  });
+  // The first candidate is the end-of-candidates marker of this generation.
+  assert.equal(output, "gathering candidate complete null failed failed");
+});

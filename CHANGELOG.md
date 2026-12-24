@@ -4,6 +4,89 @@ Notable changes to `@webrtc-node/webrtc`. Each release links to its GitHub
 release notes, which include the validation evidence for that version. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.0] - 2026-12-25
+
+### Changed
+
+- `iceTransportPolicy: "relay"` is now enforced. Earlier versions could still
+  connect directly and expose host addresses. Relay-only peers now need a
+  reachable TURN server over UDP, so a setup that connected without one stops
+  connecting.
+- Peers in the same process now follow the same signaling order as remote
+  peers. Applications that passed a generated answer straight to the caller
+  must also apply it on the callee.
+- Generated candidates added before a remote description now reject with
+  `InvalidStateError`, just like candidates received as JSON. They used to be
+  buffered. Queue early candidates in application code until the matching
+  remote description has been applied.
+- Gathering now ends with an `icecandidate` event whose candidate string is
+  empty, followed by the existing `null` event. Generated candidates also carry
+  `sdpMLineIndex` and `usernameFragment`.
+- Transport listeners now receive changes as they occur. Attach them before
+  negotiation or read `iceTransport.state` and `getSelectedCandidatePair()` when
+  attaching to an established connection.
+- Closing a peer during the handshake no longer reports `disconnected` on the
+  other peer in the same process.
+- A program that never calls `close()` can now stay alive while ICE candidates
+  are gathered, for up to about 24 seconds when a STUN server doesn't answer,
+  and then while a connection is being set up, for about 40 seconds if it never
+  completes.
+
+For example, with a data channel already created on the caller, apply each
+description on its own peer and then flush the answer's queued candidates.
+
+```js
+await caller.setLocalDescription();
+await callee.setRemoteDescription(caller.localDescription);
+const answer = await callee.createAnswer();
+await callee.setLocalDescription(answer);
+await caller.setRemoteDescription(callee.localDescription);
+for (const candidate of pendingCandidates) {
+  await caller.addIceCandidate(candidate);
+}
+```
+
+### Fixed
+
+- Apply `setConfiguration()` changes to ICE servers and transport policy
+  before gathering, including after a data channel has been created.
+- Track ICE roles, selected pairs and state changes from the native
+  transport. Limit disclosure of peer-reflexive candidate information.
+- Keep the SCTP transport open when ICE is only temporarily disconnected.
+- Handle early checks, replacement offers and rollback without applying
+  stale candidates to another generation. Pace checks and nominations.
+- Keep the original offer available during gathering on hosts with several
+  network interfaces. Coordinate channel delivery when the caller applies
+  the answer first.
+- Receive large message bursts at full speed when they arrive while a new data
+  channel is being announced. Messages in that backlog are also no longer
+  dropped if the peer connection fails while it is draining.
+- Keep the process alive while ICE candidates are gathered, while an applied
+  offer and answer connect, and until a peer in the same process receives the
+  last message. It used to exit silently with code 0.
+- A data channel opened right after another one closed no longer closes
+  immediately when it reuses the same stream.
+- Messages keep their order relative to channel open and peer close events, so
+  the first messages on a new channel and the last ones before a close are no
+  longer lost when the event loop is busy.
+- A data channel now always fires its `open` event before it delivers messages,
+  including between two peers in the same process.
+- End ICE gathering and report `failed` when a peer can't open a UDP socket.
+  `iceGatheringState` used to stay `gathering`.
+
+### Native dependencies
+
+- Update the pinned libdatachannel revision to `c1f4e7e` and libjuice to
+  `1f145e7`. The relay policy patch is by Jasmin Sehic, from
+  [libjuice #363](https://github.com/paullouisageneau/libjuice/pull/363).
+
+### Tests
+
+- Add eight candidate exchange cases to the required WPT suite, increasing
+  coverage from 664 to 672 cases. Node.js 20 remains supported.
+- Require a complete round trip when checking installed packages and verify
+  teardown worker reuse only after workers become idle.
+
 ## [0.3.7] - 2026-12-21
 
 ### Fixed
@@ -284,6 +367,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[0.4.0]: https://github.com/webrtc-node/webrtc/releases/tag/v0.4.0
 [0.3.7]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.7
 [0.3.6]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.6
 [0.3.5]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.5

@@ -26,6 +26,7 @@ import {
 import type { NormalizedConfiguration } from "./configuration";
 import { cloneConfiguration, normalizePeerConnectionConfiguration } from "./configuration";
 import {
+  CONNECTING_HOLD_TIMEOUT_MS,
   DATA_CHANNEL_ANNOUNCEMENT_WAIT_INTERVAL_MS,
   DATA_CHANNEL_ANNOUNCEMENT_WAIT_TIMEOUT_MS,
   DATA_CHANNEL_OPEN_REPAIR_INTERVAL_MS,
@@ -218,6 +219,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _iceEventFlushScheduled: boolean;
   _iceEventIdleCallbacks: Array<() => void>;
   _nativeCandidateGatheringScheduled: boolean;
+  _candidateGatheringFailed: boolean;
   _operationQueue: Array<() => void>;
   _operationIdleCallbacks: Array<() => void>;
   _negotiationNeeded: boolean;
@@ -233,6 +235,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _associationFailed = false;
   _sctpConnectedTransitionScheduled: boolean;
   _sctpConnectedTransitionReady: boolean;
+  _connectingHold: ReturnType<typeof setTimeout> | null = null;
   // Backing field for the ondatachannel accessor, which must stay an accessor.
   _ondatachannel: EventHandler;
   onconnectionstatechange: EventHandler;
@@ -285,6 +288,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._lastCreatedOffer = null;
     this._lastCreatedAnswer = null;
     this._nativeCandidateGatheringScheduled = false;
+    this._candidateGatheringFailed = false;
     this._iceRestartPending = false;
     this._pendingIceRestartCredentials = null;
     this._jsOnlyIceRestartOfferPending = false;
@@ -1211,7 +1215,31 @@ export class RTCPeerConnection extends SimpleEventTarget {
     return pairDataChannelById(this, channel, id);
   }
 
+  // Native events do not keep Node running. Hold the event loop while an
+  // applied offer and answer are connecting, and let the process exit otherwise.
+  _updateConnectingHold() {
+    const connecting =
+      !this._closed &&
+      !this._selfRemoteDescription &&
+      (this._connectionState === "new" || this._connectionState === "connecting") &&
+      this._sctpTransport?.state === "connecting" &&
+      hasDataMediaSection(this._currentLocalDescription) &&
+      hasDataMediaSection(this._currentRemoteDescription);
+    if (connecting) {
+      // The timer only bounds the hold. ICE normally connects or fails first.
+      this._connectingHold ??= setTimeout(() => {}, CONNECTING_HOLD_TIMEOUT_MS);
+    } else if (this._connectingHold) {
+      clearTimeout(this._connectingHold);
+      this._connectingHold = null;
+    }
+  }
+
   _updateSctpTransport() {
+    this._refreshSctpTransport();
+    this._updateConnectingHold();
+  }
+
+  _refreshSctpTransport() {
     const hasData =
       hasDataMediaSection(this._localDescription) || hasDataMediaSection(this._remoteDescription);
     if (!hasData) {
@@ -1780,7 +1808,15 @@ export class RTCPeerConnection extends SimpleEventTarget {
       try {
         this._native.gatherLocalCandidates();
       } catch {
-        // Gathering may already be complete or the native transport may be closing.
+        // Without a local socket, native gathering starts but never reports its end.
+        if (this._closed || this._native.iceGatheringState !== "gathering") return;
+        this._candidateGatheringFailed = true;
+        this._deferredIceEvents.push(
+          { type: "icegatheringstatechange", state: "gathering" },
+          { type: "icegatheringstatechange", state: "complete" },
+          { target: "peerconnection", type: "iceconnectionstatechange", state: "failed" },
+        );
+        this._scheduleDeferredIceEventFlush();
       }
     });
   }
@@ -1814,6 +1850,14 @@ export class RTCPeerConnection extends SimpleEventTarget {
       } catch {
         // Closed peers must ignore late native callbacks; channel close is best-effort.
       }
+      return;
+    }
+    // A failed start already queued these states without waiting for the native thread.
+    if (
+      this._candidateGatheringFailed &&
+      !this._processingDeferredIceEvent &&
+      event.type === "icegatheringstatechange"
+    ) {
       return;
     }
     if (this._shouldDeferIceEvent(event)) {

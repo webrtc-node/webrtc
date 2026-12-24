@@ -3,7 +3,7 @@ import type { RTCDataChannel } from "../data-channel";
 import { RTCError } from "../errors";
 import { makeEvent, RTCErrorEvent } from "../events";
 import type { RTCPeerConnection } from "../peer-connection";
-import { closeNativeAfterBufferedSends } from "./send";
+import { closeNativeAfterBufferedSends, releasePairedDeliveryHold } from "./send";
 
 export function closeChannel(channel: RTCDataChannel) {
   if (channel._readyState === "closing" || channel._readyState === "closed") return;
@@ -154,6 +154,8 @@ export function handleClose(channel: RTCDataChannel, error?: RTCError) {
   channel._queuedMessageEvents.length = 0;
   channel._queuedMessageEventIndex = 0;
   channel._resumePairedDelivery();
+  releasePairedDeliveryHold(channel);
+  if (channel._pairedChannel) releasePairedDeliveryHold(channel._pairedChannel);
   if (channel._pairedChannel?._pairedChannel === channel)
     channel._pairedChannel._pairedChannel = null;
   channel._pairedChannel = null;

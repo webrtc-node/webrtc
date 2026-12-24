@@ -5,6 +5,7 @@ import {
   CLOSE_FLUSH_TIMEOUT_MS,
   DATA_CHANNEL_OPEN_REPAIR_INTERVAL_MS,
   DATA_CHANNEL_OPEN_REPAIR_TIMEOUT_MS,
+  PAIRED_DELIVERY_HOLD_TIMEOUT_MS,
 } from "../constants";
 import type { RTCDataChannel } from "../data-channel";
 import { makeDOMException, mapNativeError, RTCError } from "../errors";
@@ -89,6 +90,7 @@ export function scheduleBufferedAmountDecrease(
     if (!channel._pendingBufferedAmountDecrease || channel._pendingPairedDeliveryBytes) {
       channel._resumePairedDelivery();
     }
+    holdForPairedDelivery(channel);
   };
   if (waitForNativeDrain) {
     channel._bufferedAmountDrainTimer ??= setTimeout(
@@ -102,6 +104,28 @@ export function scheduleBufferedAmountDecrease(
   channel._bufferedAmountDrainTimer = undefined;
   channel._bufferedAmountDecreaseScheduled = true;
   setImmediate(run);
+}
+
+// SCTP can acknowledge the last bytes before the receiving peer in this process
+// has dispatched them. Hold the event loop for that delivery, within a bound.
+function holdForPairedDelivery(channel: RTCDataChannel) {
+  if (
+    channel._pairedDeliveryHold ||
+    channel._pendingBufferedAmountDecrease ||
+    !channel._pendingPairedDeliveryBytes ||
+    !channel._pairedChannel
+  ) {
+    return;
+  }
+  channel._pairedDeliveryHold = setTimeout(() => {
+    channel._pairedDeliveryHold = undefined;
+  }, PAIRED_DELIVERY_HOLD_TIMEOUT_MS);
+}
+
+export function releasePairedDeliveryHold(channel: RTCDataChannel) {
+  if (!channel._pairedDeliveryHold) return;
+  clearTimeout(channel._pairedDeliveryHold);
+  channel._pairedDeliveryHold = undefined;
 }
 
 // Bytes handed to native stay counted until native reports them drained.

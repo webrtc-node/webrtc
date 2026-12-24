@@ -12,3 +12,7 @@ export const MAX_LOCAL_DESCRIPTION_PAIRING_KEYS = 4;
 export const INITIAL_SCTP_MAX_MESSAGE_SIZE = 65536;
 export const DEFAULT_SCTP_MAX_MESSAGE_SIZE = 262144;
 export const LIBDATACHANNEL_SCTP_MAX_CHANNELS = 1024;
+// Only an unreliable or unread message normally outlives this.
+export const PAIRED_DELIVERY_HOLD_TIMEOUT_MS = 1000;
+// libjuice fails unanswered checks after about 40 seconds.
+export const CONNECTING_HOLD_TIMEOUT_MS = 60_000;

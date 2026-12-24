@@ -1,3 +1,4 @@
+import { releasePairedDeliveryHold } from "../channel/send";
 import { MAX_LOCAL_DESCRIPTION_PAIRING_KEYS } from "../constants";
 import type { MessagePayload, RTCDataChannel } from "../data-channel";
 import type { RTCPeerConnection } from "../peer-connection";
@@ -143,6 +144,7 @@ export function markPairedDeliveryReceived(
   if (size <= 0) return false;
   event._pairedDeliveryReceived = true;
   sender._pendingPairedDeliveryBytes = Math.max(0, sender._pendingPairedDeliveryBytes - size);
+  if (!sender._pendingPairedDeliveryBytes) releasePairedDeliveryHold(sender);
   // Receipts coordinate close. A delayed receipt can belong to an already
   // drained burst, so it must never debit newer sends. Give the final message
   // a chance to observe native drain even without a low-water listener.
