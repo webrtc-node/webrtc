@@ -30,6 +30,10 @@ closing the peer releases the corresponding references. See the WebRTC
 collection rules for [peers](https://www.w3.org/TR/webrtc/#garbage-collection)
 and [channels](https://www.w3.org/TR/webrtc/#garbage-collection-0).
 
+The function does not keep the process running while a peer waits for its
+remote side. The exception is candidate gathering, which holds the event loop
+until it completes, the native transport closes or `close()` is called.
+
 The native ICE UDP mux wrapper follows the same rule and unregisters its
 callback before releasing the dispatcher. Environment cleanup closes remaining
 listeners before libdatachannel global cleanup.

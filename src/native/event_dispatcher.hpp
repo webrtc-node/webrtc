@@ -58,7 +58,14 @@ public:
 			released = true;
 		return status;
 	}
-	void Unref(Napi::Env env) { function.Unref(env); }
+	void Ref(Napi::Env env) {
+		if (!released)
+			function.Ref(env);
+	}
+	void Unref(Napi::Env env) {
+		if (!released)
+			function.Unref(env);
+	}
 	void Release() {
 		if (!released) {
 			released = true;
@@ -167,6 +174,18 @@ struct EventDispatcher : public std::enable_shared_from_this<EventDispatcher> {
 		}
 	}
 
+	// Candidate gathering is bounded work that always reports its end, so it keeps
+	// the event loop alive. Waiting for a remote peer does not. JavaScript thread only.
+	void HoldEventLoop(Napi::Env env) {
+		std::lock_guard lock(lifecycleMutex);
+		tsfn.Ref(env);
+	}
+
+	void ReleaseEventLoop(Napi::Env env) {
+		std::lock_guard lock(lifecycleMutex);
+		tsfn.Unref(env);
+	}
+
 	void Close() {
 		std::lock_guard<std::mutex> lock(lifecycleMutex);
 		pendingEvents.clear();
@@ -245,6 +264,11 @@ private:
 			if (scoped->channel)
 				scoped->dispatcher->pendingChannels.erase(scoped->channelId);
 		}
+		// The loop still finishes this callback and the tasks it schedules. A native
+		// close can end gathering without a completion event.
+		if ((scoped->type == "icegatheringstatechange" && scoped->state == "complete") ||
+		    (scoped->type == "connectionstatechange" && scoped->state == "closed"))
+			scoped->dispatcher->ReleaseEventLoop(env);
 		callback.Call({EventToObject(env, *scoped)});
 	}
 
