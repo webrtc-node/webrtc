@@ -47,6 +47,8 @@ export function flushQueuedMessageEvents(channel: RTCDataChannel) {
   }
 
   if (channel._messageEventGateActive) return;
+  // A deferred open event resumes delivery once it has been dispatched.
+  if (channel._openEventDeferredForIce || channel._openEventDeferredForDataChannel) return;
   if (channel._pairedChannel?._pairedDeliveryWaiting) return;
   if (channel._messageConsumerGateActive && !channel._hasEventConsumer("message")) return;
   if (channel._messageConsumerGateActive) channel._messageConsumerGateActive = false;

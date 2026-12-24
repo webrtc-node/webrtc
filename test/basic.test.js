@@ -1871,6 +1871,47 @@ for (const defer of [
   });
 }
 
+test("a new channel can reuse a stream before its previous channel finishes closing", async (t) => {
+  const peer = new RTCPeerConnection();
+  t.after(() => peer.close());
+  peer._native = { isDataChannelPending: () => true, close() {} };
+  const announce = (native) =>
+    peer._handleNativeEvent({
+      target: "peerconnection",
+      type: "datachannel",
+      channel: native,
+      channelId: native.bindingId,
+      channelReadyState: "open",
+    });
+  const previous = fakeNativeDataChannel();
+  const replacement = { ...fakeNativeDataChannel(), bindingId: previous.bindingId + 1 };
+  let announced = waitFor(peer, "datachannel");
+  announce(previous);
+  const { channel: oldChannel } = await announced;
+  const oldClosed = waitFor(oldChannel, "close");
+
+  // The remote peer closes the channel and opens another on the same stream.
+  previous.close();
+  peer._handleNativeEvent({
+    target: "datachannel",
+    type: "close",
+    channelId: previous.bindingId,
+  });
+  announced = waitFor(peer, "datachannel");
+  announce(replacement);
+  assert.equal(oldChannel.readyState, "open");
+  const { channel } = await announced;
+  const message = waitFor(channel, "message");
+  peer._handleNativeMessages(Uint32Array.of(replacement.bindingId), ["current"]);
+
+  assert.equal((await message).data, "current");
+  await oldClosed;
+  assert.equal(replacement.isClosed, false);
+  assert.equal(channel.readyState, "open");
+  assert.equal(channel.id, previous.id);
+  assert.equal(peer._usedDataChannelIds.get(previous.id), channel);
+});
+
 test("busy channels take turns without reordering messages or starving a new channel", async (t) => {
   const pc = new RTCPeerConnection();
   t.after(() => pc.close());
@@ -1959,6 +2000,58 @@ test("a message listener can replace itself in a microtask before the next queue
     ["replacement", "C"],
   ]);
 });
+
+test("same-process peers receive open before messages sent from the datachannel event", async (t) => {
+  const offerer = new RTCPeerConnection();
+  const answerer = new RTCPeerConnection();
+  t.after(() => closeAllAndWait(offerer, answerer));
+  answerer.ondatachannel = ({ channel }) => channel.send("greeting");
+  const channel = offerer.createDataChannel("greeted");
+  const received = [];
+  channel.onopen = () => received.push("open");
+  const greeted = waitFor(channel, "message").then(({ data }) => received.push(data));
+  await exchangeOfferAnswer(offerer, answerer);
+  await waitForOpen(channel);
+  await greeted;
+  while (!received.includes("open")) await waitFor(channel, "open");
+  assert.deepEqual(received, ["open", "greeting"]);
+});
+
+for (const outcome of ["delivers its ICE events", "closes"]) {
+  test(`messages wait for a deferred open event until the paired peer ${outcome}`, async (t) => {
+    const peer = new RTCPeerConnection();
+    const paired = new RTCPeerConnection();
+    t.after(() => {
+      peer.close();
+      paired.close();
+    });
+    peer._pairedPeer = paired;
+    paired._pairedPeer = peer;
+    const native = fakeNativeDataChannel();
+    const channel = RTCDataChannel._fromNative(peer, native, "connecting");
+    const received = [];
+    channel.onopen = () => received.push("open");
+    channel.onmessage = ({ data }) => received.push(data);
+
+    // Signaling queued an ICE event on the paired peer, which holds back this open event.
+    paired._operationsPending = 1;
+    paired._handleNativeEvent({
+      target: "peerconnection",
+      type: "icegatheringstatechange",
+      state: "gathering",
+    });
+    paired._operationsPending = 0;
+    peer._handleNativeEvent({
+      target: "datachannel",
+      type: "open",
+      channelId: native.bindingId,
+    });
+    peer._handleNativeMessages(new Uint32Array(2).fill(native.bindingId), ["first", "second"]);
+    if (outcome === "closes") paired.close();
+    while (received.length < 3) await new Promise(setImmediate);
+    assert.deepEqual(received, ["open", "first", "second"]);
+  });
+}
 
 test("native message batches do not overtake queued messages", async (t) => {
   const peerConnection = new RTCPeerConnection();
