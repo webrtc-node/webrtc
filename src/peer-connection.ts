@@ -24,7 +24,12 @@ import {
   unregisterLocalDescriptionsForPairing,
 } from "./compatibility/local-peers";
 import type { NormalizedConfiguration } from "./configuration";
-import { cloneConfiguration, normalizePeerConnectionConfiguration } from "./configuration";
+import {
+  cloneConfiguration,
+  normalizePeerConnectionConfiguration,
+  supportedIceServers,
+  unsupportedIceServerReason,
+} from "./configuration";
 import {
   CONNECTING_HOLD_TIMEOUT_MS,
   DATA_CHANNEL_ANNOUNCEMENT_WAIT_INTERVAL_MS,
@@ -46,6 +51,7 @@ import type { RTCDataChannelEvent as DataChannelEventType } from "./events";
 import {
   makeEvent,
   RTCDataChannelEvent,
+  RTCPeerConnectionIceErrorEvent,
   RTCPeerConnectionIceEvent,
   SimpleEventTarget,
 } from "./events";
@@ -359,10 +365,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._assertNotClosed();
     if (this._native) return this._native;
     const nativeConfiguration: NativePeerConnectionConfiguration = {
-      iceServers: this._configuration.iceServers.map((server) => ({
-        ...server,
-        urls: [...server.urls],
-      })),
+      iceServers: supportedIceServers(this._configuration.iceServers),
       iceTransportPolicy: this._configuration.iceTransportPolicy,
       ...this._nonstandardConfiguration,
     };
@@ -416,7 +419,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     if (this._native && this._native.iceGatheringState === "new") {
       try {
         this._native.setIceConfiguration({
-          iceServers: normalizedConfiguration.iceServers,
+          iceServers: supportedIceServers(normalizedConfiguration.iceServers),
           iceTransportPolicy: normalizedConfiguration.iceTransportPolicy,
         });
       } catch (error) {
@@ -1914,6 +1917,20 @@ export class RTCPeerConnection extends SimpleEventTarget {
     });
   }
 
+  // Without this, a configuration that only has TURN over TCP or TLS gathers
+  // no relay candidates and gives no reason.
+  _reportUnsupportedIceServers() {
+    for (const { urls } of this._configuration.iceServers) {
+      for (const url of urls) {
+        const errorText = unsupportedIceServerReason(url);
+        if (errorText === null || this._closed) continue;
+        // 701 is the WebRTC code for a server that cannot be reached.
+        const init = { url, errorCode: 701, errorText };
+        this.dispatchEvent(new RTCPeerConnectionIceErrorEvent("icecandidateerror", init));
+      }
+    }
+  }
+
   _handleNativeEvent(event: NativeEvent | DeferredIceEvent) {
     if (this._closed) {
       try {
@@ -2003,6 +2020,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         this._iceGatheringState = event.state;
         this._iceTransport()?.dispatchEvent(makeEvent("gatheringstatechange"));
         this.dispatchEvent(makeEvent("icegatheringstatechange"));
+        if (event.state === "gathering") this._reportUnsupportedIceServers();
         if (event.state === "complete") {
           this.dispatchEvent(new RTCPeerConnectionIceEvent("icecandidate", { candidate: null }));
           this._scheduleIceCompletion();

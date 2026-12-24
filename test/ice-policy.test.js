@@ -72,3 +72,32 @@ for (const trickle of [true, false]) {
     assert.equal(await direct("probe"), "InvalidStateError");
   });
 }
+
+test("unsupported ICE server transports report an error and leave the rest usable", async (t) => {
+  const unsupported = ["stuns:127.0.0.1", "turns:127.0.0.1", "turn:127.0.0.1?transport=tcp"];
+  const iceServers = [{ urls: unsupported, username: "user", credential: "secret" }];
+  const peer = new RTCPeerConnection({ iceServers });
+  t.after(() => peer.close());
+  const errors = [];
+  peer.addEventListener("icecandidateerror", (event) => errors.push(event));
+  const gathered = new Promise((resolve) => {
+    peer.onicegatheringstatechange = () => {
+      if (peer.iceGatheringState === "complete") resolve();
+    };
+  });
+  peer.createDataChannel("servers");
+  await peer.setLocalDescription();
+  peer.setConfiguration({ iceServers });
+  await gathered;
+
+  assert.deepEqual(
+    errors.map(({ url }) => url),
+    unsupported,
+  );
+  for (const error of errors) {
+    assert.equal(error.errorCode, 701);
+    assert.match(error.errorText, /over (?:TCP|TLS) is not supported/);
+  }
+  assert.match(peer.localDescription.sdp, /typ host/);
+  assert.deepEqual(peer.getConfiguration().iceServers[0].urls, unsupported);
+});

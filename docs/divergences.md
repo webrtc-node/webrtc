@@ -302,11 +302,14 @@ media-transceiver connection setup remain outside the selected scope.
 ## ICE candidate errors
 
 `RTCPeerConnectionIceErrorEvent` and the `onicecandidateerror` handler
-attribute are exposed for WebRTC API shape compatibility. The current
-libdatachannel binding does not surface STUN/TURN candidate-gathering failures
-as browser `icecandidateerror` events.
+attribute are exposed. When gathering starts, the peer fires one
+`icecandidateerror` event for each configured `stuns:`, `turns:` or
+`turn:...?transport=tcp` URL, with `errorCode` 701, because this build cannot use
+them. libdatachannel does not report other failures, such as an unreachable
+server or rejected TURN credentials.
 
-Impact: constructor and handler-attribute behavior are covered locally, while
+Impact: constructor, handler-attribute and unsupported-URL behavior are covered
+locally, while
 `RTCPeerConnection-onicecandidateerror.https.html` remains outside the selected
 expected-pass WPT set until native ICE-server error events are available.
 
