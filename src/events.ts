@@ -99,7 +99,8 @@ export class SimpleEventTarget {
         configurable: true,
         get: () => value,
         set: (handler) => {
-          value = handler;
+          // Web IDL event handlers turn anything that is not an object into null.
+          value = typeof handler === "function" || typeof handler === "object" ? handler : null;
           update();
         },
       });

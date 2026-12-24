@@ -201,3 +201,21 @@ test("interfaces name themselves in Object.prototype.toString", (t) => {
     "[object RTCSessionDescription]",
   );
 });
+
+test("event handler attributes ignore values that are not objects", (t) => {
+  const peer = new webrtc.RTCPeerConnection();
+  t.after(() => peer.close());
+  const channel = peer.createDataChannel("handlers");
+  const handler = () => {};
+  for (const [target, name] of [
+    [peer, "onicecandidate"],
+    [channel, "onopen"],
+  ]) {
+    target[name] = handler;
+    assert.equal(target[name], handler);
+    for (const value of [5, "handler", true, undefined]) {
+      target[name] = value;
+      assert.equal(target[name], null);
+    }
+  }
+});
