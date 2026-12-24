@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const test = require("node:test");
-const { currentTarget, platformPackageName } = require("../dist/native/target");
+const { currentTarget, PREBUILT_TARGETS, platformPackageName } = require("../dist/native/target");
 
 const root = path.resolve(__dirname, "..");
 const { version } = require("../package.json");
@@ -119,4 +119,38 @@ test("a missing platform package names the optional dependency to install", (t) 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /No native addon found/);
   assert.ok(result.stderr.includes(name), result.stderr);
+  assert.match(result.stderr, /mark @webrtc-node\/webrtc as external/);
+});
+
+test("a binary installed for another platform is named", (t) => {
+  const { main, loader, name } = installedLayout(t, null);
+  const other = PREBUILT_TARGETS.map((entry) => platformPackageName(entry.target)).find(
+    (candidate) => candidate !== name,
+  );
+  const directory = path.join(main, "..", "..", ...other.split("/"));
+  fs.mkdirSync(directory);
+  fs.writeFileSync(path.join(directory, "package.json"), JSON.stringify({ name: other, version }));
+  const result = load(loader);
+  assert.notEqual(result.status, 0);
+  assert.ok(result.stderr.includes(`Found ${other}, installed for another platform`));
+  assert.ok(result.stderr.includes(`adds ${name}`), result.stderr);
+});
+
+test("a platform without a prebuilt binary is told to build one", (t) => {
+  const { loader } = installedLayout(t, null);
+  const result = spawnSync(
+    process.execPath,
+    [
+      "-e",
+      `Object.defineProperty(process, "arch", { value: "s390x" });
+      require(${JSON.stringify(loader)}).loadNative();`,
+    ],
+    {
+      encoding: "utf8",
+      env: { ...process.env, WEBRTC_NODE_NATIVE_PATH: "" },
+      windowsHide: true,
+    },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /No prebuilt binary is published for \S*s390x/);
 });

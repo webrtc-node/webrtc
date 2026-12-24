@@ -1,7 +1,7 @@
 import fs = require("node:fs");
 import path = require("node:path");
 
-import { currentTarget, platformPackageName } from "./target";
+import { currentTarget, PREBUILT_TARGETS, platformPackageName } from "./target";
 
 // Compiled to dist/native, two levels below the package root.
 const root = path.resolve(__dirname, "..", "..");
@@ -35,6 +35,41 @@ function platformPackageCandidate(name: string): string | null {
   return path.join(path.dirname(manifest), moduleName);
 }
 
+function isInstalled(name: string): boolean {
+  try {
+    require.resolve(`${name}/package.json`, { paths: [root] });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Explains the likely cause of a missing addon, most specific first.
+function missingAddonAdvice(target: string, packageName: string): string {
+  const docs = "https://github.com/webrtc-node/webrtc/blob/main/docs/installation.md";
+  if (!PREBUILT_TARGETS.some((entry) => entry.target === target)) {
+    return (
+      `No prebuilt binary is published for ${target}. Build one from a source checkout ` +
+      `and set WEBRTC_NODE_NATIVE_PATH to it. See ${docs}`
+    );
+  }
+  const others = PREBUILT_TARGETS.map((entry) => platformPackageName(entry.target)).filter(
+    (name) => name !== packageName && isInstalled(name),
+  );
+  if (others.length > 0) {
+    return (
+      `Found ${others.join(", ")}, installed for another platform. Run the install on ` +
+      `the platform that runs the application, so that it adds ${packageName}. See ${docs}`
+    );
+  }
+  return (
+    `The prebuilt binary is the optional dependency ${packageName}. Make sure your ` +
+    "package manager installs optional dependencies (do not use --omit=optional or " +
+    "--no-optional). If a bundler builds the application, mark @webrtc-node/webrtc as " +
+    `external. See ${docs}`
+  );
+}
+
 // Loads the first native addon found; see docs/development.md for the order.
 export function loadNative(): unknown {
   const target = currentTarget();
@@ -54,11 +89,7 @@ export function loadNative(): unknown {
 
   const searched = candidates.map((candidate) => `  - ${candidate}`).join("\n");
   throw new Error(
-    `No native addon found for ${target}.\n` +
-      `Searched:\n${searched}\n` +
-      `The prebuilt binary is the optional dependency ${packageName}. Make sure your ` +
-      "package manager installs optional dependencies (do not use --omit=optional or " +
-      "--no-optional). For other platforms, build from a source checkout and set " +
-      "WEBRTC_NODE_NATIVE_PATH; see docs/development.md.",
+    `No native addon found for ${target}.\nSearched:\n${searched}\n` +
+      missingAddonAdvice(target, packageName),
   );
 }
