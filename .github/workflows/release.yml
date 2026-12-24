@@ -78,6 +78,7 @@ jobs:
               newest="$(readelf --version-info build/Release/webrtc_node.node | grep -oE "GLIBC_[0-9.]+" | sed "s/GLIBC_//" | sort -Vu | tail -1)"
               test "$(printf "%s\n" "$newest" 2.31 | sort -V | tail -1)" = 2.31
             fi
+            node scripts/check-openssl-version.js build/Release/webrtc_node.node --expected 3.5.10
           '
 
       - uses: actions/upload-artifact@v7
@@ -125,6 +126,11 @@ jobs:
         run: |
           otool -L build/Release/webrtc_node.node | tee /tmp/addon-dependencies
           ! grep -Ei '/(libssl|libcrypto)[^/]*\.dylib' /tmp/addon-dependencies
+
+      # Homebrew's openssl@3 is not pinned to an exact patch, so enforce only
+      # the security floor here (no --expected).
+      - name: Verify OpenSSL version
+        run: node scripts/check-openssl-version.js build/Release/webrtc_node.node
 
       - run: npm run native:check
       - run: npm test
@@ -195,6 +201,10 @@ jobs:
             throw 'The release addon must not depend on an OpenSSL DLL'
           }
 
+      - name: Verify OpenSSL version
+        shell: bash
+        run: node scripts/check-openssl-version.js build/Release/webrtc_node.node --expected 3.5.10
+
       - run: npm run native:check
       - run: npm test
       - run: npm run api:check
@@ -244,6 +254,11 @@ jobs:
       - run: npm run prebuild:check
 
       - run: npm run native:check
+
+      # Floor-only across every prebuild archive: catches an end-of-life or
+      # unpatched OpenSSL linked into any platform's addon before it publishes.
+      - name: Verify OpenSSL version in all prebuild archives
+        run: node scripts/check-openssl-version.js prebuild-artifacts/*.tar.gz
 
       - name: Dry-run the npm publish
         env:

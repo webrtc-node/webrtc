@@ -1,7 +1,7 @@
 {
   "name": "webrtc-node-native-dependencies",
   "version-string": "0.1.0",
-  "builtin-baseline": "32305df7d0b9a308e6ac454dd98ebfe550342c09",
+  "builtin-baseline": "93b43bed9b476f9a4d0b49137cb3f419073f2dfe",
   "dependencies": [
     {
       "name": "openssl",

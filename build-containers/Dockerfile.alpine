@@ -7,13 +7,32 @@ RUN apk add --no-cache \
   build-base \
   ca-certificates \
   cmake \
+  curl \
   git \
   linux-headers \
   make \
   ninja \
-  openssl \
-  openssl-dev \
-  openssl-libs-static \
+  perl \
   python3
+
+# Build a pinned, checksummed OpenSSL from source instead of using the distro
+# package: Alpine's openssl-libs-static tracks a series (3.3) that is behind the
+# patch level fixing known high-severity CVEs. The static libraries land in
+# /opt/openssl; OPENSSL_ROOT_DIR makes CMake's find_package(OpenSSL) select
+# them. Keep OPENSSL_VERSION in step with scripts/check-openssl-version.js and
+# build-containers/Dockerfile.debian.
+ARG OPENSSL_VERSION=3.5.10
+ARG OPENSSL_SHA256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+RUN cd /tmp && \
+  curl -fsSLO "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz" && \
+  echo "${OPENSSL_SHA256}  openssl-${OPENSSL_VERSION}.tar.gz" | sha256sum -c - && \
+  tar xzf "openssl-${OPENSSL_VERSION}.tar.gz" && \
+  cd "openssl-${OPENSSL_VERSION}" && \
+  ./Configure no-shared no-tests --prefix=/opt/openssl --libdir=lib --openssldir=/opt/openssl/ssl && \
+  make -j"$(nproc)" && \
+  make install_sw && \
+  cd /tmp && rm -rf "openssl-${OPENSSL_VERSION}" "openssl-${OPENSSL_VERSION}.tar.gz"
+
+ENV OPENSSL_ROOT_DIR=/opt/openssl
 
 WORKDIR /usr/app
