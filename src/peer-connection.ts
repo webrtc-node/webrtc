@@ -223,7 +223,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _operationQueue: Array<() => void>;
   _operationIdleCallbacks: Array<() => void>;
   _negotiationNeeded: boolean;
-  _negotiationNeededScheduled: boolean;
+  _negotiationNeededOnIdle: boolean;
+  // restartIce() asks for renegotiation until an offer or answer carries the
+  // restart. Rolling back that offer puts the request back.
+  _restartIceRequested: boolean;
+  _restartIceOffered: boolean;
   _pendingDataChannelEvents: DataChannelEventType[];
   _pendingNativeDataChannelEvents: Map<number, ChannelEvent[]>;
   _usedDataChannelIds: Map<number, RTCDataChannel>;
@@ -304,7 +308,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._dataChannelOpenRepairDeadline = 0;
     this._localDataChannelCount = 0;
     this._negotiationNeeded = false;
-    this._negotiationNeededScheduled = false;
+    this._negotiationNeededOnIdle = false;
+    this._restartIceRequested = false;
+    this._restartIceOffered = false;
     this._ondatachannel = null;
     this._pendingDataChannelEvents = [];
     this._pendingNativeDataChannelEvents = new Map();
@@ -503,7 +509,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     );
     channel._createdLocally = true;
     this._localDataChannelCount += 1;
-    if (this._localDataChannelCount === 1) this._markNegotiationNeeded();
+    if (this._localDataChannelCount === 1) this._updateNegotiationNeeded();
     assignDataChannelIdsFromDtlsRole(this);
     this._scheduleDataChannelOpenRepair();
     return channel;
@@ -562,10 +568,12 @@ export class RTCPeerConnection extends SimpleEventTarget {
 
   restartIce() {
     if (this._closed) return;
-    if (!this._localDescription && !this._remoteDescription) return;
+    // Without a local description there are no ICE credentials to replace.
+    if (!this._localDescription) return;
     this._iceRestartPending = true;
+    this._restartIceRequested = true;
     this._pendingIceRestartCredentials = null;
-    if (this._signalingState === "stable") this._markNegotiationNeeded();
+    this._updateNegotiationNeeded();
   }
 
   async createAnswer() {
@@ -616,7 +624,10 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._assertNotClosed();
     const marked = description as DescriptionInput | null | undefined;
     const jsOnlyIceRestartDescription = Boolean(marked?._webrtcNodeJsOnlyIceRestart);
-    return this._chainOperation(() => this._setLocalDescription(init, jsOnlyIceRestartDescription));
+    return this._chainOperation(async () => {
+      await this._setLocalDescription(init, jsOnlyIceRestartDescription);
+      this._recheckNegotiationNeededWhenStable();
+    });
   }
 
   async _setLocalDescription(
@@ -843,7 +854,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
         this._flushPendingRemoteCandidatesForNative();
       }
       registerAppliedLocalDescription(this, normalized ?? null);
-      this._clearNegotiationNeededIfDataMLineIsPresent();
       this._refreshIceRole();
       // The native callback can arrive after the next signaling operation starts.
       if (
@@ -855,6 +865,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
       }
       if (appliedIceRestart) {
         if (previousIceGatheringState === "complete") this._queueSyntheticIceRestartGathering();
+        this._restartIceOffered = this._restartIceRequested;
         this._clearIceRestartRequest();
       }
       await nextTask();
@@ -870,9 +881,10 @@ export class RTCPeerConnection extends SimpleEventTarget {
       (description as DescriptionInput | undefined)?._webrtcNodeJsOnlyIceRestart,
     );
     const normalized = normalizeDescription(description);
-    return this._chainOperation(() =>
-      this._setRemoteDescription(normalized, jsOnlyIceRestartDescription),
-    );
+    return this._chainOperation(async () => {
+      await this._setRemoteDescription(normalized, jsOnlyIceRestartDescription);
+      this._recheckNegotiationNeededWhenStable();
+    });
   }
 
   async _setRemoteDescription(
@@ -1021,7 +1033,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
         this._canTrickleIceCandidates = hasTrickleIceOption(remoteDescription);
         this._signalingState = "stable";
         this._jsOnlyIceRestartOfferPending = false;
-        this._clearIceRestartRequest();
+        // A restartIce() call made after this offer still needs its own offer.
+        if (!this._restartIceRequested) this._clearIceRestartRequest();
         this._refreshIceRole();
         assignDataChannelIdsFromDtlsRole(this);
         this._updateSctpTransport();
@@ -1730,6 +1743,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
 
   _clearIceRestartRequest() {
     this._iceRestartPending = false;
+    this._restartIceRequested = false;
     this._pendingIceRestartCredentials = null;
   }
 
@@ -1744,7 +1758,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     commitLocalDescription(this, localDescription);
     registerLocalDescriptionForPairing(this);
     this._jsOnlyIceRestartRemoteOffer = false;
-    this._clearNegotiationNeededIfDataMLineIsPresent();
+    this._clearIceRestartRequest();
     this._signalingState = "stable";
     this._refreshIceRole();
     this._updateSctpTransport();
@@ -1770,7 +1784,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
     commitRemoteDescription(this);
     commitLocalDescription(this, localDescription);
     registerLocalDescriptionForPairing(this);
-    this._clearNegotiationNeededIfDataMLineIsPresent();
     this._syncSignalingStateFromDescriptions();
     this._refreshIceRole();
     this._updateSctpTransport();
@@ -1791,7 +1804,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
     registerLocalDescriptionForPairing(this);
     this._signalingState =
       (description as SessionDescriptionType).type === "offer" ? "have-local-offer" : "stable";
-    this._clearNegotiationNeededIfDataMLineIsPresent();
     this._refreshIceRole();
     this._updateSctpTransport();
     this._dispatchSignalingStateChange();
@@ -2084,23 +2096,45 @@ export class RTCPeerConnection extends SimpleEventTarget {
     }
   }
 
-  _markNegotiationNeeded() {
-    if (this._closed || this._signalingState !== "stable" || this._negotiationNeeded) return;
-    this._negotiationNeeded = true;
-    if (this._negotiationNeededScheduled) return;
-    this._negotiationNeededScheduled = true;
+  // https://w3c.github.io/webrtc-pc/#dfn-update-the-negotiation-needed-flag
+  _updateNegotiationNeeded() {
+    if (this._closed) return;
+    if (this._operationsPending > 0) {
+      this._negotiationNeededOnIdle = true;
+      return;
+    }
     setTimeout(() => {
-      this._negotiationNeededScheduled = false;
-      if (this._closed || this._signalingState !== "stable" || !this._negotiationNeeded) return;
+      if (this._closed) return;
+      if (this._operationsPending > 0) {
+        this._negotiationNeededOnIdle = true;
+        return;
+      }
+      // The flag is checked again when the peer returns to "stable".
+      if (this._signalingState !== "stable") return;
+      if (!this._isNegotiationNeeded()) {
+        this._negotiationNeeded = false;
+        return;
+      }
+      if (this._negotiationNeeded) return;
+      this._negotiationNeeded = true;
       this.dispatchEvent(makeEvent("negotiationneeded"));
     }, 0);
   }
 
-  _clearNegotiationNeededIfDataMLineIsPresent() {
-    const sdp = this._localDescription?.sdp || this._remoteDescription?.sdp || "";
-    if (/\r?\nm=application\b/i.test(sdp)) {
-      this._negotiationNeeded = false;
-    }
+  _isNegotiationNeeded() {
+    if (this._restartIceRequested) return true;
+    return (
+      this._localDataChannelCount > 0 &&
+      !hasDataMediaSection(this._currentLocalDescription) &&
+      !hasDataMediaSection(this._currentRemoteDescription)
+    );
+  }
+
+  _recheckNegotiationNeededWhenStable() {
+    if (this._signalingState !== "stable") return;
+    this._restartIceOffered = false;
+    this._negotiationNeeded = false;
+    this._updateNegotiationNeeded();
   }
 
   _eventListenerAdded(type: string) {

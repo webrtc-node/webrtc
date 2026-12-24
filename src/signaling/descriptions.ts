@@ -52,6 +52,11 @@ export function commitLocalDescription(
 
 export function rollbackLocalDescription(pc: RTCPeerConnection) {
   pc._jsOnlyIceRestartOfferPending = false;
+  if (pc._restartIceOffered) {
+    pc._restartIceOffered = false;
+    pc._restartIceRequested = true;
+    pc._iceRestartPending = true;
+  }
   pc._pendingLocalDescription = null;
   pc._localDescription = pc._currentLocalDescription;
 }
