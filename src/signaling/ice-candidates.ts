@@ -1,8 +1,10 @@
 import { makeDOMException, mapNativeError } from "../errors";
 import type { RTCPeerConnection } from "../peer-connection";
-import type { NormalizedCandidateInit } from "../sdp";
+import type { CandidateInitLike, NormalizedCandidateInit } from "../sdp";
 import {
   appendRemoteCandidateToDescription,
+  dataSectionMid,
+  isDataTransportCandidate,
   RTCIceCandidate,
   resolveCandidateMid,
   sameCandidate,
@@ -29,10 +31,14 @@ export async function addIceCandidate(pc: RTCPeerConnection, normalized: Normali
     if (nativeCandidate.sdpMid === null) {
       nativeCandidate.sdpMid = resolveCandidateMid(pc._remoteDescription, normalized);
     }
+    if (!isDataTransportCandidate(pc._remoteDescription, normalized)) {
+      refreshCurrentOrPendingRemoteDescription(pc, remoteDescription);
+      return;
+    }
     if (shouldDeferRemoteCandidateUntilLocalAnswer(pc)) {
       queuePendingRemoteCandidatesForNative(pc, [normalized]);
     } else {
-      pc._ensureNativePeerConnection().addRemoteCandidate(nativeCandidate);
+      addNativeRemoteCandidate(pc, nativeCandidate);
     }
     const accepted = new RTCIceCandidate(nativeCandidate);
     rememberRemoteIceCandidate(pc, accepted);
@@ -75,6 +81,12 @@ export function rememberRemoteIceCandidate(
   }
 }
 
+function addNativeRemoteCandidate(pc: RTCPeerConnection, candidate: CandidateInitLike) {
+  // Native only knows the data section, under the mid it negotiated.
+  const mid = pc._nativeDataMid() ?? dataSectionMid(pc._remoteDescription);
+  pc._ensureNativePeerConnection().addRemoteCandidate({ ...candidate, sdpMid: mid });
+}
+
 function shouldDeferRemoteCandidateUntilLocalAnswer(pc: RTCPeerConnection) {
   return pc._remoteDescription?.type === "offer" && pc._signalingState === "have-remote-offer";
 }
@@ -96,11 +108,7 @@ export function flushPendingRemoteCandidatesForNative(pc: RTCPeerConnection) {
   const candidates = pc._pendingRemoteCandidatesForNative.splice(0);
   for (const candidate of candidates) {
     try {
-      const nativeCandidate = candidate.toJSON();
-      if (nativeCandidate.sdpMid === null) {
-        nativeCandidate.sdpMid = resolveCandidateMid(pc._remoteDescription, candidate);
-      }
-      pc._ensureNativePeerConnection().addRemoteCandidate(nativeCandidate);
+      addNativeRemoteCandidate(pc, candidate.toJSON());
     } catch (error) {
       throw mapNativeError(error, "OperationError");
     }

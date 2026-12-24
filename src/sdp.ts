@@ -114,6 +114,152 @@ export function hasDataMediaSection(description: MaybeDescription): boolean {
   return /\r?\nm=application\b/i.test(description?.sdp || "");
 }
 
+export function isDataSection(section: SdpMediaSection): boolean {
+  return /^m=application\b/i.test(section.startLine);
+}
+
+export function dataSectionMid(description: MaybeDescription): string | null {
+  return parseSdpMediaSections(description?.sdp).mediaSections.find(isDataSection)?.mid ?? null;
+}
+
+function withMid(section: SdpMediaSection, mid: string | null): SdpMediaSection {
+  if (mid === null || section.mid === mid) return section;
+  const lines = section.lines.filter((line) => !line.startsWith("a=mid:"));
+  lines.splice(1, 0, `a=mid:${mid}`);
+  return { ...section, lines, mid };
+}
+
+function withBundleGroup(sessionLines: readonly string[], mids: Array<string | null>): string[] {
+  const lines = sessionLines.filter((line) => !line.startsWith("a=group:"));
+  const tags = mids.filter((mid) => mid !== null);
+  if (tags.length > 0) lines.push(`a=group:BUNDLE ${tags.join(" ")}`);
+  return lines;
+}
+
+function isRejected(section: SdpMediaSection): boolean {
+  return /^m=\S+ 0 /.test(section.startLine);
+}
+
+// The section whose transport a bundle uses when it is not the data section.
+function bundleCarrier({ sessionLines, mediaSections }: ParsedSdp): SdpMediaSection | null {
+  const data = mediaSections.find(isDataSection);
+  for (const line of sessionLines) {
+    if (!line.startsWith("a=group:BUNDLE ")) continue;
+    const mids = line.slice("a=group:BUNDLE ".length).split(" ");
+    if (data?.mid == null || !mids.includes(data.mid) || mids[0] === data.mid) continue;
+    return mediaSections.find((section) => section.mid === mids[0]) ?? null;
+  }
+  return null;
+}
+
+const TRANSPORT_ATTRIBUTES = ["a=ice-ufrag:", "a=ice-pwd:", "a=fingerprint:", "a=setup:"];
+
+function transportLines(section: SdpMediaSection, sessionLines: readonly string[] = []): string[] {
+  return TRANSPORT_ATTRIBUTES.flatMap((attribute) => {
+    const line = [...section.lines, ...sessionLines].find((entry) => entry.startsWith(attribute));
+    return line === undefined ? [] : [line];
+  });
+}
+
+// The native transport only carries data channels. Give it the data section
+// alone, under the mid it already uses, so other sections and their transports
+// cannot affect it.
+export function dataOnlyDescription(
+  description: RTCSessionDescription,
+  nativeMid: string | null,
+): RTCSessionDescription {
+  const parsed = parseSdpMediaSections(description.sdp);
+  const { sessionLines, mediaSections } = parsed;
+  const data = mediaSections.find(isDataSection);
+  if (!data) return description;
+  if (mediaSections.length === 1 && (nativeMid === null || nativeMid === data.mid)) {
+    return description;
+  }
+  const section = withMid(data, nativeMid);
+  const carrier = bundleCarrier(parsed);
+  if (carrier && !data.lines.some((line) => line.startsWith("a=ice-ufrag:"))) {
+    // A bundle-only section may leave its transport attributes to the carrier.
+    section.lines = [...section.lines, ...transportLines(carrier)];
+  }
+  return new RTCSessionDescription({
+    type: description.type,
+    sdp: serializeSdp(withBundleGroup(sessionLines, [section.mid]), [section]),
+  });
+}
+
+function withoutMedia(section: SdpMediaSection, port: number): SdpMediaSection {
+  const startLine = section.startLine.replace(/^(m=\S+) \S+/, `$1 ${port}`);
+  const lines = [startLine, "c=IN IP4 0.0.0.0"];
+  if (section.mid !== null) lines.push(`a=mid:${section.mid}`);
+  lines.push("a=inactive");
+  return { ...section, startLine, lines };
+}
+
+// Offers and answers must keep every media section negotiated so far, in order
+// (RFC 8829, sections 5.2.2 and 5.3.1). Reject the ones that are not data. The
+// exception is the section that carries the bundled transport: with max-bundle,
+// rejecting it takes the data section down too, so accept it without media.
+export function alignMediaSections(
+  description: RTCSessionDescription,
+  reference: MaybeDescription,
+): RTCSessionDescription {
+  const remote = parseSdpMediaSections(reference?.sdp);
+  const expected = remote.mediaSections;
+  const { sessionLines, mediaSections } = parseSdpMediaSections(description.sdp);
+  let data = mediaSections.find(isDataSection);
+  const known = expected.find(isDataSection);
+  if (expected.length === 0 || (expected.length === 1 && known && known.mid === data?.mid)) {
+    return description;
+  }
+  if (data) {
+    let mid = known ? known.mid : data.mid;
+    for (let next = 0; !known && expected.some((entry) => entry.mid === mid); next += 1) {
+      mid = String(next);
+    }
+    data = withMid(data, mid);
+  }
+  const shared = bundleCarrier(remote);
+  // Offers do not say which bundle policy made them, so matching ICE
+  // credentials are the only sign that the data section has no fallback.
+  const carrier =
+    data &&
+    shared &&
+    !isRejected(shared) &&
+    [null, shared.iceUfrag].includes(known?.iceUfrag ?? null)
+      ? shared
+      : null;
+  const sections = expected.map((entry) => {
+    if (entry === known && data) return data;
+    if (entry !== carrier || !data) return withoutMedia(entry, 0);
+    const accepted = withoutMedia(entry, 9);
+    accepted.lines.push(
+      "a=rtcp-mux",
+      ...transportLines(data, sessionLines),
+      ...entry.lines.filter((line) => /^a=(?:rtpmap|fmtp):/.test(line)),
+    );
+    return accepted;
+  });
+  if (data && !known) sections.push(data);
+  const mids = data ? [...(carrier ? [carrier.mid] : []), data.mid] : [];
+  return new RTCSessionDescription({
+    type: description.type,
+    sdp: serializeSdp(withBundleGroup(sessionLines, mids), sections),
+  });
+}
+
+// Candidates for a rejected section belong to another transport unless that
+// section shares the transport of the data section.
+export function isDataTransportCandidate(
+  description: MaybeDescription,
+  candidate: CandidateInitLike,
+): boolean {
+  const { parsed, targets } = selectCandidateSections(description, candidate);
+  if (targets.length === 0) return true;
+  const data = parsed.mediaSections.find(isDataSection);
+  const ufrag = data?.iceUfrag ?? bundleCarrier(parsed)?.iceUfrag;
+  return targets.some((section) => section === data || section.iceUfrag === ufrag);
+}
+
 export function hasTrickleIceOption(description: MaybeDescription): boolean {
   return /\r?\na=ice-options:[^\r\n]*\btrickle\b/i.test(description?.sdp || "");
 }
@@ -582,9 +728,12 @@ export function resolveCandidateMid(
 export function firstIceParameters(
   description: MaybeDescription,
 ): { usernameFragment: string; password: string } | null {
-  const section = parseSdpMediaSections(description?.sdp || "").mediaSections.find(
+  const sections = parseSdpMediaSections(description?.sdp || "").mediaSections.filter(
     (entry) => entry.iceUfrag && entry.icePwd,
   );
+  // A rejected media section can still carry the credentials of a stopped
+  // transport, so the data section decides when there is one.
+  const section = sections.find(isDataSection) || sections[0];
   if (!section) return null;
   return {
     // find() above only matches sections with both values.

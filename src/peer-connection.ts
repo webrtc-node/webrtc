@@ -71,14 +71,17 @@ import type {
   RTCSessionDescription as SessionDescriptionType,
 } from "./sdp";
 import {
+  alignMediaSections,
   appendRemoteCandidateToDescription,
   assertValidSdpSyntax,
   createIceRestartCredentials,
+  dataOnlyDescription,
+  dataSectionMid,
   extractIceCandidatesFromDescription,
   hasDataMediaSection,
   hasDifferentIceCredentials,
   hasTrickleIceOption,
-  isNoMediaSdp,
+  isDataTransportCandidate,
   markJsOnlyIceRestart,
   maxMessageSizeFromSdp,
   normalizeAddIceCandidateInput,
@@ -549,8 +552,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         this._iceRestartPending = true;
       }
       let offer =
-        this._prepareNonstandardLocalDescription("offer") ||
-        this._ensureNativePeerConnection().createOffer();
+        this._prepareNonstandardLocalDescription("offer") || this._createNativeOffer().toJSON();
       const jsOnlyIceRestart = this._iceRestartPending && !this._canApplyNativeIceCredentials();
       if (this._iceRestartPending && !jsOnlyIceRestart) {
         offer = {
@@ -595,23 +597,16 @@ export class RTCPeerConnection extends SimpleEventTarget {
       await nextTask();
       if (this._closed) return new Promise<never>(() => {});
       if (this._jsOnlyIceRestartRemoteOffer) {
-        const answer = markJsOnlyIceRestart(
-          new RTCSessionDescription(this._ensureNativePeerConnection().createAnswer()),
-        );
+        const answer = markJsOnlyIceRestart(this._createNativeAnswer());
         this._lastCreatedAnswer = answer;
         return answer;
       }
-      if (isNoMediaSdp(this.remoteDescription)) {
-        const answer = {
-          type: "answer" as const,
-          sdp: (this.remoteDescription as SessionDescriptionType).sdp,
-        };
-        this._lastCreatedAnswer = new RTCSessionDescription(answer);
-        return answer;
+      if (!hasDataMediaSection(this.remoteDescription)) {
+        this._lastCreatedAnswer = this._createAnswerWithoutData();
+        return this._lastCreatedAnswer.toJSON();
       }
       const answer =
-        this._prepareNonstandardLocalDescription("answer") ||
-        this._ensureNativePeerConnection().createAnswer();
+        this._prepareNonstandardLocalDescription("answer") || this._createNativeAnswer().toJSON();
       this._lastCreatedAnswer = new RTCSessionDescription(answer);
       return answer;
     } catch (error) {
@@ -675,9 +670,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         const previousGatheringState = this._iceGatheringState;
         const rollingBackInitialOffer = !this._currentLocalDescription;
         const nativeBackedRollback =
-          !this._jsOnlyIceRestartOfferPending &&
-          this._localDescription &&
-          !isNoMediaSdp(this._localDescription);
+          !this._jsOnlyIceRestartOfferPending && hasDataMediaSection(this._localDescription);
         if (nativeBackedRollback) {
           this._suppressNextNativeSignalingState = "stable";
           try {
@@ -757,7 +750,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
           );
         }
       }
-      if (normalized && isNoMediaSdp(normalized)) {
+      if (normalized && !hasDataMediaSection(normalized)) {
         await this._applyNoMediaLocalDescription(normalized);
         return;
       }
@@ -768,27 +761,19 @@ export class RTCPeerConnection extends SimpleEventTarget {
         const offer =
           cached && (!needsData || hasDataMediaSection(cached))
             ? cached
-            : new RTCSessionDescription(this._ensureNativePeerConnection().createOffer());
-        if (isNoMediaSdp(offer)) {
+            : this._createNativeOffer();
+        if (!hasDataMediaSection(offer)) {
           await this._applyNoMediaLocalDescription(offer);
           return;
         }
       }
-      if (!normalized && type === "answer" && isNoMediaSdp(this.remoteDescription)) {
-        const answer =
-          this._lastCreatedAnswer ||
-          new RTCSessionDescription({
-            type: "answer",
-            sdp: (this.remoteDescription as SessionDescriptionType).sdp,
-          });
+      if (!normalized && type === "answer" && !hasDataMediaSection(this.remoteDescription)) {
+        const answer = this._lastCreatedAnswer || this._createAnswerWithoutData();
         await this._applyNoMediaLocalDescription(answer);
         return;
       }
       if (type === "answer" && this._jsOnlyIceRestartRemoteOffer) {
-        const answer =
-          normalized ||
-          this._lastCreatedAnswer ||
-          new RTCSessionDescription(this._ensureNativePeerConnection().createAnswer());
+        const answer = normalized || this._lastCreatedAnswer || this._createNativeAnswer();
         await this._applyJsOnlyLocalAnswer(answer);
         return;
       }
@@ -798,7 +783,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
         return;
       }
       if (type === "answer" && this._shouldApplyDataOnlyLocalAnswer(normalized)) {
-        const answer = normalized || this._currentLocalDescription || this._lastCreatedAnswer;
+        const answer =
+          normalized ||
+          (this._currentLocalDescription &&
+            this._alignLocalDescription(this._currentLocalDescription)) ||
+          this._lastCreatedAnswer;
         await this._applyDataOnlyLocalAnswer(answer);
         return;
       }
@@ -824,9 +813,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         const useJsOnlyIceRestart = hadIceRestartRequest && !this._canApplyNativeIceCredentials();
         if (useJsOnlyIceRestart) {
           const localDescription = new RTCSessionDescription(
-            normalized ||
-              this._lastCreatedOffer ||
-              this._ensureNativePeerConnection().createOffer(),
+            normalized || this._lastCreatedOffer || this._createNativeOffer(),
           );
           this._localDescription = markJsOnlyIceRestart(localDescription);
           this._jsOnlyIceRestartOfferPending = true;
@@ -838,7 +825,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
           appliedIceRestart = hadIceRestartRequest;
           const nativeDescription = this._ensureNativePeerConnection().localDescription();
           this._localDescription = nativeDescription
-            ? new RTCSessionDescription(nativeDescription)
+            ? this._alignLocalDescription(new RTCSessionDescription(nativeDescription))
             : null;
           this._syncStatesFromNative();
           this._scheduleNativeCandidateGathering();
@@ -970,8 +957,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
           );
         }
         const previousState = this._signalingState;
-        const nativeBackedRollback =
-          this._remoteDescription && !isNoMediaSdp(this._remoteDescription);
+        const nativeBackedRollback = hasDataMediaSection(this._remoteDescription);
         if (nativeBackedRollback) {
           this._suppressNextNativeSignalingState = "stable";
           try {
@@ -1069,7 +1055,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
         await nextTask();
         return;
       }
-      if (isNoMediaSdp(normalized)) {
+      if (!hasDataMediaSection(normalized) && !this._hasDataTransport()) {
+        const previousState = this._signalingState;
         if (normalized.type === "offer") {
           rollbackLocalDescription(this);
           setPendingRemoteDescription(this, normalized);
@@ -1088,14 +1075,14 @@ export class RTCPeerConnection extends SimpleEventTarget {
         }
         this._refreshIceRole();
         this._updateSctpTransport();
-        this._dispatchSignalingStateChange();
+        if (previousState !== this._signalingState) this._dispatchSignalingStateChange();
         await nextTask();
         return;
       }
       if (
         normalized.type === "offer" &&
         this._signalingState === "have-remote-offer" &&
-        this._currentRemoteDescription
+        hasDataMediaSection(this._currentRemoteDescription)
       ) {
         setPendingRemoteDescription(this, normalized);
         pairWithRemoteDescription(this, this._remoteDescription);
@@ -1109,12 +1096,17 @@ export class RTCPeerConnection extends SimpleEventTarget {
       const previousSignalingState = this._signalingState;
       let suppressedNativeSignalingState = null;
       let nativeRemoteDescription = remoteDescription;
-      const suppliedCandidates = extractIceCandidatesFromDescription(normalized);
+      const suppliedCandidates = extractIceCandidatesFromDescription(normalized).filter(
+        (candidate) => isDataTransportCandidate(normalized, candidate),
+      );
       const deferredCandidatesForNative = normalized.type === "offer" ? suppliedCandidates : [];
       if (deferredCandidatesForNative.length > 0) {
         nativeRemoteDescription = stripIceCandidateLinesFromDescription(remoteDescription);
       }
-      this._ensureNativePeerConnection().setRemoteDescription(nativeRemoteDescription.toJSON());
+      const nativePeer = this._ensureNativePeerConnection();
+      nativePeer.setRemoteDescription(
+        dataOnlyDescription(nativeRemoteDescription, this._nativeDataMid()).toJSON(),
+      );
       if (
         this._pendingRemoteDescription &&
         hasDifferentIceCredentials(this._pendingRemoteDescription, remoteDescription)
@@ -1649,7 +1641,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
       if (!description) {
         throw new Error("libdatachannel did not generate a local description");
       }
-      this._preparedLocalDescription = new RTCSessionDescription(description);
+      this._preparedLocalDescription = this._alignLocalDescription(
+        new RTCSessionDescription(description),
+      );
       return this._preparedLocalDescription.toJSON();
     } catch (error) {
       this._nonstandardPreparedLocalDescriptionType = null;
@@ -1659,6 +1653,43 @@ export class RTCPeerConnection extends SimpleEventTarget {
       }
       throw error;
     }
+  }
+
+  _alignLocalDescription(description: SessionDescriptionType) {
+    return alignMediaSections(
+      description,
+      description.type === "offer" ? this._currentLocalDescription : this.remoteDescription,
+    );
+  }
+
+  _createNativeOffer() {
+    return this._alignLocalDescription(
+      new RTCSessionDescription(this._ensureNativePeerConnection().createOffer()),
+    );
+  }
+
+  _createNativeAnswer() {
+    return this._alignLocalDescription(
+      new RTCSessionDescription(this._ensureNativePeerConnection().createAnswer()),
+    );
+  }
+
+  // The remote offer has no data section, so nothing in it is accepted.
+  _createAnswerWithoutData() {
+    const { sessionLines } = parseSdpMediaSections(this.remoteDescription?.sdp);
+    const sdp = `${sessionLines.join("\r\n")}\r\n`;
+    return this._alignLocalDescription(new RTCSessionDescription({ type: "answer", sdp }));
+  }
+
+  _hasDataTransport() {
+    return (
+      hasDataMediaSection(this._localDescription) || hasDataMediaSection(this._remoteDescription)
+    );
+  }
+
+  // Native keeps the mid of the data section it negotiated first.
+  _nativeDataMid() {
+    return dataSectionMid(this._native?.localDescription());
   }
 
   _localOfferInit(type: string) {
@@ -1671,9 +1702,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _canApplyNativeIceCredentials() {
     return (
       this._iceGatheringState === "new" &&
-      !this._localDescription &&
-      !this._currentLocalDescription &&
-      !this._pendingLocalDescription
+      !hasDataMediaSection(this._localDescription) &&
+      !hasDataMediaSection(this._currentLocalDescription) &&
+      !hasDataMediaSection(this._pendingLocalDescription)
     );
   }
 
@@ -1900,7 +1931,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
       case "localdescription": {
         const description = new RTCSessionDescription(event.description);
         if (this._nonstandardPreparedLocalDescriptionType === description.type) {
-          this._preparedLocalDescription = description;
+          this._preparedLocalDescription = this._alignLocalDescription(description);
           break;
         }
         // The description was committed synchronously. A later native snapshot

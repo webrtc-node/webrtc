@@ -5,7 +5,7 @@ import {
 import { makeEvent } from "../events";
 import type { RTCPeerConnection } from "../peer-connection";
 import type { RTCSessionDescription as SessionDescriptionType } from "../sdp";
-import { hasDataMediaSection, isNoMediaSdp } from "../sdp";
+import { hasDataMediaSection } from "../sdp";
 import { nextTask } from "../timing";
 
 export function implicitLocalDescriptionType(pc: RTCPeerConnection) {
@@ -102,9 +102,7 @@ export async function implicitRollbackLocalDescription(pc: RTCPeerConnection) {
   const previousGatheringState = pc._iceGatheringState;
   const rollingBackInitialOffer = !pc._currentLocalDescription;
   const nativeBackedRollback =
-    !pc._jsOnlyIceRestartOfferPending &&
-    pc._localDescription &&
-    !isNoMediaSdp(pc._localDescription);
+    !pc._jsOnlyIceRestartOfferPending && hasDataMediaSection(pc._localDescription);
   if (nativeBackedRollback) {
     pc._suppressNextNativeSignalingState = "stable";
     try {
