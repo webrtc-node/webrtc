@@ -299,6 +299,11 @@ published with identical contents is skipped and a different one stops the
 run, so a partly failed publish can be rerun. The `Validate prebuild assets`
 job dry-runs the same script on every run, including manual ones.
 
+Release candidates use a version such as `1.0.0-rc.1` and a GitHub release
+marked as a prerelease. They publish under the npm tag `next`, so `latest`
+stays on the newest stable version. Validation fails when the version and the
+prerelease flag disagree.
+
 ## Package Artifact
 
 CI packs the npm source once and runs three independent Linux builds.
