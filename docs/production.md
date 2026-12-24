@@ -1,0 +1,72 @@
+# Running in production
+
+Limits and measurements for servers that hold many peer connections. The numbers
+come from Linux x64 with 4 cores and Node.js 22, with all peers on one machine.
+Expect different values on other hardware, and measure your own workload.
+
+## What a connection costs
+
+| Resource                              | Measured                                                    |
+| ------------------------------------- | ----------------------------------------------------------- |
+| Memory for each peer                  | About 350 KB with one channel, of which 24 KB is JavaScript |
+| Memory for each channel               | 12 to 23 KB more                                            |
+| File descriptors                      | One UDP socket for each peer with one network interface     |
+| Threads                               | About 20 for the whole process, whatever the peer count     |
+| New connections                       | 300 to 500 per second                                       |
+| CPU, 1,000 idle peers                 | 17 to 26% of one core                                       |
+| CPU, 3,000 idle peers                 | About 80% of one core                                       |
+| CPU, 1,000 peers, 5,000 msg/s echoed  | 65 to 80% of one core                                       |
+| CPU, 1,000 peers, 20,000 msg/s echoed | 160 to 180% of one core                                     |
+
+One thread polls the sockets of all peers, and its work grows with the number of
+peers. Run several processes when you need more than about 2,000 peers.
+
+Raise the file descriptor limit (`ulimit -n`, or `LimitNOFILE` in systemd) above
+the number of peers you expect.
+
+After connections close, glibc can keep freed memory, so resident memory settles
+at a higher level instead of returning to its start. In 10,000 connect and
+disconnect cycles it levelled off at about 155 MB. Set `MALLOC_ARENA_MAX=2` in the
+environment to lower that level.
+
+## Backpressure
+
+`send()` accepts up to 64 MiB of waiting messages for each channel, then throws
+`OperationError`. Watch `bufferedAmount` and wait for `bufferedamountlow` well
+before that. Very small messages use about three times the memory that is counted
+for them.
+
+If your message handlers are slower than the sender, the package stops reading
+from that peer once 16 MiB of messages wait, in either the native or the
+JavaScript queue. The sender then sees its `bufferedAmount` stay high. No reliable
+message is lost, and other peers are not affected. All channels of the slow peer
+wait together. Plan for about 32 MiB for each slow peer.
+
+## Channels
+
+One side can open 512 channels on a peer without choosing their ids, because each
+side uses half of the 1,024 streams. Closed channels free their stream.
+
+## Network loss and outages
+
+A single connection reached 60 to 90 MB/s without loss on one machine. SCTP slows
+down sharply when packets are lost. With 50 ms round trip time on a 100 Mbit/s
+link, one connection reached:
+
+| Packet loss | Throughput |
+| ----------- | ---------- |
+| 0%          | 6.5 MB/s   |
+| 1%          | 0.27 MB/s  |
+| 5%          | 0.11 MB/s  |
+
+When a peer stops responding, `connectionState` becomes `disconnected` after 3 to
+9 seconds and `failed` after about 30 seconds. If the network returns before that,
+the connection continues and reliable messages arrive in order. Delivery can take
+up to 10 more seconds to resume. Close peers that reach `failed`.
+
+## Shutting down
+
+Call `close()` on every peer before the process ends. Connected peers close in
+well under a second. Peers whose remote side has vanished can delay the exit by up
+to 5 seconds in total, whatever their number, so give the process at least 10
+seconds between `SIGTERM` and `SIGKILL`.

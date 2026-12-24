@@ -97,6 +97,8 @@ An open connection keeps Node.js running until you call `close()`. See
   bundlers
 - [Compatibility](docs/compatibility.md): what version numbers promise, and
   supported Node.js versions
+- [Running in production](docs/production.md): cost per connection, limits, and
+  shutdown
 - [Upgrading](docs/upgrading.md): changes that can affect your application
 - [Architecture](docs/architecture.md): native threading, send backlog, and
   event dispatch

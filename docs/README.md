@@ -7,6 +7,7 @@ Project-facing docs:
 
 - [Installation](installation.md)
 - [Versioning and compatibility](compatibility.md)
+- [Running in production](production.md)
 - [Upgrading](upgrading.md)
 - [Architecture](architecture.md)
 - [Conformance](conformance.md)
