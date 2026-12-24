@@ -135,6 +135,7 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
 target_link_libraries(${PROJECT_NAME} PRIVATE
   LibDataChannel::LibDataChannelStatic
   webrtc_node_certificate
+  ${CMAKE_DL_LIBS}
 )
 
 if(UNIX AND NOT APPLE)

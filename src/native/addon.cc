@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "environment.hpp"
+#include "module_pin.hpp"
 #include "peer_binding.hpp"
 
 namespace {
@@ -137,6 +138,7 @@ Napi::Object InitAll(Napi::Env env, Napi::Object exports) {
 	std::lock_guard lock(environmentMutex);
 	static bool configured = false;
 	if (!configured) {
+		webrtc_node::PinModule();
 		if (!ConfigureLibDataChannelThreadLimit(env))
 			return Napi::Object();
 		ConfigureLibDataChannelLogging();
