@@ -186,6 +186,7 @@ export function dispatchOpenEvent(channel: RTCDataChannel) {
     pendingIcePeer._afterDeferredIceEventsFlushed(() => {
       channel._openEventDeferredForIce = false;
       dispatchOpenEvent(channel);
+      channel._scheduleMessageEventFlush();
     });
     return;
   }
@@ -199,6 +200,7 @@ export function dispatchOpenEvent(channel: RTCDataChannel) {
         channel._openEventDeferredForDataChannel = false;
         if (!settled) channel._openEventDataChannelDeferralExpired = true;
         dispatchOpenEvent(channel);
+        channel._scheduleMessageEventFlush();
       },
     );
     return;
