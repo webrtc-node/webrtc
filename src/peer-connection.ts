@@ -219,6 +219,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _iceEventFlushScheduled: boolean;
   _iceEventIdleCallbacks: Array<() => void>;
   _nativeCandidateGatheringScheduled: boolean;
+  _candidateGatheringFailed: boolean;
   _operationQueue: Array<() => void>;
   _operationIdleCallbacks: Array<() => void>;
   _negotiationNeeded: boolean;
@@ -287,6 +288,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._lastCreatedOffer = null;
     this._lastCreatedAnswer = null;
     this._nativeCandidateGatheringScheduled = false;
+    this._candidateGatheringFailed = false;
     this._iceRestartPending = false;
     this._pendingIceRestartCredentials = null;
     this._jsOnlyIceRestartOfferPending = false;
@@ -1806,7 +1808,15 @@ export class RTCPeerConnection extends SimpleEventTarget {
       try {
         this._native.gatherLocalCandidates();
       } catch {
-        // Gathering may already be complete or the native transport may be closing.
+        // Without a local socket, native gathering starts but never reports its end.
+        if (this._closed || this._native.iceGatheringState !== "gathering") return;
+        this._candidateGatheringFailed = true;
+        this._deferredIceEvents.push(
+          { type: "icegatheringstatechange", state: "gathering" },
+          { type: "icegatheringstatechange", state: "complete" },
+          { target: "peerconnection", type: "iceconnectionstatechange", state: "failed" },
+        );
+        this._scheduleDeferredIceEventFlush();
       }
     });
   }
@@ -1840,6 +1850,14 @@ export class RTCPeerConnection extends SimpleEventTarget {
       } catch {
         // Closed peers must ignore late native callbacks; channel close is best-effort.
       }
+      return;
+    }
+    // A failed start already queued these states without waiting for the native thread.
+    if (
+      this._candidateGatheringFailed &&
+      !this._processingDeferredIceEvent &&
+      event.type === "icegatheringstatechange"
+    ) {
       return;
     }
     if (this._shouldDeferIceEvent(event)) {

@@ -675,13 +675,17 @@ private:
 
 	Napi::Value GatherLocalCandidates(const Napi::CallbackInfo &info) {
 		Napi::Env env = info.Env();
+		bool starting = false;
 		try {
 			auto peer = RequirePeer(env);
-			if (peer->gatheringState() == rtc::PeerConnection::GatheringState::New)
+			starting = peer->gatheringState() == rtc::PeerConnection::GatheringState::New;
+			if (starting)
 				binding_->dispatcher->HoldEventLoop(env);
 			peer->gatherLocalCandidates();
 		} catch (const std::exception &e) {
-			ReleaseUnlessGathering(env);
+			// A failed start, for example without a free socket, never reports completion.
+			if (starting)
+				binding_->dispatcher->ReleaseEventLoop(env);
 			Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
 		}
 		return env.Undefined();
