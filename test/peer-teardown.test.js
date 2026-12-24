@@ -26,3 +26,17 @@ test("process exit waits once for all peers whose remote side vanished", async (
   const elapsed = performance.now() - started;
   assert.ok(elapsed < 12000, `Exit took ${Math.round(elapsed)} ms`);
 });
+
+test("closing peers that still receive messages leaves the transport threads usable", async (t) => {
+  // Two transport threads are the minimum, so two blocked ones stop the process.
+  const child = fork(path.join(__dirname, "fixtures", "close-under-load.js"), {
+    windowsHide: true,
+    env: { ...process.env, WEBRTC_NODE_LIBDATACHANNEL_THREAD_LIMIT: "2" },
+  });
+  t.after(() => child.kill("SIGKILL"));
+  const rounds = [];
+  child.on("message", ({ round }) => rounds.push(round));
+  const [code] = await once(child, "exit", { signal: AbortSignal.timeout(50000) });
+  assert.equal(code, 0);
+  assert.deepEqual(rounds, [1, 2, 3, 4]);
+});

@@ -312,15 +312,11 @@ private:
 		dispatcher->Emit(std::move(event));
 	}
 
+	// The native callbacks stay installed until the transport closes. They reject
+	// channels that the remote side still opens, which nothing would read otherwise.
 	void DeactivateCallbacks() {
-		{
-			std::lock_guard<std::mutex> lock(callbacksMutex);
-			if (!callbacksActive)
-				return;
-			callbacksActive = false;
-		}
-		if (peerConnection)
-			peerConnection->resetCallbacks();
+		std::lock_guard<std::mutex> lock(callbacksMutex);
+		callbacksActive = false;
 	}
 
 	void RemoveChannel(uint32_t id, const ChannelBinding *expected) {
@@ -460,6 +456,8 @@ private:
 				event.channelId = channel->id;
 				event.channel = std::move(channel);
 				self->Emit(std::move(event));
+			} else {
+				CloseDataChannelForTeardown(dataChannel);
 			}
 		});
 	}

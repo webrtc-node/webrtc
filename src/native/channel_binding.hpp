@@ -138,16 +138,12 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 			ScheduleDrain();
 	}
 
+	// The native callbacks stay installed until the channel closes, and discard what
+	// still arrives. Without a reader, libdatachannel queues 1024 messages and then
+	// blocks the transport thread that all peers share.
 	void DeactivateCallbacks() {
-		{
-			std::lock_guard<std::mutex> lock(callbacksMutex);
-			if (!callbacksActive)
-				return;
-			callbacksActive = false;
-		}
-		auto dc = dataChannel;
-		if (dc)
-			dc->resetCallbacks();
+		std::lock_guard<std::mutex> lock(callbacksMutex);
+		callbacksActive = false;
 	}
 
 	const uint32_t id;

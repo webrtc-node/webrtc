@@ -23,7 +23,8 @@ void CloseDataChannelForTeardown(const std::shared_ptr<rtc::DataChannel> &dataCh
 	if (!dataChannel)
 		return;
 	try {
-		dataChannel->resetCallbacks();
+		// Closing also resets the callbacks. Resetting them first would leave an open
+		// channel without a reader.
 		dataChannel->close();
 	} catch (...) {
 	}
@@ -52,7 +53,6 @@ public:
 		if (work.peerConnection->state() != rtc::PeerConnection::State::Closed &&
 		    now < *closeDeadline)
 			return closeDeadline;
-		work.peerConnection->resetCallbacks();
 		work.peerConnection.reset();
 		return std::nullopt;
 	}
