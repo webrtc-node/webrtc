@@ -1,0 +1,71 @@
+name: Check a Node runtime
+description: Verify the shared addon, facade and optional full WPT suite on one Node version.
+
+inputs:
+  node:
+    description: Expected Node major
+    required: true
+  wpt-runner:
+    description: Runner label for full conformance artifacts
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    # Node 24 already installed the lockfile and compiled the facade during the build.
+    - uses: actions/setup-node@v7
+      if: inputs.node != '24'
+      with:
+        node-version: ${{ inputs.node }}
+        package-manager-cache: false
+
+    - name: Verify Node version and local addon
+      shell: bash
+      env:
+        EXPECTED_NODE: ${{ inputs.node }}
+      run: |
+        node -e "require('node:assert/strict').equal(process.versions.node.split('.')[0], process.env.EXPECTED_NODE)"
+        test -s build/Release/webrtc_node.node
+
+    - name: Install and compile the facade for this runtime
+      if: inputs.node != '24'
+      shell: bash
+      run: |
+        npm ci
+        npm run native:check
+        npm run build:ts
+
+    - name: Run native, API and type checks
+      shell: bash
+      run: |
+        npm test
+        npm run api:check
+        npm run types:check
+
+    - name: Verify WPT selection and run three shards
+      if: inputs.wpt-runner != ''
+      shell: bash
+      env:
+        WPT_RESULTS: ci-artifacts/wpt-${{ inputs.node }}/wpt-results.json
+        WPT_TEST_TIMEOUT_MS: "180000"
+        WPT_WORKER_TIMEOUT_MS: "600000"
+        WPT_WORKER_RETRIES: "0"
+      run: |
+        mkdir -p "$(dirname "$WPT_RESULTS")"
+        cp wpt-manifest.json "$(dirname "$WPT_RESULTS")/"
+        npm run wpt:test:sharded -- --shards=3
+        npm run wpt:check:strict
+
+    - name: Report WPT results
+      if: always() && inputs.wpt-runner != '' && hashFiles(format('ci-artifacts/wpt-{0}/wpt-results.json', inputs.node)) != ''
+      shell: bash
+      env:
+        WPT_RESULTS: ci-artifacts/wpt-${{ inputs.node }}/wpt-results.json
+      run: npm run wpt:report -- --output "$(dirname "$WPT_RESULTS")/wpt-report.md"
+
+    - uses: actions/upload-artifact@v7
+      if: always() && inputs.wpt-runner != ''
+      with:
+        name: wpt-manifest-${{ inputs.wpt-runner }}-node-${{ inputs.node }}
+        path: ci-artifacts/wpt-${{ inputs.node }}/
+        if-no-files-found: error

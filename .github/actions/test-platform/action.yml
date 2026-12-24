@@ -1,0 +1,97 @@
+name: Test one native platform
+description: Build one Node-API addon and exercise it with each supported runtime.
+
+inputs:
+  versions:
+    description: Use all for the primary runners, 24 for extra ARM runners or none for a smoke-only build
+    required: true
+  wpt-runner:
+    description: Runner label for full conformance artifacts, empty for ordinary CI
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+        cache: npm
+
+    - uses: ./.github/actions/setup-native-build
+
+    - uses: ./.github/actions/setup-windows-compiler
+      if: runner.os == 'Windows'
+
+    - name: Configure ccache
+      if: runner.os != 'Windows'
+      id: compiler
+      shell: bash
+      run: |
+        if ! command -v ccache >/dev/null; then
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            brew install ccache
+          else
+            sudo apt-get install -y ccache
+          fi
+        fi
+        echo "image=$ImageVersion" >> "$GITHUB_OUTPUT"
+        echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+        echo "CCACHE_MAXSIZE=250M" >> "$GITHUB_ENV"
+        echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+        echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+
+    - name: Cache compiled objects
+      if: runner.os != 'Windows'
+      uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}/ccache
+        key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.compiler.outputs.image }}-${{ hashFiles('CMakeLists.txt', 'src/native/**', 'test/native-send-queue.cc', 'package-lock.json', '.github/actions/test-platform/action.yml') }}
+        restore-keys: |
+          ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.compiler.outputs.image }}-
+
+    - name: Build the Node-API addon
+      id: build
+      shell: bash
+      run: |
+        npm ci
+        npm run native:check
+        npm run build
+        test -s build/Release/webrtc_node.node
+
+    # Each runtime gets its own check. A failure stays red while other versions run.
+    - name: Test Node 24
+      if: inputs.versions != 'none'
+      uses: ./.github/actions/test-runtime
+      with:
+        node: "24"
+        wpt-runner: ${{ inputs.wpt-runner }}
+
+    - name: Test Node 20
+      if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.versions == 'all' }}
+      uses: ./.github/actions/test-runtime
+      with:
+        node: "20"
+        wpt-runner: ${{ inputs.wpt-runner }}
+
+    - name: Test Node 22
+      if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.versions == 'all' }}
+      uses: ./.github/actions/test-runtime
+      with:
+        node: "22"
+        wpt-runner: ${{ inputs.wpt-runner }}
+
+    - name: Test Node 26
+      if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.versions == 'all' }}
+      uses: ./.github/actions/test-runtime
+      with:
+        node: "26"
+        wpt-runner: ${{ inputs.wpt-runner }}
+
+    - name: Report compiler cache statistics
+      shell: bash
+      run: |
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          sccache --stop-server
+        else
+          ccache --show-stats
+        fi

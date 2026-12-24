@@ -55,6 +55,9 @@ function results(plan) {
   const jobs = {
     changes: { result: "success", outputs: { plan: JSON.stringify(plan) } },
     quality: { result: "success" },
+    "linux-native": {
+      result: plan["build-test"] || plan["wpt-smoke"] || plan["chrome-e2e"] ? "success" : "skipped",
+    },
   };
   for (const [name, required] of Object.entries(plan)) {
     jobs[name] = { result: required ? "success" : "skipped" };
@@ -64,6 +67,20 @@ function results(plan) {
   }
   return jobs;
 }
+
+test("Linux addon is required for native and smoke-only checks but skipped for docs", () => {
+  for (const file of ["src/data-channel.ts", "wpt-manifest.json", "test/e2e/chrome.test.js"]) {
+    const jobs = results(selectJobs([file]));
+    verifyJobs(jobs);
+    for (const result of ["skipped", "failure", "cancelled"]) {
+      jobs["linux-native"].result = result;
+      assert.throws(() => verifyJobs(jobs), /linux-native/);
+    }
+    delete jobs["linux-native"];
+    assert.throws(() => verifyJobs(jobs), /linux-native/);
+  }
+  verifyJobs(results(docs));
+});
 
 test("container-only changes require the source package and all three Linux builds", () => {
   const plan = selectJobs(["build-containers/Dockerfile.debian"]);

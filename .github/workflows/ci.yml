@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      full_wpt:
+        description: Run the full conformance suite alongside CI on the same builds
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -200,56 +205,73 @@ jobs:
           npm run build
           node -e "const { RTCPeerConnection } = require('./'); const pc = new RTCPeerConnection(); pc.close(); console.log('packed source require ok');"
 
-  build-test:
-    name: ${{ matrix.os }} / Node ${{ matrix.node }}
-    runs-on: ${{ matrix.os }}
+  # Keep Ubuntu independent so smoke and Chrome never wait for a macOS runner.
+  linux-native:
+    name: ubuntu-latest / Node-API
+    runs-on: ubuntu-latest
     needs: [changes, quality]
-    if: fromJSON(needs.changes.outputs.plan)['build-test']
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        node: [20, 22, 24, 26]
-        include:
-          - os: ubuntu-24.04-arm
-            node: 24
-          - os: windows-11-arm
-            node: 24
+    if: >-
+      fromJSON(needs.changes.outputs.plan)['build-test'] ||
+      fromJSON(needs.changes.outputs.plan)['wpt-smoke'] ||
+      fromJSON(needs.changes.outputs.plan)['chrome-e2e']
+    timeout-minutes: 180
+    outputs:
+      sha256: ${{ steps.export.outputs.sha256 }}
 
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/test-platform
         with:
-          node-version: ${{ matrix.node }}
-          cache: npm
+          versions: ${{ fromJSON(needs.changes.outputs.plan)['build-test'] && 'all' || 'none' }}
+          wpt-runner: ${{ inputs.full_wpt && 'ubuntu-latest' || '' }}
 
-      - uses: ./.github/actions/setup-native-build
+      - name: Record addon checksum
+        id: export
+        shell: bash
+        run: |
+          digest="$(sha256sum build/Release/webrtc_node.node)"
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
 
-      - run: npm ci
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-x64-addon
+          path: build/Release/webrtc_node.node
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
 
-      - run: npm run native:check
+  build-test:
+    name: ${{ matrix.os }} / Node ${{ matrix.versions == 'all' && '20, 22, 24, 26' || '24' }}
+    runs-on: ${{ matrix.os }}
+    needs: [changes, quality]
+    if: fromJSON(needs.changes.outputs.plan)['build-test']
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            versions: all
+          - os: windows-latest
+            versions: all
+          - os: ubuntu-24.04-arm
+            versions: "24"
+          - os: windows-11-arm
+            versions: "24"
 
-      - uses: ./.github/actions/setup-windows-compiler
-        if: runner.os == 'Windows'
+    steps:
+      - uses: actions/checkout@v7
 
-      - run: npm run build
-
-      - run: npm test
-
-      - name: Report compiler cache statistics
-        if: runner.os == 'Windows'
-        run: sccache --stop-server
-
-      - run: npm run api:check
-
-      - run: npm run types:check
+      - uses: ./.github/actions/test-platform
+        with:
+          versions: ${{ matrix.versions }}
+          wpt-runner: ${{ inputs.full_wpt && matrix.versions == 'all' && matrix.os || '' }}
 
   wpt-smoke:
     name: WPT smoke
     runs-on: ubuntu-latest
-    needs: [changes, quality]
+    needs: [changes, linux-native]
     if: fromJSON(needs.changes.outputs.plan)['wpt-smoke']
     timeout-minutes: 30
     env:
@@ -265,15 +287,24 @@ jobs:
           node-version: 24
           cache: npm
 
-      - uses: ./.github/actions/setup-native-build
+      - &download-addon
+        uses: actions/download-artifact@v8
+        with:
+          name: linux-x64-addon
+          path: build/Release
 
-      - run: npm ci
+      - &prepare-addon
+        name: Verify Linux addon and compile the facade
+        shell: bash
+        env:
+          SHA256: ${{ needs.linux-native.outputs.sha256 }}
+        run: |
+          printf '%s  %s\n' "$SHA256" build/Release/webrtc_node.node | sha256sum --check
+          npm ci
+          npm run native:check
+          npm run build:ts
 
       - run: npm run wpt:ensure
-
-      - run: npm run native:check
-
-      - run: npm run build
 
       - name: Test WPT scripts when the native matrix is omitted
         if: fromJSON(needs.changes.outputs.plan)['build-test'] == false
@@ -300,7 +331,7 @@ jobs:
   chrome-e2e:
     name: Chrome E2E
     runs-on: ubuntu-latest
-    needs: [changes, quality]
+    needs: [changes, linux-native]
     if: fromJSON(needs.changes.outputs.plan)['chrome-e2e']
     timeout-minutes: 30
 
@@ -312,13 +343,8 @@ jobs:
           node-version: 24
           cache: npm
 
-      - uses: ./.github/actions/setup-native-build
-
-      - run: npm ci
-
-      - run: npm run native:check
-
-      - run: npm run build
+      - *download-addon
+      - *prepare-addon
 
       - name: Verify Chrome installation
         shell: bash
@@ -342,6 +368,7 @@ jobs:
       - package-static
       - package-debian
       - package-host
+      - linux-native
       - build-test
       - wpt-smoke
       - chrome-e2e

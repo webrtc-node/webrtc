@@ -67,6 +67,7 @@ function verifyJobs(jobs) {
     if (typeof plan[name] !== "boolean") throw new Error(`Missing CI decision for ${name}`);
     expected[name] = plan[name];
   }
+  expected["linux-native"] = plan["build-test"] || plan["wpt-smoke"] || plan["chrome-e2e"];
   for (const name of ["package-static", "package-debian", "package-host"]) {
     expected[name] = plan["package-artifact"];
   }

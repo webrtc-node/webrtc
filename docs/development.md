@@ -148,6 +148,10 @@ An unavailable base commit triggers all four jobs. The required check rejects
 missing results and any skipped job that the selector requested. Run
 `node --test test/tooling/ci-jobs.test.js` to check the selection and skip rules.
 
+One Linux, one macOS and one Windows job each build the addon once with Node 24
+and test that binary on Node 24, 20, 22 and 26. The extra ARM jobs test only
+Node 24. WPT smoke checks and Chrome tests reuse the Linux addon.
+
 ## Chrome Interoperability
 
 Run the Chrome E2E suite for browser interoperability, signaling, ICE,

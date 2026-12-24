@@ -62,10 +62,15 @@ listed in the manifest to the pinned WPT tests.
 
 Run the full selected suite in the
 [Conformance workflow](../.github/workflows/conformance.yml), which runs
-manually, weekly, and on version tags. Use focused targets and smoke checks for
-local validation. Full local runs require an explicit request.
+manually and weekly. The Release workflow also calls it on the release commit
+before publishing. Use focused targets and smoke checks for local validation.
+Full local runs require an explicit request.
 
-Each OS/Node job discovers tests once, verifies the selected identities against
+One job per operating system builds the Node-API addon once and tests it with
+Node 24, 20, 22 and 26 in turn. A failure on one version does not stop the
+others.
+
+Each version discovers tests once, verifies the selected identities against
 the manifest and shares that temporary list across three shards. Files that
 share setup run in one process. Isolated subtests keep separate workers.
 The scheduler distributes the long GC probes and large send-and-close cases

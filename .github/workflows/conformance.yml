@@ -24,9 +24,6 @@ on:
         default: 1
   schedule:
     - cron: "0 4 * * 0"
-  push:
-    tags:
-      - "v*"
 
 permissions:
   contents: read
@@ -59,67 +56,24 @@ jobs:
 
   wpt-full:
     if: inputs.selector == ''
-    name: ${{ matrix.os }} / Node ${{ matrix.node }} / WPT
+    name: ${{ matrix.os }} / Node 20, 22, 24, 26 / WPT
     runs-on: ${{ matrix.os }}
     needs: quality
-    timeout-minutes: 90
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        node: [20, 22, 24, 26]
-    env:
-      WPT_TEST_TIMEOUT_MS: 180000
-      WPT_WORKER_TIMEOUT_MS: 600000
-      WPT_WORKER_RETRIES: 0
 
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
 
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/test-platform
         with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-
-      - uses: ./.github/actions/setup-native-build
-
-      - run: npm ci
-
-      - run: npm run native:check
-
-      - uses: ./.github/actions/setup-windows-compiler
-        if: runner.os == 'Windows'
-
-      - run: npm run build
-
-      - run: npm test
-
-      - name: Report compiler cache statistics
-        if: runner.os == 'Windows'
-        run: sccache --stop-server
-
-      - run: npm run api:check
-
-      - run: npm run types:check
-
-      - name: Verify WPT selection and run three shards
-        run: npm run wpt:test:sharded -- --shards=3
-
-      - run: npm run wpt:check:strict
-
-      - run: npm run wpt:report -- --output wpt-report.md
-        if: always() && hashFiles('wpt-results.json') != ''
-
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: wpt-manifest-${{ matrix.os }}-node-${{ matrix.node }}
-          path: |
-            wpt-manifest.json
-            wpt-report.md
-            wpt-results.json
+          versions: all
+          wpt-runner: ${{ matrix.os }}
 
   wpt-focused:
     name: Focused WPT / ${{ inputs.runner }} / Node ${{ inputs.node }}

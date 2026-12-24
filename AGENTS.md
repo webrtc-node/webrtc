@@ -103,7 +103,7 @@ scope of the change.
 
 Use focused WPT targets and smoke checks for local validation. Full selected WPT
 validation belongs in the GitHub Actions `Conformance` workflow (manual, weekly,
-and version-tag runs). Do not run the full selected suite locally unless the
+and release runs). Do not run the full selected suite locally unless the
 user explicitly requests it. The full CI validation commands are:
 
 ```sh
