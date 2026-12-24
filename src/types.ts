@@ -18,3 +18,6 @@ export type RTCIceComponent = "rtp" | "rtcp";
 export type RTCIceTransportState = RTCIceConnectionState;
 export type RTCDtlsTransportState = "new" | "connecting" | "connected" | "closed" | "failed";
 export type RTCSctpTransportState = "connecting" | "connected" | "closed";
+export type RTCIceProtocol = "udp" | "tcp";
+export type RTCIceCandidateType = "host" | "srflx" | "prflx" | "relay";
+export type RTCIceTcpCandidateType = "active" | "passive" | "so";

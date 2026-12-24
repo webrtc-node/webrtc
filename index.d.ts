@@ -7,6 +7,25 @@ export type RTCIceComponent = "rtp" | "rtcp";
 export type RTCIceTransportState =
   "new" | "checking" | "connected" | "completed" | "disconnected" | "failed" | "closed";
 export type RTCIceGathererState = "new" | "gathering" | "complete";
+export type RTCIceGatheringState = "new" | "gathering" | "complete";
+export type RTCIceConnectionState =
+  "new" | "checking" | "connected" | "completed" | "disconnected" | "failed" | "closed";
+export type RTCPeerConnectionState =
+  "new" | "connecting" | "connected" | "disconnected" | "failed" | "closed";
+export type RTCSignalingState =
+  | "stable"
+  | "have-local-offer"
+  | "have-remote-offer"
+  | "have-local-pranswer"
+  | "have-remote-pranswer"
+  | "closed";
+export type RTCIceTransportPolicy = "all" | "relay";
+export type RTCBundlePolicy = "balanced" | "max-compat" | "max-bundle";
+export type RTCRtcpMuxPolicy = "require";
+export type RTCIceProtocol = "udp" | "tcp";
+export type RTCIceCandidateType = "host" | "srflx" | "prflx" | "relay";
+export type RTCIceTcpCandidateType = "active" | "passive" | "so";
+export type BinaryType = "arraybuffer" | "blob";
 
 export interface EventInit {
   bubbles?: boolean;
@@ -81,9 +100,9 @@ export class EventTarget<Events extends Record<keyof Events, Event> = Record<str
 
 export interface RTCConfiguration {
   iceServers?: RTCIceServer[];
-  iceTransportPolicy?: "all" | "relay";
-  bundlePolicy?: "balanced" | "max-compat" | "max-bundle";
-  rtcpMuxPolicy?: "require";
+  iceTransportPolicy?: RTCIceTransportPolicy;
+  bundlePolicy?: RTCBundlePolicy;
+  rtcpMuxPolicy?: RTCRtcpMuxPolicy;
   iceCandidatePoolSize?: number;
   certificates?: RTCCertificate[];
 }
@@ -167,13 +186,13 @@ export class RTCIceCandidate {
   readonly sdpMLineIndex: number | null;
   readonly usernameFragment: string | null;
   readonly foundation: string | null;
-  readonly component: "rtp" | "rtcp" | null;
+  readonly component: RTCIceComponent | null;
   readonly priority: number | null;
   readonly address: string | null;
-  readonly protocol: string | null;
+  readonly protocol: RTCIceProtocol | null;
   readonly port: number | null;
-  readonly type: string | null;
-  readonly tcpType: string | null;
+  readonly type: RTCIceCandidateType | null;
+  readonly tcpType: RTCIceTcpCandidateType | null;
   readonly relatedAddress: string | null;
   readonly relatedPort: number | null;
   readonly relayProtocol: string | null;
@@ -212,7 +231,7 @@ export class RTCDataChannel extends EventTarget<RTCDataChannelEventMap> {
   readonly readyState: RTCDataChannelState;
   readonly bufferedAmount: number;
   bufferedAmountLowThreshold: number;
-  binaryType: "arraybuffer" | "blob";
+  binaryType: BinaryType;
   onopen: ((event: Event) => void) | null;
   onmessage: ((event: MessageEvent) => void) | null;
   onclose: ((event: Event) => void) | null;
@@ -266,7 +285,7 @@ export class RTCError extends Error {
     },
     message?: string,
   );
-  readonly code: 0;
+  readonly code: number;
   readonly errorDetail: string;
   readonly sdpLineNumber: number | null;
   readonly sctpCauseCode: number | null;
@@ -279,7 +298,12 @@ export class RTCErrorEvent extends Event {
   readonly error: RTCError | undefined;
 }
 
-export class RTCDtlsTransport extends EventTarget {
+export interface RTCDtlsTransportEventMap {
+  error: Event;
+  statechange: Event;
+}
+
+export class RTCDtlsTransport extends EventTarget<RTCDtlsTransportEventMap> {
   private constructor();
   readonly state: RTCDtlsTransportState;
   readonly iceTransport: RTCIceTransport;
@@ -288,7 +312,13 @@ export class RTCDtlsTransport extends EventTarget {
   getRemoteCertificates(): ArrayBuffer[];
 }
 
-export class RTCIceTransport extends EventTarget {
+export interface RTCIceTransportEventMap {
+  gatheringstatechange: Event;
+  selectedcandidatepairchange: Event;
+  statechange: Event;
+}
+
+export class RTCIceTransport extends EventTarget<RTCIceTransportEventMap> {
   private constructor();
   readonly role: RTCIceRole;
   readonly component: RTCIceComponent;
@@ -304,7 +334,11 @@ export class RTCIceTransport extends EventTarget {
   getRemoteParameters(): RTCIceParameters | null;
 }
 
-export class RTCSctpTransport extends EventTarget {
+export interface RTCSctpTransportEventMap {
+  statechange: Event;
+}
+
+export class RTCSctpTransport extends EventTarget<RTCSctpTransportEventMap> {
   private constructor();
   readonly transport: RTCDtlsTransport;
   readonly state: RTCSctpTransportState;
@@ -333,29 +367,10 @@ export class RTCPeerConnection extends EventTarget<RTCPeerConnectionEventMap> {
   readonly remoteDescription: RTCSessionDescription | null;
   readonly currentRemoteDescription: RTCSessionDescription | null;
   readonly pendingRemoteDescription: RTCSessionDescription | null;
-  readonly signalingState:
-    | "stable"
-    | "have-local-offer"
-    | "have-remote-offer"
-    | "have-local-pranswer"
-    | "have-remote-pranswer"
-    | "closed";
-  readonly iceGatheringState: "new" | "gathering" | "complete";
-  readonly iceConnectionState:
-    | "new"
-    | "checking"
-    | "connected"
-    | "completed"
-    | "failed"
-    | "disconnected"
-    | "closed";
-  readonly connectionState:
-    | "new"
-    | "connecting"
-    | "connected"
-    | "disconnected"
-    | "failed"
-    | "closed";
+  readonly signalingState: RTCSignalingState;
+  readonly iceGatheringState: RTCIceGatheringState;
+  readonly iceConnectionState: RTCIceConnectionState;
+  readonly connectionState: RTCPeerConnectionState;
   readonly canTrickleIceCandidates: boolean | null;
   readonly sctp: RTCSctpTransport | null;
   ondatachannel: ((event: RTCDataChannelEvent) => void) | null;

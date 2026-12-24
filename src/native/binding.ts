@@ -15,7 +15,7 @@ export interface NativeCandidate {
   peerReflexive?: boolean;
   foundation?: string;
   component?: number;
-  protocol?: string;
+  protocol?: RTCIceProtocol;
   address?: string;
   port?: number;
   priority?: number;
@@ -28,6 +28,7 @@ export interface NativeCandidate {
 import type {
   RTCIceConnectionState,
   RTCIceGatheringState,
+  RTCIceProtocol,
   RTCPeerConnectionState,
   RTCSignalingState,
 } from "../types";

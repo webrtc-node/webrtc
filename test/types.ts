@@ -11,11 +11,15 @@ import {
   RTCErrorEvent,
   RTCIceCandidate,
   type RTCIceCandidatePair,
+  type RTCIceCandidateType,
+  type RTCIceProtocol,
   type RTCIceTransport,
   RTCPeerConnection,
   RTCPeerConnectionIceErrorEvent,
+  type RTCPeerConnectionState,
   type RTCSctpTransport,
   RTCSessionDescription,
+  type RTCSignalingState,
 } from "..";
 
 const target = new EventTarget();
@@ -96,6 +100,23 @@ const channelTarget: EventTarget = channel;
 void peerTarget;
 void channelTarget;
 pc.createDataChannel("defaults", null);
+// Libraries typed against the DOM accept this package's channels and candidates.
+const domChannel: globalThis.RTCDataChannel = channel;
+const domCandidate: globalThis.RTCIceCandidate = candidate;
+const domDescription: globalThis.RTCSessionDescription = description;
+const signaled: globalThis.RTCSessionDescriptionInit = { type: "offer", sdp: "v=0\r\n" };
+pc.setRemoteDescription(signaled);
+void domChannel;
+void domCandidate;
+void domDescription;
+const peerState: RTCPeerConnectionState = pc.connectionState;
+const signalingState: RTCSignalingState = pc.signalingState;
+const candidateProtocol: RTCIceProtocol | null = candidate.protocol;
+const candidateType: RTCIceCandidateType | null = candidate.type;
+void peerState;
+void signalingState;
+void candidateProtocol;
+void candidateType;
 pc.addEventListener("icecandidate", (received) => {
   received.candidate?.toJSON();
 });

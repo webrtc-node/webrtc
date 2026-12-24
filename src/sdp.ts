@@ -1,7 +1,12 @@
 import crypto = require("node:crypto");
 
 import { defineReadonly, kInternalConstruct, makeDOMException, RTCError } from "./errors";
-import type { RTCSdpType } from "./types";
+import type {
+  RTCIceCandidateType,
+  RTCIceProtocol,
+  RTCIceTcpCandidateType,
+  RTCSdpType,
+} from "./types";
 import { normalizeEnum, toDictionary, toDOMString } from "./webidl";
 
 // Any object with SDP, such as RTCSessionDescription or a plain description.
@@ -27,10 +32,10 @@ export interface ParsedCandidate {
   component: "rtp" | "rtcp" | null;
   priority: number | null;
   address: string | null;
-  protocol: string | null;
+  protocol: RTCIceProtocol | null;
   port: number | null;
-  type: string | null;
-  tcpType: string | null;
+  type: RTCIceCandidateType | null;
+  tcpType: RTCIceTcpCandidateType | null;
   relatedAddress: string | null;
   relatedPort: number | null;
 }
@@ -192,10 +197,10 @@ export class RTCIceCandidate implements CandidateInitLike, ParsedCandidate {
   component: "rtp" | "rtcp" | null;
   priority: number | null;
   address: string | null;
-  protocol: string | null;
+  protocol: RTCIceProtocol | null;
   port: number | null;
-  type: string | null;
-  tcpType: string | null;
+  type: RTCIceCandidateType | null;
+  tcpType: RTCIceTcpCandidateType | null;
   relatedAddress: string | null;
   relatedPort: number | null;
 
@@ -311,12 +316,12 @@ export function parseCandidate(candidate: unknown): ParsedCandidate {
     index += 4;
   } else if (parts[index]?.toLowerCase() === "rport") return empty;
 
-  let tcpType = null;
+  let tcpType: RTCIceTcpCandidateType | null = null;
   if (protocol === "tcp" && (type !== "relay" || parts[index]?.toLowerCase() === "tcptype")) {
     if (parts[index]?.toLowerCase() !== "tcptype") return empty;
     const value = parts[index + 1]?.toLowerCase();
     if (!value || !["active", "passive", "so"].includes(value)) return empty;
-    tcpType = value;
+    tcpType = value as RTCIceTcpCandidateType;
   }
 
   return {
@@ -326,7 +331,7 @@ export function parseCandidate(candidate: unknown): ParsedCandidate {
     priority,
     address,
     port: Number(portText),
-    type,
+    type: type as RTCIceCandidateType,
     tcpType,
     relatedAddress,
     relatedPort,
