@@ -221,6 +221,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _jsOnlyIceRestartOfferPending: boolean;
   _jsOnlyIceRestartRemoteOffer: boolean;
   _pendingRemoteCandidatesForNative: NormalizedCandidateInit[];
+  _remoteCandidatesForwardedToNative: number;
   _deferredIceEvents: DeferredIceEvent[];
   _processingDeferredIceEvent: boolean;
   _iceEventFlushScheduled: boolean;
@@ -283,6 +284,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._localIceCandidates = [];
     this._remoteIceCandidates = [];
     this._pendingRemoteCandidatesForNative = [];
+    this._remoteCandidatesForwardedToNative = 0;
     this._deferredIceEvents = [];
     this._iceEventFlushScheduled = false;
     this._processingDeferredIceEvent = false;
@@ -974,6 +976,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         }
         rollbackRemoteDescription(this);
         this._pendingRemoteCandidatesForNative = [];
+        this._remoteCandidatesForwardedToNative = 0;
         this._remoteIceCandidates = extractIceCandidatesFromDescription(this._remoteDescription);
         this._canTrickleIceCandidates = this._remoteDescription
           ? hasTrickleIceOption(this._remoteDescription)
@@ -1101,8 +1104,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
       const previousSignalingState = this._signalingState;
       let suppressedNativeSignalingState = null;
       let nativeRemoteDescription = remoteDescription;
+      const parsedDescription = parseSdpMediaSections(normalized.sdp);
       const suppliedCandidates = extractIceCandidatesFromDescription(normalized).filter(
-        (candidate) => isDataTransportCandidate(normalized, candidate),
+        (candidate) => isDataTransportCandidate(parsedDescription, candidate),
       );
       const deferredCandidatesForNative = normalized.type === "offer" ? suppliedCandidates : [];
       if (deferredCandidatesForNative.length > 0) {
@@ -1114,6 +1118,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         hasDifferentIceCredentials(this._pendingRemoteDescription, remoteDescription)
       ) {
         this._pendingRemoteCandidatesForNative = [];
+        this._remoteCandidatesForwardedToNative = 0;
         this._remoteIceCandidates = [];
         this._pairedPeer = null;
       }

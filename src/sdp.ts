@@ -249,11 +249,8 @@ export function alignMediaSections(
 
 // Candidates for a rejected section belong to another transport unless that
 // section shares the transport of the data section.
-export function isDataTransportCandidate(
-  description: MaybeDescription,
-  candidate: CandidateInitLike,
-): boolean {
-  const { parsed, targets } = selectCandidateSections(description, candidate);
+export function isDataTransportCandidate(parsed: ParsedSdp, candidate: CandidateInitLike): boolean {
+  const targets = selectSections(parsed, candidate);
   if (targets.length === 0) return true;
   const data = parsed.mediaSections.find(isDataSection);
   const ufrag = data?.iceUfrag ?? bundleCarrier(parsed)?.iceUfrag;
@@ -590,8 +587,12 @@ export function selectCandidateSections(
   candidate: CandidateInitLike,
 ): { parsed: ParsedSdp; targets: SdpMediaSection[] } {
   const parsed = parseSdpMediaSections(description?.sdp || "");
+  return { parsed, targets: selectSections(parsed, candidate) };
+}
+
+function selectSections(parsed: ParsedSdp, candidate: CandidateInitLike): SdpMediaSection[] {
   const sections = parsed.mediaSections;
-  if (sections.length === 0) return { parsed, targets: [] };
+  if (sections.length === 0) return [];
 
   let targets: SdpMediaSection[];
   if (candidate.sdpMid !== null) {
@@ -630,7 +631,7 @@ export function selectCandidateSections(
     }
   }
 
-  return { parsed, targets };
+  return targets;
 }
 
 export function appendRemoteCandidateToDescription<D extends MaybeDescription>(
