@@ -1159,34 +1159,66 @@ test("data-channel DTLS transport is new before remote description", async (t) =
   pc.close();
 });
 
-for (const earlyListener of [true, false]) {
-  test(`ICE reports checking then connected once for a ${earlyListener ? "new" : "late"} listener`, async (t) => {
-    const pc = new RTCPeerConnection();
-    t.after(() => pc.close());
-    // Drive only the facade so native callbacks cannot race the simulated state changes.
-    const sdp = "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n";
-    pc._localDescription = { type: "offer", sdp };
-    pc._remoteDescription = { type: "answer", sdp };
-    pc._updateSctpTransport();
-    const ice = pc.sctp.transport.iceTransport;
-    const nextState = () =>
-      new Promise((resolve) =>
-        ice.addEventListener("statechange", () => resolve(ice.state), { once: true }),
-      );
-    const notify = (state) => {
-      pc._iceConnectionState = state;
-      ice._handlePeerIceConnectionState(state);
-    };
-    if (!earlyListener) notify("checking");
-    const checking = nextState();
-    if (earlyListener) notify("checking");
-    else notify("connected");
-    assert.equal(await checking, "checking");
-    const connected = nextState();
-    if (earlyListener) notify("connected");
-    assert.equal(await connected, "connected");
+test("ICE delivers only current transitions, including pair switches and loss", async (t) => {
+  const pc = new RTCPeerConnection();
+  t.after(() => pc.close());
+  const sdp = "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n";
+  pc._localDescription = { type: "offer", sdp };
+  pc._remoteDescription = { type: "answer", sdp };
+  pc._updateSctpTransport();
+  const ice = pc.sctp.transport.iceTransport;
+  const changes = [];
+  const record = ({ type }) =>
+    changes.push([
+      type,
+      ice.state,
+      pc.iceConnectionState,
+      ice.getSelectedCandidatePair()?.remote.port ?? null,
+    ]);
+  ice.onstatechange = record;
+  ice.onselectedcandidatepairchange = record;
+  pc.oniceconnectionstatechange = record;
+  pc.onconnectionstatechange = record;
+  const endpoint = (port) => ({
+    candidate: `candidate:1 1 UDP 123 192.0.2.1 ${port} typ host`,
+    sdpMid: "0",
   });
-}
+  const notify = (state, port) =>
+    pc._handleNativeEvent({
+      type: "iceconnectionstatechange",
+      state,
+      pair: port ? { local: endpoint(8000), remote: endpoint(port) } : null,
+    });
+  notify("checking");
+  const late = [];
+  ice.addEventListener("statechange", () => late.push(ice.state));
+  notify("checking");
+  notify("connected", 8001);
+  notify("connected", 8001);
+  notify("connected", 8002);
+  notify("disconnected");
+  await new Promise(setImmediate);
+  assert.deepEqual(late, ["connected", "disconnected"]);
+  const events = (state, port, ...types) => types.map((type) => [type, state, state, port]);
+  assert.deepEqual(changes, [
+    ...events("checking", null, "statechange", "iceconnectionstatechange", "connectionstatechange"),
+    ...events(
+      "connected",
+      8001,
+      "selectedcandidatepairchange",
+      "statechange",
+      "iceconnectionstatechange",
+    ),
+    ...events("connected", 8002, "selectedcandidatepairchange"),
+    ...events(
+      "disconnected",
+      null,
+      "selectedcandidatepairchange",
+      "statechange",
+      "iceconnectionstatechange",
+    ),
+  ]);
+});
 
 test("data-channel negotiation exposes an SCTP transport facade", async (t) => {
   const offerer = new RTCPeerConnection();
@@ -1287,14 +1319,31 @@ test("a selected native endpoint identifies the matching signaled candidate", (t
     port: 5001,
     protocol: "udp",
   };
-  pc._native = {
-    selectedCandidatePair: () => ({ local: host(4000).toJSON(), remote }),
-    close() {},
-  };
+  remote.peerReflexive = true;
+  remote.component = 1;
+  const announce = (generation) =>
+    pc._handleNativeEvent({
+      type: "iceconnectionstatechange",
+      state: "connected",
+      localUfrag: "local",
+      remoteUfrag: generation,
+      pair: { local: host(4000).toJSON(), remote },
+    });
   assert.equal(new RTCIceCandidate(remote).address, null);
-  assert.equal(ice.getSelectedCandidatePair().remote.candidate, host(5001).candidate);
-  remote.port = 5002;
+  announce("first");
   assert.equal(ice.getSelectedCandidatePair().remote.address, null);
+  const matching = host(5001);
+  matching.usernameFragment = "first";
+  ice._rememberSignaledAddress(matching);
+  const selected = ice.getSelectedCandidatePair().remote;
+  assert.equal(selected.address, matching.address);
+  assert.equal(selected.candidate, "");
+  assert.deepEqual(candidateTransportEndpoint(selected), candidateTransportEndpoint(matching));
+  remote.port = 5002;
+  assert.equal(ice.getSelectedCandidatePair().remote.port, 5001);
+  announce("next");
+  assert.equal(ice.getSelectedCandidatePair().remote.address, null);
+  assert.equal(ice.getSelectedCandidatePair().remote.port, 5002);
 });
 
 test("connected data-channel ICE transports expose candidate pairs", async (t) => {
@@ -1304,7 +1353,24 @@ test("connected data-channel ICE transports expose candidate pairs", async (t) =
   const local = offerer.createDataChannel("ice-transport");
   const remotePromise = waitFor(answerer, "datachannel");
 
-  await exchangeOfferAnswer(offerer, answerer);
+  // An early check can select a peer-reflexive address. Assert visibility
+  // only after both peers have explicitly signaled their candidates.
+  async function signal(source, target) {
+    const candidates = [];
+    source.onicecandidate = ({ candidate }) => {
+      if (candidate) candidates.push(candidate.toJSON());
+    };
+    await source.setLocalDescription();
+    while (source.iceGatheringState !== "complete")
+      await waitFor(source, "icegatheringstatechange");
+    const description = source.localDescription.toJSON();
+    description.sdp = description.sdp.replace(/^a=(?:candidate:.*|end-of-candidates)\r?\n/gm, "");
+    await target.setRemoteDescription(description);
+    assert.ok(candidates.some(({ candidate }) => candidate));
+    for (const candidate of candidates) await target.addIceCandidate(candidate);
+  }
+  await signal(offerer, answerer);
+  await signal(answerer, offerer);
   const remote = (await remotePromise).channel;
   await waitForOpen(local);
   await waitForOpen(remote);

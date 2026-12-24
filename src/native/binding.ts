@@ -12,9 +12,13 @@ export interface NativeDescription {
 
 export interface NativeCandidate {
   candidate: string;
+  peerReflexive?: boolean;
+  foundation?: string;
+  component?: number;
+  protocol?: string;
   address?: string;
   port?: number;
-  protocol?: string;
+  priority?: number;
   // The native side treats a null or missing mid as unset.
   sdpMid?: string | null;
 }
@@ -102,7 +106,15 @@ export type NativePeerEvent =
   | { target: "peerconnection"; type: "localdescription"; description: NativeDescription }
   | { target: "peerconnection"; type: "localcandidate"; candidate: NativeCandidate }
   | { target: "peerconnection"; type: "connectionstatechange"; state: RTCPeerConnectionState }
-  | { target: "peerconnection"; type: "iceconnectionstatechange"; state: RTCIceConnectionState }
+  | {
+      target: "peerconnection";
+      type: "iceconnectionstatechange";
+      state: RTCIceConnectionState;
+      role?: "controlling" | "controlled";
+      localUfrag?: string;
+      remoteUfrag?: string;
+      pair?: NativeCandidatePair | null;
+    }
   | { target: "peerconnection"; type: "icegatheringstatechange"; state: RTCIceGatheringState }
   | { target: "peerconnection"; type: "signalingstatechange"; state: RTCSignalingState }
   | {
@@ -147,6 +159,9 @@ export interface NativePeerConnection {
   setRemoteDescription(description: { type: string; sdp: string }): void;
   addRemoteCandidate(candidate: NativeCandidate): void;
   gatherLocalCandidates(): void;
+  setIceConfiguration(
+    config: Pick<NativePeerConnectionConfiguration, "iceServers" | "iceTransportPolicy">,
+  ): boolean;
   localDescription(): NativeDescription | null;
   remoteDescription(): NativeDescription | null;
   remoteFingerprint(): NativeFingerprint | null;

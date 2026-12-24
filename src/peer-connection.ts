@@ -16,10 +16,10 @@ import {
   unregisterDataChannelId,
 } from "./channel/registry";
 import {
-  handleRemotePeerClosed,
   pairDataChannelById,
   pairExistingDataChannels,
   pairWithRemoteDescription,
+  registerAppliedLocalDescription,
   registerLocalDescriptionForPairing,
   unregisterLocalDescriptionsForPairing,
 } from "./compatibility/local-peers";
@@ -33,8 +33,6 @@ import {
   DEFAULT_SCTP_MAX_MESSAGE_SIZE,
   INITIAL_SCTP_MAX_MESSAGE_SIZE,
   LIBDATACHANNEL_SCTP_MAX_CHANNELS,
-  SCTP_CONNECT_POLL_INTERVAL_MS,
-  SCTP_CONNECT_POLL_TIMEOUT_MS,
 } from "./constants";
 import type { ChannelEvent, NormalizedDataChannelInit } from "./data-channel";
 import {
@@ -85,6 +83,7 @@ import {
   normalizeAddIceCandidateInput,
   normalizeDescription,
   normalizeLocalDescriptionInit,
+  parseSdpMediaSections,
   RTCIceCandidate,
   RTCSessionDescription,
   rewriteIceCredentials,
@@ -105,7 +104,6 @@ import {
   syncSignalingStateFromDescriptions,
 } from "./signaling/descriptions";
 import {
-  addExchangedLocalCandidate,
   addIceCandidate,
   flushPendingRemoteCandidatesForNative,
   queuePendingRemoteCandidatesForNative,
@@ -120,12 +118,17 @@ import { byteLength, toUSVString, validateByteLength } from "./webidl";
 type EventHandler = ((event: unknown) => unknown) | null;
 
 // A description from JavaScript, which may carry internal pairing markers.
-export type DescriptionInput = SdpDescriptionLike & { _webrtcNodeAnswerer?: RTCPeerConnection };
+type DescriptionInput = SdpDescriptionLike;
 
 // Native ICE and gathering events held until the facade can dispatch them.
 export type DeferredIceEvent =
   | NativePeerEvent
-  | { target?: undefined; type: "icegatheringstatechange"; state: RTCIceGatheringState };
+  | {
+      target?: undefined;
+      type: "icegatheringstatechange";
+      state: RTCIceGatheringState;
+      endDispatched?: boolean;
+    };
 
 const peerEvents = [
   "connectionstatechange",
@@ -174,8 +177,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
   // Normalized addIceCandidate() input, or candidates exchanged in this process.
   _remoteIceCandidates: NormalizedCandidateInit[];
   _pairedPeer: RTCPeerConnection | null;
-  _sameProcessIceCandidateExchange: boolean;
-  _explicitIceCandidateExchange: boolean;
   _remoteTransportClosed: boolean;
   _sctpTransport: RTCSctpTransport | null;
   _nativeCertificates: RTCCertificate[] | null;
@@ -187,6 +188,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _configuration: NormalizedConfiguration;
   _connectionState: RTCPeerConnectionState;
   _iceConnectionState: RTCIceConnectionState;
+  #pendingIceCompletion: { localUfrag: string; remoteUfrag: string } | null = null;
   _iceGatheringState: RTCIceGatheringState;
   _signalingState: RTCSignalingState;
   _lastDispatchedConnectionState: RTCPeerConnectionState;
@@ -203,8 +205,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _preparedLocalDescription: SessionDescriptionType | null;
   _lastCreatedOffer: SessionDescriptionType | null;
   _lastCreatedAnswer: SessionDescriptionType | null;
-  _localDescriptionSetByApi: boolean;
-  _localDescriptionRefreshScheduled: boolean;
   _localDescriptionPairingKeys: Set<string>;
   _selfRemoteDescription: boolean;
   _nonstandardLocalIceCredentials: IceCredentials | null;
@@ -213,7 +213,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _iceRestartPending: boolean;
   _jsOnlyIceRestartOfferPending: boolean;
   _jsOnlyIceRestartRemoteOffer: boolean;
-  _pendingIce: NormalizedCandidateInit[];
   _pendingRemoteCandidatesForNative: NormalizedCandidateInit[];
   _deferredIceEvents: DeferredIceEvent[];
   _processingDeferredIceEvent: boolean;
@@ -231,10 +230,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _dataChannelFlushScheduled: boolean;
   _dataChannelOpenRepairScheduled: boolean;
   _dataChannelOpenRepairDeadline: number;
-  _connectedStateRepairScheduled: boolean;
   _sctpTransportUpdateScheduled: boolean;
-  _sctpConnectPollScheduled: boolean;
-  _sctpConnectPollDeadline: number;
+  _associationFailed = false;
   _sctpConnectedTransitionScheduled: boolean;
   _sctpConnectedTransitionReady: boolean;
   // Backing field for the ondatachannel accessor, which must stay an accessor.
@@ -270,7 +267,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._sctpTransport = null;
     this._canTrickleIceCandidates = null;
     this._selfRemoteDescription = false;
-    this._pendingIce = [];
     this._localIceCandidates = [];
     this._remoteIceCandidates = [];
     this._pendingRemoteCandidatesForNative = [];
@@ -289,8 +285,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
     };
     this._lastCreatedOffer = null;
     this._lastCreatedAnswer = null;
-    this._localDescriptionSetByApi = false;
-    this._localDescriptionRefreshScheduled = false;
     this._nativeCandidateGatheringScheduled = false;
     this._iceRestartPending = false;
     this._pendingIceRestartCredentials = null;
@@ -299,15 +293,10 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._operationsPending = 0;
     this._operationQueue = [];
     this._operationIdleCallbacks = [];
-    this._explicitIceCandidateExchange = false;
-    this._sameProcessIceCandidateExchange = false;
     this._suppressNextNativeSignalingState = null;
     this._sctpTransportUpdateScheduled = false;
     this._sctpConnectedTransitionScheduled = false;
     this._sctpConnectedTransitionReady = false;
-    this._sctpConnectPollScheduled = false;
-    this._sctpConnectPollDeadline = 0;
-    this._connectedStateRepairScheduled = false;
     this._dataChannelOpenRepairScheduled = false;
     this._dataChannelOpenRepairDeadline = 0;
     this._remoteAnnouncedDataChannelIds = new Set();
@@ -403,6 +392,18 @@ export class RTCPeerConnection extends SimpleEventTarget {
         "iceCandidatePoolSize cannot change with an applied local description",
         "InvalidModificationError",
       );
+    }
+    // A channel or an offer may have created the native agent before gathering.
+    // An active generation keeps its configuration until the next ICE restart.
+    if (this._native && this._native.iceGatheringState === "new") {
+      try {
+        this._native.setIceConfiguration({
+          iceServers: normalizedConfiguration.iceServers,
+          iceTransportPolicy: normalizedConfiguration.iceTransportPolicy,
+        });
+      } catch (error) {
+        throw mapNativeError(error, "OperationError");
+      }
     }
     this._configuration = normalizedConfiguration;
   }
@@ -588,10 +589,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
           new RTCSessionDescription(this._ensureNativePeerConnection().createAnswer()),
         );
         this._lastCreatedAnswer = answer;
-        Object.defineProperty(answer, "_webrtcNodeAnswerer", {
-          value: this,
-          configurable: true,
-        });
         return answer;
       }
       if (isNoMediaSdp(this.remoteDescription)) {
@@ -606,10 +603,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
         this._prepareNonstandardLocalDescription("answer") ||
         this._ensureNativePeerConnection().createAnswer();
       this._lastCreatedAnswer = new RTCSessionDescription(answer);
-      Object.defineProperty(answer, "_webrtcNodeAnswerer", {
-        value: this,
-        configurable: true,
-      });
       return answer;
     } catch (error) {
       throw mapNativeError(error, "InvalidStateError");
@@ -621,15 +614,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._assertNotClosed();
     const marked = description as DescriptionInput | null | undefined;
     const jsOnlyIceRestartDescription = Boolean(marked?._webrtcNodeJsOnlyIceRestart);
-    const answerCreatedByThisPeer = init.type === "answer" && marked?._webrtcNodeAnswerer === this;
-    return this._chainOperation(() =>
-      this._setLocalDescription(init, answerCreatedByThisPeer, jsOnlyIceRestartDescription),
-    );
+    return this._chainOperation(() => this._setLocalDescription(init, jsOnlyIceRestartDescription));
   }
 
   async _setLocalDescription(
     init: ReturnType<typeof normalizeLocalDescriptionInit>,
-    answerCreatedByThisPeer: boolean,
     jsOnlyIceRestartDescription: boolean,
   ) {
     const type = init.type ?? implicitLocalDescriptionType(this);
@@ -686,7 +675,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
           }
         }
         rollbackLocalDescription(this);
-        this._localDescriptionSetByApi = hasDataMediaSection(this._localDescription);
         restoreLocalTransportAfterRollback(this);
         this._syncStatesFromNative();
         this._signalingState = "stable";
@@ -729,7 +717,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
           );
         }
         setPendingLocalDescription(this, normalized);
-        this._localDescriptionSetByApi = hasDataMediaSection(this._localDescription);
         registerLocalDescriptionForPairing(this);
         this._signalingState = "have-local-pranswer";
         this._refreshIceRole();
@@ -738,15 +725,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
         await nextTask();
         return;
       }
-      let alreadyAppliedAnswer = false;
       if (normalized?.type === "answer") {
-        alreadyAppliedAnswer =
-          !this._pendingRemoteDescription &&
-          this._localDescription?.type === "answer" &&
-          (this._localDescription.sdp === (normalized.sdp || this._lastCreatedAnswer?.sdp) ||
-            answerCreatedByThisPeer);
         if (
-          !alreadyAppliedAnswer &&
           this._signalingState !== "have-remote-offer" &&
           this._signalingState !== "have-local-pranswer"
         ) {
@@ -764,18 +744,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
           );
         }
       }
-      if (alreadyAppliedAnswer) {
-        this._localDescriptionSetByApi = hasDataMediaSection(this._localDescription);
-        this._syncStatesFromNative();
-        this._refreshIceRole();
-        for (const candidate of this._pendingIce.splice(0))
-          await addExchangedLocalCandidate(this, candidate);
-        this._flushPendingRemoteCandidatesForNative();
-        return;
-      }
       if (normalized && isNoMediaSdp(normalized)) {
         await this._applyNoMediaLocalDescription(normalized);
-        this._localDescriptionSetByApi = hasDataMediaSection(this._localDescription);
         return;
       }
       if (!normalized && type === "offer") {
@@ -788,7 +758,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
             : new RTCSessionDescription(this._ensureNativePeerConnection().createOffer());
         if (isNoMediaSdp(offer)) {
           await this._applyNoMediaLocalDescription(offer);
-          this._localDescriptionSetByApi = hasDataMediaSection(this._localDescription);
           return;
         }
       }
@@ -800,7 +769,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
             sdp: (this.remoteDescription as SessionDescriptionType).sdp,
           });
         await this._applyNoMediaLocalDescription(answer);
-        this._localDescriptionSetByApi = hasDataMediaSection(this._localDescription);
         return;
       }
       if (type === "answer" && this._jsOnlyIceRestartRemoteOffer) {
@@ -809,25 +777,21 @@ export class RTCPeerConnection extends SimpleEventTarget {
           this._lastCreatedAnswer ||
           new RTCSessionDescription(this._ensureNativePeerConnection().createAnswer());
         await this._applyJsOnlyLocalAnswer(answer);
-        this._localDescriptionSetByApi = hasDataMediaSection(this._localDescription);
         return;
       }
       if (type === "offer" && this._shouldApplyDataOnlyLocalOffer(normalized)) {
         const offer = normalized || this._currentLocalDescription || this._lastCreatedOffer;
         await this._applyDataOnlyLocalOffer(offer);
-        this._localDescriptionSetByApi = hasDataMediaSection(this._localDescription);
         return;
       }
       if (type === "answer" && this._shouldApplyDataOnlyLocalAnswer(normalized)) {
         const answer = normalized || this._currentLocalDescription || this._lastCreatedAnswer;
         await this._applyDataOnlyLocalAnswer(answer);
-        this._localDescriptionSetByApi = hasDataMediaSection(this._localDescription);
         return;
       }
       const previousIceGatheringState = this._iceGatheringState;
       const previousSignalingState = this._signalingState;
       let appliedIceRestart = false;
-      let usedJsOnlyIceRestart = false;
       if (
         this._localDescription?.type === type &&
         type !== "offer" &&
@@ -855,7 +819,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
           this._jsOnlyIceRestartOfferPending = true;
           this._signalingState = "have-local-offer";
           appliedIceRestart = true;
-          usedJsOnlyIceRestart = true;
         } else {
           const localDescriptionInit = this._localOfferInit(type);
           this._ensureNativePeerConnection().setLocalDescription(type, localDescriptionInit);
@@ -875,15 +838,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
         commitRemoteDescription(this);
         commitLocalDescription(this, this._localDescription);
         this._syncSignalingStateFromDescriptions();
-        for (const candidate of this._pendingIce.splice(0))
-          await addExchangedLocalCandidate(this, candidate);
         this._flushPendingRemoteCandidatesForNative();
       }
-      this._localDescriptionSetByApi = hasDataMediaSection(this._localDescription);
-      // Signaling can use the validated input or the candidate-free snapshot
-      // exposed by signalingstatechange before gathering refreshes the SDP.
-      if (normalized) registerLocalDescriptionForPairing(this, normalized);
-      registerLocalDescriptionForPairing(this);
+      registerAppliedLocalDescription(this, normalized ?? null);
       this._clearNegotiationNeededIfDataMLineIsPresent();
       this._refreshIceRole();
       // The native callback can arrive after the next signaling operation starts.
@@ -899,12 +856,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         this._clearIceRestartRequest();
       }
       await nextTask();
-      if (usedJsOnlyIceRestart) {
-        registerLocalDescriptionForPairing(this);
-      } else {
-        await this._refreshLocalDescriptionAfterGatheringWindow();
-        registerLocalDescriptionForPairing(this);
-      }
+      registerLocalDescriptionForPairing(this);
     } catch (error) {
       throw mapNativeError(error, "InvalidStateError");
     }
@@ -917,16 +869,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
     );
     const normalized = normalizeDescription(description);
     return this._chainOperation(() =>
-      this._setRemoteDescription(
-        description as DescriptionInput,
-        normalized,
-        jsOnlyIceRestartDescription,
-      ),
+      this._setRemoteDescription(normalized, jsOnlyIceRestartDescription),
     );
   }
 
   async _setRemoteDescription(
-    description: DescriptionInput,
     normalized: SessionDescriptionType,
     jsOnlyIceRestartDescription: boolean,
   ) {
@@ -1021,7 +968,13 @@ export class RTCPeerConnection extends SimpleEventTarget {
           }
         }
         rollbackRemoteDescription(this);
-        this._remoteIceCandidates = [];
+        this._pendingRemoteCandidatesForNative = [];
+        this._remoteIceCandidates = extractIceCandidatesFromDescription(this._remoteDescription);
+        this._canTrickleIceCandidates = this._remoteDescription
+          ? hasTrickleIceOption(this._remoteDescription)
+          : null;
+        this._iceTransport()?._retainRemoteGeneration();
+        this._lastCreatedAnswer = null;
         if (this._pairedPeer?._pairedPeer === this) this._pairedPeer._pairedPeer = null;
         this._pairedPeer = null;
         this._selfRemoteDescription = false;
@@ -1059,10 +1012,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         (jsOnlyIceRestartDescription || this._jsOnlyIceRestartOfferPending)
       ) {
         const previousState = this._signalingState;
-        let remoteDescription: SessionDescriptionType | null = normalized;
-        if (description && description._webrtcNodeAnswerer) {
-          remoteDescription = await description._webrtcNodeAnswerer._ensureLocalAnswerApplied();
-        }
+        const remoteDescription = normalized;
         setPendingRemoteDescription(this, markJsOnlyIceRestart(remoteDescription));
         commitLocalDescription(this);
         commitRemoteDescription(this, this._remoteDescription);
@@ -1091,10 +1041,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
       }
       if (normalized.type === "answer" && this._shouldApplyDataOnlyRemoteAnswer(normalized)) {
         const previousState = this._signalingState;
-        let remoteDescription: SessionDescriptionType | null = normalized;
-        if (description && description._webrtcNodeAnswerer) {
-          remoteDescription = await description._webrtcNodeAnswerer._ensureLocalAnswerApplied();
-        }
+        const remoteDescription = normalized;
         setPendingRemoteDescription(this, remoteDescription);
         commitLocalDescription(this);
         commitRemoteDescription(this, this._remoteDescription);
@@ -1130,7 +1077,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
         await nextTask();
         return;
       }
-      if (normalized.type === "offer" && this._signalingState === "have-remote-offer") {
+      if (
+        normalized.type === "offer" &&
+        this._signalingState === "have-remote-offer" &&
+        this._currentRemoteDescription
+      ) {
         setPendingRemoteDescription(this, normalized);
         pairWithRemoteDescription(this, this._remoteDescription);
         this._canTrickleIceCandidates = hasTrickleIceOption(normalized);
@@ -1139,28 +1090,29 @@ export class RTCPeerConnection extends SimpleEventTarget {
         await nextTask();
         return;
       }
-      let remoteDescription: SessionDescriptionType | null = normalized;
-      if (normalized.type === "answer" && description && description._webrtcNodeAnswerer) {
-        remoteDescription = await description._webrtcNodeAnswerer._ensureLocalAnswerApplied();
-      }
+      const remoteDescription = normalized;
       const previousSignalingState = this._signalingState;
       let suppressedNativeSignalingState = null;
       let nativeRemoteDescription = remoteDescription;
-      // Only candidates supplied by the caller are observable. Applying a
-      // same-process answer internally can gather additional candidates.
       const suppliedCandidates = extractIceCandidatesFromDescription(normalized);
       const deferredCandidatesForNative = normalized.type === "offer" ? suppliedCandidates : [];
       if (deferredCandidatesForNative.length > 0) {
         nativeRemoteDescription = stripIceCandidateLinesFromDescription(remoteDescription);
       }
-      // A missing answer throws here, as it did before the types.
-      this._ensureNativePeerConnection().setRemoteDescription(
-        (nativeRemoteDescription as SessionDescriptionType).toJSON(),
-      );
+      this._ensureNativePeerConnection().setRemoteDescription(nativeRemoteDescription.toJSON());
+      if (
+        this._pendingRemoteDescription &&
+        hasDifferentIceCredentials(this._pendingRemoteDescription, remoteDescription)
+      ) {
+        this._pendingRemoteCandidatesForNative = [];
+        this._remoteIceCandidates = [];
+        this._pairedPeer = null;
+      }
       for (const candidate of suppliedCandidates) rememberRemoteIceCandidate(this, candidate);
       queuePendingRemoteCandidatesForNative(this, deferredCandidatesForNative);
       this._canTrickleIceCandidates = hasTrickleIceOption(remoteDescription);
       this._remoteDescription = new RTCSessionDescription(remoteDescription);
+      this._iceTransport()?._retainRemoteGeneration();
       pairWithRemoteDescription(this, this._remoteDescription);
       this._syncStatesFromNative();
       if (normalized.type === "offer") {
@@ -1180,8 +1132,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
         this._dispatchSignalingStateChange();
       }
       if (normalized.type !== "offer") {
-        for (const candidate of this._pendingIce.splice(0))
-          await addExchangedLocalCandidate(this, candidate);
         this._flushPendingRemoteCandidatesForNative();
       }
       await nextTask();
@@ -1198,10 +1148,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
 
   async addIceCandidate(candidate: unknown = null) {
     this._assertNotClosed();
-    if (candidate instanceof RTCIceCandidate && candidate._webrtcNodeLocalCandidate) {
-      const snapshot = new RTCIceCandidate(candidate);
-      return this._chainOperation(() => addExchangedLocalCandidate(this, snapshot));
-    }
     const normalized = normalizeAddIceCandidateInput(candidate);
     return this._chainOperation(() => addIceCandidate(this, normalized));
   }
@@ -1211,9 +1157,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._closed = true;
     this._nativeEvents.clear();
     closeOperations(this);
-    // A handshake can be torn down before native SCTP has a connection to
-    // close. Only reciprocal description owners may notify one another.
-    const pairedPeer = this._pairedPeer?._pairedPeer === this ? this._pairedPeer : null;
     unregisterLocalDescriptionsForPairing(this);
     const nativePeer = this._native;
     if (nativePeer) {
@@ -1223,13 +1166,10 @@ export class RTCPeerConnection extends SimpleEventTarget {
         // JS-visible close state is already final; native teardown is best-effort.
       }
     }
-    if (pairedPeer) {
-      setImmediate(() => {
-        if (!pairedPeer._pairedPeer) handleRemotePeerClosed(pairedPeer);
-      });
-    }
     this._connectionState = "closed";
     this._iceConnectionState = "closed";
+    this.#pendingIceCompletion = null;
+    this._iceTransport()?._select(null);
     this._iceGatheringState = "new";
     this._deferredIceEvents = [];
     this._pendingDataChannelEvents.length = 0;
@@ -1249,6 +1189,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   }
 
   _refreshIceRole() {
+    if (this._iceRole !== "unknown" && this._iceConnectionState !== "new") return;
     if (this._localDescription?.type === "offer" && this._remoteDescription?.type === "answer") {
       this._iceRole = "controlling";
       return;
@@ -1288,16 +1229,13 @@ export class RTCPeerConnection extends SimpleEventTarget {
     }
 
     if (!this._sctpTransport) this._sctpTransport = new RTCSctpTransport(kInternalConstruct, this);
+    // For an application section libdatachannel reports Connected only once
+    // the SCTP association is up. ICE alone cannot establish or close SCTP.
     const closed =
       this._closed ||
       this._connectionState === "closed" ||
-      this._iceConnectionState === "closed" ||
-      this._connectionState === "failed" ||
-      this._iceConnectionState === "failed" ||
-      this._connectionState === "disconnected" ||
-      this._iceConnectionState === "disconnected";
-    // ICE connectivity alone does not tell us the negotiated number of SCTP streams.
-    // With an application section, native Connected requires the local association.
+      this._remoteTransportClosed ||
+      this._associationFailed;
     const shouldConnect =
       !closed &&
       this._native?.connectionState === "connected" &&
@@ -1326,12 +1264,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
       maxChannels,
     });
     this._sctpTransport._setState(closed ? "closed" : connected ? "connected" : "connecting");
-    if (connected || closed) this._sctpConnectPollDeadline = 0;
     if (connected) {
-      this._scheduleConnectedStateRepair();
       this._scheduleDataChannelOpenRepair();
     }
-    this._scheduleSctpConnectPollIfNeeded();
   }
 
   _scheduleSctpConnectedTransition() {
@@ -1345,65 +1280,10 @@ export class RTCPeerConnection extends SimpleEventTarget {
     });
   }
 
-  _shouldRepairConnectedState() {
-    return Boolean(
-      !this._closed &&
-        this._sctpTransport?.state === "connected" &&
-        this._sameProcessIceCandidateExchange &&
-        this._hasNegotiatedDataTransport() &&
-        this._pairedPeer?._hasNegotiatedDataTransport() &&
-        this._operationsPending === 0 &&
-        this._pairedPeer._operationsPending === 0 &&
-        this._connectionState !== "failed" &&
-        this._connectionState !== "disconnected" &&
-        this._iceConnectionState !== "failed" &&
-        this._iceConnectionState !== "disconnected" &&
-        (this._connectionState !== "connected" ||
-          !["connected", "completed"].includes(this._iceConnectionState)),
-    );
-  }
-
-  _scheduleConnectedStateRepair() {
-    if (this._connectedStateRepairScheduled || !this._shouldRepairConnectedState()) return;
-    this._connectedStateRepairScheduled = true;
-    setTimeout(() => {
-      this._connectedStateRepairScheduled = false;
-      if (!this._shouldRepairConnectedState()) return;
-
-      if (this._iceConnectionState === "new") {
-        this._iceConnectionState = "checking";
-        this._dispatchIceConnectionStateChange();
-        this._iceTransport()?._handlePeerIceConnectionState("checking");
-      }
-      if (this._connectionState === "new") {
-        this._connectionState = "connecting";
-        this._dispatchConnectionStateChange();
-      }
-
-      setTimeout(() => {
-        if (!this._shouldRepairConnectedState()) return;
-        if (!["connected", "completed"].includes(this._iceConnectionState)) {
-          this._iceConnectionState = "connected";
-          this._dispatchIceConnectionStateChange();
-          this._iceTransport()?._handlePeerIceConnectionState("connected");
-        }
-        if (this._connectionState !== "connected") {
-          this._connectionState = "connected";
-          this._updateSctpTransport();
-          this._dispatchConnectionStateChange();
-        }
-      }, 0);
-    }, 0);
-  }
-
   _hasNegotiatedDataTransport() {
     return (
       hasDataMediaSection(this._localDescription) && hasDataMediaSection(this._remoteDescription)
     );
-  }
-
-  _hasExplicitlyNegotiatedDataTransport() {
-    return this._localDescriptionSetByApi && this._hasNegotiatedDataTransport();
   }
 
   _flushPendingRemoteCandidatesForNative() {
@@ -1419,8 +1299,16 @@ export class RTCPeerConnection extends SimpleEventTarget {
   }
 
   _shouldDeferIceEvent(event: NativeEvent | DeferredIceEvent) {
-    if (this._processingDeferredIceEvent || this._operationsPending === 0) return false;
-    return event.type === "localcandidate" || event.type === "icegatheringstatechange";
+    if (this._processingDeferredIceEvent) return false;
+    // The native dispatcher already queues each snapshot separately. Hold it
+    // only behind pending signaling or earlier snapshots in the same FIFO.
+    if (!this._operationsPending && !this._deferredIceEvents.length) return false;
+    return (
+      event.type === "localcandidate" ||
+      event.type === "icegatheringstatechange" ||
+      event.type === "iceconnectionstatechange" ||
+      event.type === "connectionstatechange"
+    );
   }
 
   _scheduleDeferredIceEventFlush() {
@@ -1488,39 +1376,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._sctpTransportUpdateScheduled = true;
     setImmediate(() => {
       this._sctpTransportUpdateScheduled = false;
-      if (!this._closed && !this._remoteTransportClosed && this._native) {
-        this._connectionState = this._fromNativeConnectionState(this._native.connectionState);
-        this._iceConnectionState = this._fromNativeIceConnectionState(
-          this._native.iceConnectionState,
-        );
-      }
       this._updateSctpTransport();
     });
-  }
-
-  _scheduleSctpConnectPollIfNeeded() {
-    if (
-      this._closed ||
-      this._operationsPending > 0 ||
-      (this._pairedPeer?._operationsPending ?? 0) > 0 ||
-      this._sctpTransport?.state !== "connecting" ||
-      !hasDataMediaSection(this._localDescription) ||
-      !hasDataMediaSection(this._remoteDescription)
-    ) {
-      return;
-    }
-
-    const now = Date.now();
-    if (!this._sctpConnectPollDeadline) {
-      this._sctpConnectPollDeadline = now + SCTP_CONNECT_POLL_TIMEOUT_MS;
-    }
-    if (this._sctpConnectPollScheduled || now >= this._sctpConnectPollDeadline) return;
-    this._sctpConnectPollScheduled = true;
-    setTimeout(() => {
-      this._sctpConnectPollScheduled = false;
-      if (this._closed || this._sctpTransport?.state !== "connecting") return;
-      this._scheduleSctpTransportUpdate();
-    }, SCTP_CONNECT_POLL_INTERVAL_MS);
   }
 
   _scheduleDataChannelOpenRepair() {
@@ -1594,8 +1451,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     // The transport exists before the first offer/answer exchange completes.
     if (
       !hasDataMediaSection(this._localDescription) ||
-      !hasDataMediaSection(this._remoteDescription) ||
-      (this._selfRemoteDescription && !this._explicitIceCandidateExchange)
+      !hasDataMediaSection(this._remoteDescription)
     ) {
       return INITIAL_SCTP_MAX_MESSAGE_SIZE;
     }
@@ -1643,6 +1499,45 @@ export class RTCPeerConnection extends SimpleEventTarget {
     if (state !== "closed" || this._closed) return state;
     this._remoteTransportClosed = true;
     return "failed";
+  }
+
+  // libjuice reports completion on nomination. The WebRTC transport stays
+  // connected until both sides have finished gathering for that generation.
+  _iceGenerationFinished(localUfrag: string, remoteUfrag: string) {
+    if (
+      this._iceGatheringState !== "complete" ||
+      this._iceTransport()?.getLocalParameters()?.usernameFragment !== localUfrag
+    )
+      return false;
+    const { sessionLines, mediaSections } = parseSdpMediaSections(this._remoteDescription?.sdp);
+    const section = mediaSections.find(
+      (entry) => entry.startLine.startsWith("m=application ") && entry.iceUfrag === remoteUfrag,
+    );
+    return Boolean(
+      section &&
+        (this._canTrickleIceCandidates === false ||
+          sessionLines.includes("a=end-of-candidates") ||
+          section.lines.includes("a=end-of-candidates")),
+    );
+  }
+
+  _scheduleIceCompletion() {
+    const pending = this.#pendingIceCompletion;
+    if (!pending || !this._iceGenerationFinished(pending.localUfrag, pending.remoteUfrag)) return;
+    this._afterDeferredIceEventsFlushed(() => {
+      if (
+        this._closed ||
+        this._operationsPending ||
+        this.#pendingIceCompletion !== pending ||
+        this._iceConnectionState !== "connected" ||
+        !this._iceGenerationFinished(pending.localUfrag, pending.remoteUfrag)
+      )
+        return;
+      this.#pendingIceCompletion = null;
+      this._iceConnectionState = "completed";
+      this._iceTransport()?._dispatchChanges(false, true);
+      if (!this._closed) this._dispatchIceConnectionStateChange();
+    });
   }
 
   _fromNativeIceConnectionState(state: RTCIceConnectionState): RTCIceConnectionState {
@@ -1817,53 +1712,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
     if (this._closed) throw makeDOMException("RTCPeerConnection is closed", "InvalidStateError");
   }
 
-  async _ensureLocalAnswerApplied() {
-    if (this._localDescription?.type === "answer" && !this._pendingRemoteDescription)
-      return this._localDescription;
-    if (this._jsOnlyIceRestartRemoteOffer) {
-      const answer =
-        this._lastCreatedAnswer ||
-        markJsOnlyIceRestart(
-          new RTCSessionDescription(this._ensureNativePeerConnection().createAnswer()),
-        );
-      await this._applyJsOnlyLocalAnswer(answer);
-      return this._localDescription;
-    }
-    // Applying the answer on the caller first must use the same path as
-    // setLocalDescription. A data-only offer may never have reached native.
-    if (this._lastCreatedAnswer && this._shouldApplyDataOnlyLocalAnswer(this._lastCreatedAnswer)) {
-      await this._applyDataOnlyLocalAnswer(this._lastCreatedAnswer);
-      return this._localDescription;
-    }
-    if (isNoMediaSdp(this.remoteDescription)) {
-      const answer =
-        this._lastCreatedAnswer ||
-        new RTCSessionDescription({
-          type: "answer",
-          sdp: (this.remoteDescription as SessionDescriptionType).sdp,
-        });
-      await this._applyNoMediaLocalDescription(answer);
-      return this._localDescription;
-    }
-    this._ensureNativePeerConnection().setLocalDescription("answer");
-    const nativeDescription = this._ensureNativePeerConnection().localDescription();
-    this._localDescription = nativeDescription
-      ? new RTCSessionDescription(nativeDescription)
-      : null;
-    this._syncStatesFromNative();
-    commitRemoteDescription(this);
-    commitLocalDescription(this, this._localDescription);
-    this._syncSignalingStateFromDescriptions();
-    this._scheduleNativeCandidateGathering();
-    for (const candidate of this._pendingIce.splice(0))
-      await addExchangedLocalCandidate(this, candidate);
-    this._flushPendingRemoteCandidatesForNative();
-    await nextTask();
-    await this._refreshLocalDescriptionAfterGatheringWindow();
-    registerLocalDescriptionForPairing(this);
-    return this._localDescription;
-  }
-
   async _applyJsOnlyLocalAnswer(description: SessionDescriptionType | null) {
     const previousState = this._signalingState;
     const localDescription = markJsOnlyIceRestart(new RTCSessionDescription(description));
@@ -1940,36 +1788,26 @@ export class RTCPeerConnection extends SimpleEventTarget {
     });
   }
 
-  _refreshLocalDescriptionFromNative() {
-    if (this._closed || !this._localDescription) return;
-    if (!this._native) return;
-    const nativeDescription = this._native.localDescription();
-    if (nativeDescription) {
-      refreshCurrentOrPendingLocalDescription(this, new RTCSessionDescription(nativeDescription));
-      registerLocalDescriptionForPairing(this);
-    }
-    this._syncStatesFromNative();
-  }
-
-  _refreshLocalDescriptionAfterGatheringWindow() {
-    this._refreshLocalDescriptionFromNative();
-    if (this._closed || !this._localDescription || this._iceGatheringState === "complete") return;
-    if (this._localDescriptionRefreshScheduled) return;
-    this._localDescriptionRefreshScheduled = true;
-    setTimeout(() => {
-      this._localDescriptionRefreshScheduled = false;
-      this._refreshLocalDescriptionFromNative();
-    }, 50);
-  }
-
   _syncStatesFromNative() {
     if (this._closed) return;
     if (!this._native) return;
-    this._connectionState = this._fromNativeConnectionState(this._native.connectionState);
-    this._iceConnectionState = this._fromNativeIceConnectionState(this._native.iceConnectionState);
     this._syncSignalingStateFromDescriptions();
     this._refreshIceRole();
     this._updateSctpTransport();
+  }
+
+  _localCandidate(candidate: string, mid?: string | null) {
+    const sections = parseSdpMediaSections(this._localDescription?.sdp).mediaSections;
+    const index = sections.findIndex((section) =>
+      mid != null ? section.mid === mid : section.startLine.startsWith("m=application "),
+    );
+    const section = sections[index];
+    return new RTCIceCandidate({
+      candidate,
+      sdpMid: section?.mid ?? mid ?? "0",
+      sdpMLineIndex: index < 0 ? null : index,
+      usernameFragment: section?.iceUfrag ?? null,
+    });
   }
 
   _handleNativeEvent(event: NativeEvent | DeferredIceEvent) {
@@ -1983,6 +1821,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     }
     if (this._shouldDeferIceEvent(event)) {
       this._deferredIceEvents.push(event as DeferredIceEvent);
+      if (!this._operationsPending) this._scheduleDeferredIceEventFlush();
       return;
     }
 
@@ -2020,56 +1859,87 @@ export class RTCPeerConnection extends SimpleEventTarget {
           this._preparedLocalDescription = description;
           break;
         }
-        // A queued notification may describe an offer that has been rolled back
-        // or replaced. Refresh only the description already applied by JS.
-        if (!hasDataMediaSection(this._localDescription) || this._jsOnlyIceRestartOfferPending) {
-          break;
-        }
-        const latest = (this._native as NativePeerConnection).localDescription();
-        // hasDataMediaSection() above has checked the local description exists.
-        if (latest?.type !== (this._localDescription as SessionDescriptionType).type) break;
-        refreshCurrentOrPendingLocalDescription(this, new RTCSessionDescription(latest));
-        registerLocalDescriptionForPairing(this);
-        this._refreshIceRole();
-        this._updateSctpTransport();
+        // The description was committed synchronously. A later native snapshot
+        // can include candidates whose gathering tasks have not run yet.
         break;
       }
       case "localcandidate": {
-        const candidateInit = {
-          candidate: event.candidate.candidate,
-          sdpMid: event.candidate.sdpMid || "0",
-        };
-        const candidate = new RTCIceCandidate(candidateInit);
-        Object.defineProperty(candidate, "_webrtcNodeLocalCandidate", {
-          value: true,
-          configurable: true,
-        });
+        const candidate = this._localCandidate(event.candidate.candidate, event.candidate.sdpMid);
         rememberLocalIceCandidate(this, candidate);
         refreshCurrentOrPendingLocalDescription(
           this,
           appendRemoteCandidateToDescription(this._localDescription, candidate),
         );
+        registerLocalDescriptionForPairing(this);
         this.dispatchEvent(new RTCPeerConnectionIceEvent("icecandidate", { candidate }));
         break;
       }
       case "icegatheringstatechange":
+        if (
+          event.state === "complete" &&
+          !("endDispatched" in event) &&
+          this._localDescription &&
+          hasDataMediaSection(this._localDescription)
+        ) {
+          const candidate = this._localCandidate("");
+          refreshCurrentOrPendingLocalDescription(
+            this,
+            appendRemoteCandidateToDescription(this._localDescription, candidate),
+          );
+          registerLocalDescriptionForPairing(this);
+          // The per-generation marker precedes the global completion task.
+          this._deferredIceEvents.unshift({
+            type: "icegatheringstatechange",
+            state: "complete",
+            endDispatched: true,
+          });
+          this._scheduleDeferredIceEventFlush();
+          this.dispatchEvent(new RTCPeerConnectionIceEvent("icecandidate", { candidate }));
+          break;
+        }
         this._iceGatheringState = event.state;
-        this.dispatchEvent(makeEvent("icegatheringstatechange"));
         this._iceTransport()?.dispatchEvent(makeEvent("gatheringstatechange"));
+        this.dispatchEvent(makeEvent("icegatheringstatechange"));
         if (event.state === "complete") {
           this.dispatchEvent(new RTCPeerConnectionIceEvent("icecandidate", { candidate: null }));
+          this._scheduleIceCompletion();
         }
         break;
       case "iceconnectionstatechange": {
-        const state = this._fromNativeIceConnectionState(event.state);
+        let state = this._fromNativeIceConnectionState(event.state);
+        this.#pendingIceCompletion = null;
+        if (
+          state === "completed" &&
+          event.localUfrag &&
+          event.remoteUfrag &&
+          !this._iceGenerationFinished(event.localUfrag, event.remoteUfrag)
+        ) {
+          this.#pendingIceCompletion = {
+            localUfrag: event.localUfrag,
+            remoteUfrag: event.remoteUfrag,
+          };
+          state = "connected";
+        }
+        const ice = this._iceTransport();
+        const stateChanged = state !== this._iceConnectionState;
+        if (event.role) this._iceRole = event.role;
         this._iceConnectionState = state;
+        if (state === "checking" && this._connectionState === "new")
+          this._connectionState = "connecting";
+        if (state === "failed") this._connectionState = "failed";
+        const pairChanged =
+          ice?._select(event.pair ?? null, event.localUfrag, event.remoteUfrag) ?? false;
         this._updateSctpTransport();
+        ice?._dispatchChanges(pairChanged, stateChanged);
+        if (this._closed) return;
         this._dispatchIceConnectionStateChange();
-        this._iceTransport()?._handlePeerIceConnectionState(state);
+        if (this._closed) return;
+        this._dispatchConnectionStateChange();
         this._closeChannelsOnPeerFailure();
         break;
       }
       case "connectionstatechange":
+        this._associationFailed = event.state === "failed";
         this._connectionState = this._fromNativeConnectionState(event.state);
         this._updateSctpTransport();
         this._dispatchConnectionStateChange();
@@ -2174,16 +2044,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
     return unregisterDataChannelId(this, channel);
   }
 
-  _closeChannelsOnPeerFailure({ includeDisconnected = false } = {}) {
-    if (this._closed) return;
-    const failed =
-      this._connectionState === "closed" ||
-      this._connectionState === "failed" ||
-      this._iceConnectionState === "closed" ||
-      this._iceConnectionState === "failed" ||
-      (includeDisconnected &&
-        (this._connectionState === "disconnected" || this._iceConnectionState === "disconnected"));
-    if (!failed) return;
+  _closeChannelsOnPeerFailure() {
+    if (this._closed || (!this._associationFailed && !this._remoteTransportClosed)) return;
     for (const channel of this._channels.values()) {
       // Transport callbacks can overtake messages still queued for JS delivery.
       channel._queueNativeCloseEvent(true);

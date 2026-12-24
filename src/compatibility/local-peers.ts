@@ -9,6 +9,33 @@ import {
   localDescriptionOwners,
 } from "./pairing";
 
+// Gathering can produce more snapshots than the registry can hold. Keep
+// the two forms applications can signal before any candidates arrive.
+const appliedKeys = new WeakMap<RTCPeerConnection, Set<string>>();
+
+export function registerAppliedLocalDescription(
+  pc: RTCPeerConnection,
+  input: SessionDescriptionType | null,
+) {
+  const keys = new Set<string>();
+  appliedKeys.set(pc, keys);
+  for (const description of [input, pc._localDescription]) {
+    const key = descriptionPairingKey(description);
+    if (!key || keys.has(key)) continue;
+    keys.add(key);
+    registerLocalDescriptionForPairing(pc, description);
+  }
+
+  // The caller can apply the answer before the callee does. Complete only
+  // the reciprocal link for that exact answer, without applying any SDP.
+  const caller = pc._pairedPeer;
+  if (!caller || caller._closed || caller._pairedPeer || pc._localDescription?.type !== "answer")
+    return;
+  const remoteKey = descriptionPairingKey(caller._remoteDescription);
+  if (remoteKey && keys.has(remoteKey))
+    pairWithRemoteDescription(caller, caller._remoteDescription);
+}
+
 export function registerLocalDescriptionForPairing(
   pc: RTCPeerConnection,
   description = pc._localDescription,
@@ -26,6 +53,7 @@ export function registerLocalDescriptionForPairing(
   // bound the registry for long-lived peers that renegotiate repeatedly.
   for (const oldKey of pc._localDescriptionPairingKeys) {
     if (pc._localDescriptionPairingKeys.size <= MAX_LOCAL_DESCRIPTION_PAIRING_KEYS) break;
+    if (appliedKeys.get(pc)?.has(oldKey)) continue;
     pc._localDescriptionPairingKeys.delete(oldKey);
     if (localDescriptionOwners.get(oldKey)?.deref() === pc) localDescriptionOwners.delete(oldKey);
   }
@@ -35,6 +63,7 @@ export function unregisterLocalDescriptionsForPairing(
   pc: RTCPeerConnection,
   { keepPeer = false } = {},
 ) {
+  appliedKeys.delete(pc);
   localDescriptionOwnerFinalizer.unregister(pc);
   for (const key of pc._localDescriptionPairingKeys) {
     const owner = localDescriptionOwners.get(key)?.deref();
@@ -74,25 +103,8 @@ export function pairWithRemoteDescription(
     return;
   }
   pc._pairedPeer = peer;
-  if (pc._explicitIceCandidateExchange || peer._explicitIceCandidateExchange) {
-    pc._explicitIceCandidateExchange = true;
-    peer._explicitIceCandidateExchange = true;
-  }
-  if (pc._sameProcessIceCandidateExchange || peer._sameProcessIceCandidateExchange) {
-    pc._sameProcessIceCandidateExchange = true;
-    peer._sameProcessIceCandidateExchange = true;
-  }
   pc._pairExistingDataChannels();
   peer._pairExistingDataChannels();
-}
-
-export function markExplicitIceCandidateExchange(pc: RTCPeerConnection) {
-  pc._explicitIceCandidateExchange = true;
-  pc._updateSctpTransport();
-  if (pc._pairedPeer && !pc._pairedPeer._explicitIceCandidateExchange) {
-    pc._pairedPeer._explicitIceCandidateExchange = true;
-    pc._pairedPeer._scheduleSctpTransportUpdate();
-  }
 }
 
 export function pairExistingDataChannels(pc: RTCPeerConnection) {
@@ -116,17 +128,6 @@ export function pairDataChannelById(
       return;
     }
   }
-}
-
-export function handleRemotePeerClosed(pc: RTCPeerConnection) {
-  if (pc._closed) return;
-  pc._connectionState = "disconnected";
-  pc._iceConnectionState = "disconnected";
-  pc._updateSctpTransport();
-  pc._iceTransport()?._forceState("disconnected");
-  pc._dispatchIceConnectionStateChange();
-  pc._dispatchConnectionStateChange();
-  pc._closeChannelsOnPeerFailure({ includeDisconnected: true });
 }
 
 export function markPairedDeliveryReceived(
