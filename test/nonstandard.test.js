@@ -6,9 +6,14 @@ const dgram = require("node:dgram");
 const path = require("node:path");
 const test = require("node:test");
 const { RTCCertificate, RTCPeerConnection, nonstandard } = require("..");
+const { native } = require("../dist/native/binding");
+
+test("the native binding is not public", () => {
+  assert.equal("native" in nonstandard, false);
+});
 
 test("native peer methods and accessors reject calls after close", () => {
-  const peer = new nonstandard.native.NativePeerConnection({}, () => {});
+  const peer = new native.NativePeerConnection({}, () => {});
   peer.close();
   peer.close();
   const operations = [
@@ -38,14 +43,10 @@ test("native peer methods and accessors reject calls after close", () => {
 
 test("failed native peer construction throws a JavaScript error and permits later construction", () => {
   assert.throws(
-    () =>
-      new nonstandard.native.NativePeerConnection(
-        { iceServers: [{ urls: ["invalid:server"] }] },
-        () => {},
-      ),
+    () => new native.NativePeerConnection({ iceServers: [{ urls: ["invalid:server"] }] }, () => {}),
     Error,
   );
-  const peer = new nonstandard.native.NativePeerConnection({}, () => {});
+  const peer = new native.NativePeerConnection({}, () => {});
   try {
     assert.equal(peer.createOffer().type, "offer");
   } finally {
@@ -161,7 +162,7 @@ async function exchangeDescriptions(offerer, answerer) {
 }
 
 function generatedCertificateMaterial() {
-  return nonstandard.native.generateCertificate({
+  return native.generateCertificate({
     algorithm: "ECDSA",
     expiresMs: 60_000,
   });

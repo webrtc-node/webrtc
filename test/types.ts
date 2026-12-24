@@ -207,7 +207,8 @@ const importedCertificate: RTCCertificate = nonstandard.importCertificate({
   privateKeyPem: "private-key",
   expires: Date.now() + 60000,
 });
-const nativeSurface: unknown = nonstandard.native;
+// @ts-expect-error The native binding is private.
+void nonstandard.native;
 
 void dispatched;
 void readPayload;
@@ -228,7 +229,6 @@ void udpMuxPort;
 void udpMuxAddress;
 void remoteFingerprint;
 void importedCertificate;
-void nativeSurface;
 udpMux.close();
 udpMux.stop();
 pc.close();

@@ -7,7 +7,6 @@ import {
   RTCPeerConnectionIceErrorEvent,
   RTCPeerConnectionIceEvent,
 } from "./events";
-import { native } from "./native/binding";
 import {
   configurePeerConnection,
   getRemoteFingerprint,
@@ -64,5 +63,4 @@ export const nonstandard = {
   setLocalIceCredentials,
   getRemoteFingerprint,
   importCertificate,
-  native,
 };

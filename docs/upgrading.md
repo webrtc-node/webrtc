@@ -61,6 +61,21 @@ Replace `new EventTarget()` with the global class too. TypeScript can still impo
 the three names as types. Events that this package fires are not instances of the
 global classes, so check `event.type` instead of `instanceof`.
 
+### `nonstandard.native` is gone
+
+It exposed the raw native binding, which changed between releases. Use the typed
+helpers.
+
+```js
+// Before
+const material = nonstandard.native.importCertificate({ certificatePem, keyPem });
+
+// After
+const certificate = nonstandard.importCertificate({ certificatePem, privateKeyPem: keyPem });
+```
+
+If you need something that no helper covers, open an issue.
+
 ## From 0.3 or earlier
 
 - `RTCSctpTransport.maxMessageSize` is always a number. It is 65,536 before

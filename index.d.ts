@@ -449,5 +449,4 @@ export namespace nonstandard {
   ) => void;
   const getRemoteFingerprint: (peerConnection: RTCPeerConnection) => CertificateFingerprint | null;
   const importCertificate: (material: ImportedCertificate) => RTCCertificate;
-  const native: unknown;
 }

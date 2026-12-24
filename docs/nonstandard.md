@@ -6,14 +6,6 @@ implementation-specific and are not part of this package's W3C compatibility
 claims. [Versioning and compatibility](compatibility.md) says when they can
 change.
 
-## Raw native binding
-
-`nonstandard.native` is an implementation detail exposed for diagnostics.
-Its declaration is `unknown`. Its handle methods, callbacks and object layouts
-can change as the binding evolves. Use the typed helpers below for application
-code. Direct handle operations can bypass the facade's lifetime and ordering
-rules.
-
 ## Native worker pool limit
 
 Set `WEBRTC_NODE_LIBDATACHANNEL_THREAD_LIMIT` in the process environment before
