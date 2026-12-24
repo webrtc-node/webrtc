@@ -1,5 +1,7 @@
 "use strict";
 
+const dgram = require("node:dgram");
+const { once } = require("node:events");
 const fs = require("node:fs");
 const http = require("node:http");
 const { chromium } = require("playwright-core");
@@ -416,6 +418,19 @@ async function installBrowserHarness(page) {
   });
 }
 
+async function hasIPv6() {
+  const socket = dgram.createSocket("udp6");
+  try {
+    socket.bind(0, "::");
+    await once(socket, "listening");
+    return true;
+  } catch {
+    return false;
+  } finally {
+    socket.close();
+  }
+}
+
 async function createChromeE2EContext() {
   const server = http.createServer((_request, response) => {
     response.writeHead(200, {
@@ -443,8 +458,13 @@ async function createChromeE2EContext() {
     throw error;
   }
 
+  // Without media permission, Chrome gathers on the IPv4 and IPv6 wildcard
+  // addresses. If the system has no IPv6, the second bind fails and Chrome never
+  // reports that gathering is complete. With permission, it uses the interfaces.
+  const permissions = (await hasIPv6()) ? [] : ["microphone"];
+
   async function newPage() {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ permissions });
     await page.goto(`http://127.0.0.1:${server.address().port}`, {
       waitUntil: "domcontentloaded",
     });
