@@ -182,7 +182,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _nativeCertificates: RTCCertificate[] | null;
   _channels: Map<number, RTCDataChannel>;
   readonly _messageScheduler = new MessageScheduler();
-  _remoteAnnouncedDataChannelIds: Set<number>;
   _operationsPending: number;
   _dataChannelIdRefreshNeeded: boolean;
   _configuration: NormalizedConfiguration;
@@ -299,7 +298,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._sctpConnectedTransitionReady = false;
     this._dataChannelOpenRepairScheduled = false;
     this._dataChannelOpenRepairDeadline = 0;
-    this._remoteAnnouncedDataChannelIds = new Set();
     this._localDataChannelCount = 0;
     this._negotiationNeeded = false;
     this._negotiationNeededScheduled = false;
@@ -1419,7 +1417,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _hasSettledDataChannelAnnouncement(id: number | null) {
     if (id == null) return false;
     if (this._hasPendingDataChannelEventForId(id)) return false;
-    if (this._remoteAnnouncedDataChannelIds.has(id)) return true;
     for (const channel of this._channels.values()) {
       if (!channel._createdLocally && channel.readyState !== "closed" && channel.id === id) {
         return true;
@@ -1836,15 +1833,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
     switch (event.type) {
       case "datachannel": {
         const channel = RTCDataChannel._fromNative(this, event.channel, event.channelReadyState);
-        const id = channel.id;
-        if (id != null) {
-          if (this._remoteAnnouncedDataChannelIds.has(id)) {
-            this._pendingNativeDataChannelEvents.delete(event.channelId);
-            channel.close();
-            break;
-          }
-          this._remoteAnnouncedDataChannelIds.add(id);
-        }
         channel._createdLocally = false;
         channel._openEventPending = channel.readyState === "open";
         channel._announcementPending = true;

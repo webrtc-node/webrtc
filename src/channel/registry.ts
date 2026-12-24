@@ -23,7 +23,8 @@ export function registerDataChannelId(
   if (channel._registeredDataChannelId === id) return;
   pc._unregisterDataChannelId(channel);
   const existing = pc._usedDataChannelIds.get(id);
-  if (existing && existing !== channel && existing.readyState !== "closed") return;
+  // Native frees a stream before JavaScript finishes closing its old channel.
+  if (existing && existing !== channel && !existing._native.isClosed) return;
   channel._registeredDataChannelId = id;
   pc._usedDataChannelIds.set(id, channel);
   pc._pairDataChannelById(channel, id);

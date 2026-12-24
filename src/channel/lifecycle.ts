@@ -148,7 +148,6 @@ export function failChannelCreation(channel: RTCDataChannel) {
 
 export function handleClose(channel: RTCDataChannel, error?: RTCError) {
   if (channel._readyState === "closed") return;
-  const id = channel._effectiveId();
   channel._readyState = "closed";
   channel._cancelBlobRead?.();
   channel._queuedNativeEvents.length = 0;
@@ -161,9 +160,6 @@ export function handleClose(channel: RTCDataChannel, error?: RTCError) {
   channel._pc._unregisterDataChannelId(channel);
   if (channel._pc._channels.get(channel._native.bindingId) === channel) {
     channel._pc._channels.delete(channel._native.bindingId);
-  }
-  if (!channel._createdLocally && id != null) {
-    channel._pc._remoteAnnouncedDataChannelIds.delete(id);
   }
   if (error) channel.dispatchEvent(new RTCErrorEvent("error", { error }));
   channel.dispatchEvent(makeEvent("close"));
