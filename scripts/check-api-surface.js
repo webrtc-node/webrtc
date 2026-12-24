@@ -93,7 +93,10 @@ async function main() {
       RTCSessionDescription: peerConnection.localDescription,
       RTCIceCandidate: candidatePair.local,
       RTCIceCandidatePair: candidatePair,
-      RTCCertificate: new api.RTCCertificate(),
+      RTCCertificate: await api.RTCPeerConnection.generateCertificate({
+        name: "ECDSA",
+        namedCurve: "P-256",
+      }),
       RTCDataChannel: channel,
       RTCDataChannelEvent: new api.RTCDataChannelEvent("datachannel", { channel }),
       RTCPeerConnectionIceEvent: new api.RTCPeerConnectionIceEvent("icecandidate"),

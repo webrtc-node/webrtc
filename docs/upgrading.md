@@ -26,6 +26,23 @@ channel.onmessage = ({ data }) => {
 
 If you kept a timer only to hold the process open, you can remove it.
 
+### `new RTCCertificate()` throws a `TypeError`
+
+It returned a certificate without a key, which no connection could use.
+
+```js
+// Before
+const certificate = new RTCCertificate();
+
+// After
+const certificate = await RTCPeerConnection.generateCertificate({
+  name: "ECDSA",
+  namedCurve: "P-256",
+});
+```
+
+To load your own key, use [`nonstandard.importCertificate()`](nonstandard.md).
+
 ## From 0.3 or earlier
 
 - `RTCSctpTransport.maxMessageSize` is always a number. It is 65,536 before

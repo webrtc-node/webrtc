@@ -3,7 +3,7 @@ import {
   EventTarget,
   MessageEvent,
   nonstandard,
-  type RTCCertificate,
+  RTCCertificate,
   RTCDataChannel,
   type RTCDataChannelEvent,
   type RTCDtlsTransport,
@@ -66,6 +66,8 @@ const certificatePromise: Promise<RTCCertificate> = RTCPeerConnection.generateCe
 });
 // @ts-expect-error string-form certificate algorithms are not supported.
 RTCPeerConnection.generateCertificate("ECDSA");
+// @ts-expect-error Certificates come from generateCertificate().
+new RTCCertificate();
 const pc = new RTCPeerConnection();
 pc.setLocalDescription({});
 pc.setLocalDescription({ sdp: description.sdp });

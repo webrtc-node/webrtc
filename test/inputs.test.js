@@ -138,17 +138,25 @@ test("configuration rejects noniterable sequences and certificates without nativ
       assert.throws(() => configuredPeer(t, mode, { iceServers: invalid }), TypeError);
       assert.throws(() => configuredPeer(t, mode, { certificates: invalid }), TypeError);
     }
-    for (const invalid of [
-      {},
-      null,
-      undefined,
-      new RTCCertificate(),
-      Object.create(RTCCertificate.prototype),
-    ]) {
+    for (const invalid of [{}, null, undefined, Object.create(RTCCertificate.prototype)]) {
       assert.throws(() => configuredPeer(t, mode, { certificates: [invalid] }), TypeError);
     }
     assert.throws(() => configuredPeer(t, mode, { iceServers: [{ urls: undefined }] }), TypeError);
   }
+});
+
+test("certificates cannot be constructed directly", async () => {
+  for (const args of [[], [{}], [undefined, { expires: Date.now() + 60000 }]]) {
+    assert.throws(() => new RTCCertificate(...args), {
+      name: "TypeError",
+      message: "Illegal constructor",
+    });
+  }
+  const certificate = await RTCPeerConnection.generateCertificate({
+    name: "ECDSA",
+    namedCurve: "P-256",
+  });
+  assert.ok(certificate instanceof RTCCertificate);
 });
 
 test("certificate configuration honors inherited fields and preserves omitted certificates", async (t) => {

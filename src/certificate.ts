@@ -1,6 +1,6 @@
 import crypto = require("node:crypto");
 
-import { makeDOMException } from "./errors";
+import { kInternalConstruct, makeDOMException } from "./errors";
 import type { NativeCertificateMaterial } from "./native/binding";
 import { native } from "./native/binding";
 
@@ -21,48 +21,31 @@ export interface NormalizedCertificateAlgorithm {
 
 export const certificateMaterial = new WeakMap<RTCCertificate, CertificatePemMaterial>();
 
-export function fingerprintFromBytes(bytes: Iterable<number>): string {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(":");
-}
-
-export interface RTCCertificateInit {
-  expires?: number;
-  algorithm?: string;
-  fingerprints?: ReadonlyArray<{ algorithm: unknown; value: unknown }>;
-  certificatePem?: string | null;
-  keyPem?: string | null;
+export interface RTCCertificateInit extends CertificatePemMaterial {
+  expires: number;
+  algorithm: string;
+  fingerprints: readonly CertificateFingerprint[];
 }
 
 export class RTCCertificate {
-  // Internal callers always pass expires; it is a timestamp in milliseconds.
+  // A timestamp in milliseconds.
   expires: number;
   _algorithm: string;
   _fingerprints: CertificateFingerprint[];
 
-  constructor({
-    expires,
-    algorithm = "ECDSA",
-    fingerprints,
-    certificatePem = null,
-    keyPem = null,
-  }: RTCCertificateInit = {}) {
-    this.expires = expires as number;
-    this._algorithm = algorithm;
-    this._fingerprints =
-      Array.isArray(fingerprints) && fingerprints.length
-        ? fingerprints.map((fingerprint) => ({
-            algorithm: String(fingerprint.algorithm),
-            value: String(fingerprint.value).toLowerCase(),
-          }))
-        : [
-            {
-              algorithm: "sha-256",
-              value: fingerprintFromBytes(crypto.randomBytes(32)),
-            },
-          ];
-    if (typeof certificatePem === "string" && typeof keyPem === "string") {
-      certificateMaterial.set(this, { certificatePem, keyPem });
-    }
+  // Certificates come from generateCertificate() and importCertificate().
+  constructor(token: typeof kInternalConstruct, init: RTCCertificateInit) {
+    if (token !== kInternalConstruct) throw new TypeError("Illegal constructor");
+    this.expires = init.expires;
+    this._algorithm = init.algorithm;
+    this._fingerprints = init.fingerprints.map(({ algorithm, value }) => ({
+      algorithm,
+      value: value.toLowerCase(),
+    }));
+    certificateMaterial.set(this, {
+      certificatePem: init.certificatePem,
+      keyPem: init.keyPem,
+    });
   }
 
   getFingerprints(): CertificateFingerprint[] {
@@ -137,7 +120,7 @@ export function createNativeBackedCertificate({
     modulusLength: normalizedAlgorithm.modulusLength,
     expiresMs,
   });
-  return new RTCCertificate({
+  return new RTCCertificate(kInternalConstruct, {
     expires,
     algorithm: normalizedAlgorithm.name,
     fingerprints: material.fingerprints,
@@ -178,7 +161,7 @@ export function importCertificate({
   }
   const effectiveExpires =
     expires === undefined ? material.expires : Math.min(Number(expires), material.expires);
-  return new RTCCertificate({
+  return new RTCCertificate(kInternalConstruct, {
     expires: effectiveExpires,
     algorithm: "imported",
     fingerprints: material.fingerprints,
@@ -190,7 +173,7 @@ export function importCertificate({
 // Native code pre-generates these off the JavaScript thread; each is used once.
 export function createDefaultNativeCertificate(): RTCCertificate {
   const material = native.takeDefaultCertificate();
-  return new RTCCertificate({
+  return new RTCCertificate(kInternalConstruct, {
     expires: material.expires,
     algorithm: "ECDSA",
     fingerprints: material.fingerprints,

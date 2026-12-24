@@ -206,6 +206,7 @@ export interface RTCDtlsFingerprint {
 }
 
 export class RTCCertificate {
+  private constructor();
   readonly expires: number;
   getFingerprints(): RTCDtlsFingerprint[];
 }
