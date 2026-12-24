@@ -3,6 +3,7 @@
 #include <napi.h>
 #include <rtc/rtc.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <exception>
 #include <functional>
@@ -46,10 +47,17 @@ struct IceUdpMuxBinding : public std::enable_shared_from_this<IceUdpMuxBinding> 
 		if (!active)
 			return;
 
+		// Drop requests beyond the limit. ICE agents send them again.
+		if (pendingDispatches.load(std::memory_order_relaxed) >= kMaxPendingDispatches)
+			return;
+
 		auto *dispatch = new IceUdpMuxDispatch{shared_from_this(), std::move(request)};
+		pendingDispatches.fetch_add(1, std::memory_order_relaxed);
 		napi_status status = tsfn.NonBlockingCall(dispatch, Dispatch);
-		if (status != napi_ok)
+		if (status != napi_ok) {
+			pendingDispatches.fetch_sub(1, std::memory_order_relaxed);
 			delete dispatch;
+		}
 	}
 
 	void Close() {
@@ -104,6 +112,7 @@ private:
 
 	static void Dispatch(Napi::Env env, Napi::Function callback, IceUdpMuxDispatch *dispatch) {
 		std::unique_ptr<IceUdpMuxDispatch> scoped(dispatch);
+		scoped->binding->pendingDispatches.fetch_sub(1, std::memory_order_relaxed);
 		if (!env || !callback)
 			return;
 		{
@@ -120,10 +129,14 @@ private:
 		callback.Call({request});
 	}
 
+	// Unhandled STUN requests that can wait for the JavaScript thread.
+	static constexpr uint32_t kMaxPendingDispatches = 256;
+
 	const uint16_t port;
 	const std::optional<std::string> address;
 	bool active = true;
 	bool tsfnReleased = false;
+	std::atomic<uint32_t> pendingDispatches{0};
 	mutable std::mutex lifecycleMutex;
 	NativeDispatcher tsfn;
 	std::unique_ptr<rtc::IceUdpMuxListener> iceUdpMuxListener;
