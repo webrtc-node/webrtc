@@ -26,6 +26,7 @@ import {
 import type { NormalizedConfiguration } from "./configuration";
 import { cloneConfiguration, normalizePeerConnectionConfiguration } from "./configuration";
 import {
+  CONNECTING_HOLD_TIMEOUT_MS,
   DATA_CHANNEL_ANNOUNCEMENT_WAIT_INTERVAL_MS,
   DATA_CHANNEL_ANNOUNCEMENT_WAIT_TIMEOUT_MS,
   DATA_CHANNEL_OPEN_REPAIR_INTERVAL_MS,
@@ -233,6 +234,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _associationFailed = false;
   _sctpConnectedTransitionScheduled: boolean;
   _sctpConnectedTransitionReady: boolean;
+  _connectingHold: ReturnType<typeof setTimeout> | null = null;
   // Backing field for the ondatachannel accessor, which must stay an accessor.
   _ondatachannel: EventHandler;
   onconnectionstatechange: EventHandler;
@@ -1211,7 +1213,31 @@ export class RTCPeerConnection extends SimpleEventTarget {
     return pairDataChannelById(this, channel, id);
   }
 
+  // Native events do not keep Node running. Hold the event loop while an
+  // applied offer and answer are connecting, and let the process exit otherwise.
+  _updateConnectingHold() {
+    const connecting =
+      !this._closed &&
+      !this._selfRemoteDescription &&
+      (this._connectionState === "new" || this._connectionState === "connecting") &&
+      this._sctpTransport?.state === "connecting" &&
+      hasDataMediaSection(this._currentLocalDescription) &&
+      hasDataMediaSection(this._currentRemoteDescription);
+    if (connecting) {
+      // The timer only bounds the hold. ICE normally connects or fails first.
+      this._connectingHold ??= setTimeout(() => {}, CONNECTING_HOLD_TIMEOUT_MS);
+    } else if (this._connectingHold) {
+      clearTimeout(this._connectingHold);
+      this._connectingHold = null;
+    }
+  }
+
   _updateSctpTransport() {
+    this._refreshSctpTransport();
+    this._updateConnectingHold();
+  }
+
+  _refreshSctpTransport() {
     const hasData =
       hasDataMediaSection(this._localDescription) || hasDataMediaSection(this._remoteDescription);
     if (!hasData) {

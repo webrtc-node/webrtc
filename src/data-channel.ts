@@ -150,6 +150,7 @@ export class RTCDataChannel extends SimpleEventTarget {
   _messageConsumerGateTimer: ReturnType<typeof setTimeout> | null;
   _messageEventListenerCount: number;
   _pendingPairedDeliveryBytes: number;
+  _pairedDeliveryHold?: ReturnType<typeof setTimeout>;
   _nativeCloseEventQueued: boolean;
   _peerFailureClosePending: boolean;
   _openEventDeferredForIce: boolean;
