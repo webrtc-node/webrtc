@@ -98,6 +98,15 @@ test("an override or local build takes precedence over a stale platform package"
   assert.equal(local.status, 0, local.stderr);
 });
 
+test("an override that does not exist is an error, and an empty one is ignored", (t) => {
+  const { main, loader } = installedLayout(t, version);
+  const missing = path.join(main, "missing.node");
+  const result = load(loader, missing);
+  assert.notEqual(result.status, 0);
+  assert.ok(result.stderr.includes(`WEBRTC_NODE_NATIVE_PATH names ${missing}`), result.stderr);
+  assert.equal(load(loader, "").status, 0);
+});
+
 test("loader fixture cleanup removes the layout with an addon reader still open", () => {
   const project = fs.mkdtempSync(path.join(root, "build", "loader-test-"));
   const file = path.join(project, "webrtc_node.node");

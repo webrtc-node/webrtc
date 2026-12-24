@@ -11,7 +11,8 @@ Check the pinned dependency revisions with `npm run native:check`.
 
 For a load error, compare the process architecture and libc with the
 [package targets](development.md#native-binaries). A configured
-`WEBRTC_NODE_NATIVE_PATH` takes precedence over local builds. After correcting
+`WEBRTC_NODE_NATIVE_PATH` takes precedence over local builds and must name an
+existing file. After correcting
 the target, build and run `npm run api:check` and `npm run prebuild:package`
 followed by `npm run prebuild:install` to distinguish a local build problem
 from a packaging problem.

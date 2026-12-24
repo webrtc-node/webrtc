@@ -76,6 +76,17 @@ const certificate = nonstandard.importCertificate({ certificatePem, privateKeyPe
 
 If you need something that no helper covers, open an issue.
 
+### `WEBRTC_NODE_NATIVE_PATH` must name an existing file
+
+A wrong path used to load another binary without a warning. Now it is an error.
+
+```sh
+# Before: used the installed binary. After: throws and names the path.
+WEBRTC_NODE_NATIVE_PATH=/opt/missing.node node server.js
+```
+
+Correct the path, or unset the variable. An empty value still counts as unset.
+
 ## From 0.3 or earlier
 
 - `RTCSctpTransport.maxMessageSize` is always a number. It is 65,536 before

@@ -280,7 +280,8 @@ not list them. The targets are defined in `src/native/target.ts`.
 
 The loader uses the first binary it finds:
 
-1. `WEBRTC_NODE_NATIVE_PATH`, an absolute path to a `webrtc_node.node` file.
+1. `WEBRTC_NODE_NATIVE_PATH`, an absolute path to a `webrtc_node.node` file. A
+   file that does not exist is an error. An empty value counts as unset.
 2. A local build in `build/Release` or `build/Debug`.
 3. The platform package for the current target. Its version must match the
    main package.
