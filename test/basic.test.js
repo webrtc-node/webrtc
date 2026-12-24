@@ -1871,6 +1871,47 @@ for (const defer of [
   });
 }
 
+test("a new channel can reuse a stream before its previous channel finishes closing", async (t) => {
+  const peer = new RTCPeerConnection();
+  t.after(() => peer.close());
+  peer._native = { isDataChannelPending: () => true, close() {} };
+  const announce = (native) =>
+    peer._handleNativeEvent({
+      target: "peerconnection",
+      type: "datachannel",
+      channel: native,
+      channelId: native.bindingId,
+      channelReadyState: "open",
+    });
+  const previous = fakeNativeDataChannel();
+  const replacement = { ...fakeNativeDataChannel(), bindingId: previous.bindingId + 1 };
+  let announced = waitFor(peer, "datachannel");
+  announce(previous);
+  const { channel: oldChannel } = await announced;
+  const oldClosed = waitFor(oldChannel, "close");
+
+  // The remote peer closes the channel and opens another on the same stream.
+  previous.close();
+  peer._handleNativeEvent({
+    target: "datachannel",
+    type: "close",
+    channelId: previous.bindingId,
+  });
+  announced = waitFor(peer, "datachannel");
+  announce(replacement);
+  assert.equal(oldChannel.readyState, "open");
+  const { channel } = await announced;
+  const message = waitFor(channel, "message");
+  peer._handleNativeMessages(Uint32Array.of(replacement.bindingId), ["current"]);
+
+  assert.equal((await message).data, "current");
+  await oldClosed;
+  assert.equal(replacement.isClosed, false);
+  assert.equal(channel.readyState, "open");
+  assert.equal(channel.id, previous.id);
+  assert.equal(peer._usedDataChannelIds.get(previous.id), channel);
+});
+
 test("busy channels take turns without reordering messages or starving a new channel", async (t) => {
   const pc = new RTCPeerConnection();
   t.after(() => pc.close());

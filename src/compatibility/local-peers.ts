@@ -121,7 +121,7 @@ export function pairDataChannelById(
 ) {
   if (pc._pairedPeer?._pairedPeer !== pc || id == null || channel.readyState === "closed") return;
   for (const peerChannel of pc._pairedPeer._channels.values()) {
-    if (peerChannel.readyState === "closed") continue;
+    if (peerChannel.readyState === "closed" || peerChannel._native.isClosed) continue;
     if (peerChannel.id === id) {
       channel._pairedChannel = peerChannel;
       peerChannel._pairedChannel = channel;
