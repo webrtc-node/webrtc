@@ -108,8 +108,11 @@ test("a peer without a free socket ends gathering, fails and lets the process ex
   const output = await new Promise((resolve, reject) => {
     execFile(
       "/bin/sh",
-      ["-c", 'ulimit -n 256 && exec "$0" -e "$1"', process.execPath, script],
-      { timeout: 15000 },
+      ["-c", 'ulimit -n 256 && exec "$TEST_NODE" -e "$TEST_SCRIPT"'],
+      {
+        env: { ...process.env, TEST_NODE: process.execPath, TEST_SCRIPT: script },
+        timeout: 15000,
+      },
       (error, stdout, stderr) => {
         if (error) reject(new Error(`Child failed: ${error.message}\n${stdout}${stderr}`));
         else resolve(stdout);
