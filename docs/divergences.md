@@ -181,8 +181,10 @@ transport is gone at that point, so `createOffer()` and
 
 Impact: Chrome stays `"connected"` and moves to `"disconnected"` after about 5
 seconds and to `"failed"` after about 15 seconds, once ICE consent checks fail.
-When a peer disappears without closing, the state changes from `"connected"` to
-`"failed"` after about 30 seconds, without an earlier `"disconnected"`.
+When a peer disappears without closing, `iceConnectionState` and
+`connectionState` become `"disconnected"` after about 3 to 9 seconds. They
+return to `"connected"` when the peer responds again, or become `"failed"`
+about 30 seconds after its last response. Chrome gives up after about 15 seconds.
 libdatachannel stops its transport at remote closure, so the facade reports
 the terminal states immediately instead of reproducing those timers. State
 change events fire only when the reported value changes, and `close()` fires no

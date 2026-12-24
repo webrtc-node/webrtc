@@ -2074,6 +2074,14 @@ export class RTCPeerConnection extends SimpleEventTarget {
         if (state === "checking" && this._connectionState === "new")
           this._connectionState = "connecting";
         if (state === "failed") this._connectionState = "failed";
+        // DTLS does not notice a silent peer. Only ICE reports the loss and the recovery.
+        if (state === "disconnected" && this._connectionState === "connected")
+          this._connectionState = "disconnected";
+        if (
+          (state === "connected" || state === "completed") &&
+          this._connectionState === "disconnected"
+        )
+          this._connectionState = "connected";
         const pairChanged =
           ice?._select(event.pair ?? null, event.localUfrag, event.remoteUfrag) ?? false;
         this._updateSctpTransport();
