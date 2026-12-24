@@ -207,16 +207,36 @@ export function beginEventDispatch(target: object, event: DispatchableEvent): vo
   if (ownEvent ? event[kDispatching] : dispatchingEvents.has(event)) {
     throw makeDOMException("Event is already being dispatched", "InvalidStateError");
   }
-  event.target = target;
-  event.currentTarget = target;
-  if (ownEvent) event[kDispatching] = true;
-  else dispatchingEvents.add(event);
+  if (ownEvent) {
+    event.target = target as SimpleEventTarget;
+    event.currentTarget = target as SimpleEventTarget;
+    event[kDispatching] = true;
+    return;
+  }
+  setEventAttribute(event, "target", target);
+  setEventAttribute(event, "currentTarget", target);
+  dispatchingEvents.add(event);
 }
 
 export function endEventDispatch(event: DispatchableEvent): void {
-  event.currentTarget = null;
-  if (event instanceof SimpleEvent) event[kDispatching] = false;
-  else dispatchingEvents.delete(event);
+  if (event instanceof SimpleEvent) {
+    event.currentTarget = null;
+    event[kDispatching] = false;
+    return;
+  }
+  setEventAttribute(event, "currentTarget", null);
+  dispatchingEvents.delete(event);
+}
+
+// Node's Event declares its targets as accessors without setters. An own
+// property replaces them, since only Node's EventTarget can set them.
+function setEventAttribute(
+  event: DispatchableEvent,
+  name: "target" | "currentTarget",
+  value: object | null,
+): void {
+  if (Reflect.set(event, name, value)) return;
+  Object.defineProperty(event, name, { value, configurable: true, writable: true });
 }
 
 export function dispatchDirectEvent(

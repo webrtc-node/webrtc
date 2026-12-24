@@ -87,9 +87,6 @@ async function main() {
     const candidatePair = iceTransport.getSelectedCandidatePair();
     if (!candidatePair) throw new Error("Connected ICE transport has no selected pair");
     checkClasses(surface.classes, api, {
-      Event: new api.Event("surface-check"),
-      MessageEvent: new api.MessageEvent("message", { data: "surface-check" }),
-      EventTarget: new api.EventTarget(),
       RTCSessionDescription: peerConnection.localDescription,
       RTCIceCandidate: candidatePair.local,
       RTCIceCandidatePair: candidatePair,

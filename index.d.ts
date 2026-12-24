@@ -32,8 +32,12 @@ export interface EventInit {
   cancelable?: boolean;
 }
 
-export class Event {
-  constructor(type: string, init?: EventInit);
+// The classes behind these three types are not exported at runtime. Create
+// events with the global Event and MessageEvent.
+export type { Event, EventTarget, MessageEvent };
+
+declare class Event {
+  protected constructor();
   readonly type: string;
   readonly bubbles: boolean;
   readonly cancelable: boolean;
@@ -51,8 +55,7 @@ export interface MessageEventInit<T = unknown> extends EventInit {
   ports?: unknown[];
 }
 
-export class MessageEvent<T = unknown> extends Event {
-  constructor(type: string, init?: MessageEventInit<T>);
+declare class MessageEvent<T = unknown> extends Event {
   readonly data: T;
   readonly origin: string;
   readonly lastEventId: string;
@@ -74,7 +77,7 @@ export interface AddEventListenerOptions extends EventListenerOptions {
   once?: boolean;
 }
 
-export class EventTarget<Events extends Record<keyof Events, Event> = Record<string, Event>> {
+declare class EventTarget<Events extends Record<keyof Events, Event> = Record<string, Event>> {
   addEventListener<K extends keyof Events & string>(
     type: K,
     callback: EventListener<Events[K]> | null,
@@ -95,7 +98,8 @@ export class EventTarget<Events extends Record<keyof Events, Event> = Record<str
     callback: EventListener | null,
     options?: EventListenerOptions | boolean,
   ): void;
-  dispatchEvent(event: Event): boolean;
+  // Accepts the events of this package and of the global Event class.
+  dispatchEvent(event: Pick<Event, "type" | "defaultPrevented">): boolean;
 }
 
 export interface RTCConfiguration {

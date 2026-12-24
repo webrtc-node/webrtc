@@ -11,13 +11,12 @@ const {
   RTCCertificate,
   RTCDataChannel,
   RTCDataChannelEvent,
-  Event,
-  EventTarget,
   RTCIceCandidate,
   RTCIceCandidatePair,
   RTCSessionDescription,
   RTCPeerConnectionIceErrorEvent,
 } = require("..");
+const { SimpleEventTarget: EventTarget } = require("../dist/events");
 
 function waitFor(target, type, timeout = 10000) {
   return new Promise((resolve, reject) => {

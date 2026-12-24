@@ -6,9 +6,6 @@ import {
   RTCErrorEvent,
   RTCPeerConnectionIceErrorEvent,
   RTCPeerConnectionIceEvent,
-  SimpleEvent,
-  SimpleEventTarget,
-  SimpleMessageEvent,
 } from "./events";
 import { native } from "./native/binding";
 import {
@@ -36,9 +33,6 @@ export {
   RTCPeerConnectionIceEvent,
   RTCSctpTransport,
   RTCSessionDescription,
-  SimpleEvent as Event,
-  SimpleEventTarget as EventTarget,
-  SimpleMessageEvent as MessageEvent,
 };
 
 // Web IDL interfaces name themselves in Object.prototype.toString().

@@ -5,8 +5,32 @@ const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 const test = require("node:test");
 const webrtc = require("..");
+const { SimpleEventTarget: EventTarget } = require("../dist/events");
 
-const { Event, EventTarget } = webrtc;
+test("global events can be dispatched on peers and channels", () => {
+  for (const name of ["Event", "EventTarget", "MessageEvent"]) assert.equal(name in webrtc, false);
+  const peer = new webrtc.RTCPeerConnection();
+  try {
+    const channel = peer.createDataChannel("events");
+    const received = [];
+    channel.onmessage = (event) => {
+      assert.equal(event.target, channel);
+      assert.equal(event.currentTarget, channel);
+      received.push(event.data);
+    };
+    const message = new MessageEvent("message", { data: "global" });
+    assert.equal(channel.dispatchEvent(message), true);
+    assert.equal(channel.dispatchEvent(message), true);
+    assert.equal(message.target, channel);
+    assert.equal(message.currentTarget, null);
+    assert.deepEqual(received, ["global", "global"]);
+    peer.addEventListener("custom", (event) => event.preventDefault());
+    assert.equal(peer.dispatchEvent(new Event("custom", { cancelable: true })), false);
+    assert.equal(peer.dispatchEvent(new Event("custom")), true);
+  } finally {
+    peer.close();
+  }
+});
 
 test("removing and readding a listener during dispatch defers it to the next event", () => {
   const target = new EventTarget();
@@ -98,7 +122,8 @@ function runWithUncaughtExceptions(script) {
       `
     const assert = require('node:assert/strict');
     const { setTimeout: delay } = require('node:timers/promises');
-    const { Event, EventTarget, RTCPeerConnection } = require(${JSON.stringify(path.resolve(__dirname, ".."))});
+    const { RTCPeerConnection } = require(${JSON.stringify(path.resolve(__dirname, ".."))});
+    const { SimpleEventTarget: EventTarget } = require(${JSON.stringify(path.resolve(__dirname, "../dist/events"))});
     const reported = [];
     process.on('uncaughtException', error => reported.push(error));
     (async () => { ${script} })().catch(error => { console.error(error); process.exitCode = 1; });

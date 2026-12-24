@@ -43,6 +43,24 @@ const certificate = await RTCPeerConnection.generateCertificate({
 
 To load your own key, use [`nonstandard.importCertificate()`](nonstandard.md).
 
+### `Event`, `EventTarget` and `MessageEvent` are no longer exported
+
+Peers and channels now accept events made with the Node.js globals. Before, those
+threw.
+
+```js
+// Before
+const { Event } = require("@webrtc-node/webrtc");
+channel.dispatchEvent(new Event("custom"));
+
+// After: Event is the Node.js global.
+channel.dispatchEvent(new Event("custom"));
+```
+
+Replace `new EventTarget()` with the global class too. TypeScript can still import
+the three names as types. Events that this package fires are not instances of the
+global classes, so check `event.type` instead of `instanceof`.
+
 ## From 0.3 or earlier
 
 - `RTCSctpTransport.maxMessageSize` is always a number. It is 65,536 before

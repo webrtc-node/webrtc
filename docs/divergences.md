@@ -246,6 +246,11 @@ not introduce propagation. `on*` handlers run after registered listeners;
 handler registration order, `stopPropagation()`, passive listeners, and abort
 signals are not implemented.
 
+`dispatchEvent()` accepts events created with the global `Event` and
+`MessageEvent` classes. The events that this package fires are its own classes,
+so `event instanceof Event` is false for them. `Event`, `EventTarget` and
+`MessageEvent` are exported as TypeScript types only.
+
 Listener exceptions do not interrupt other listeners, message batches, or peer
 shutdown. They are reported on Node's next-tick queue as uncaught exceptions,
 preserving Node's normal process error handling. Browsers instead report them

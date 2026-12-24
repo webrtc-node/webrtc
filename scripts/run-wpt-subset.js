@@ -4,6 +4,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const vm = require("node:vm");
 const webrtc = require("..");
+const { SimpleEventTarget } = require("../dist/events");
 const { ensureWpt } = require("./ensure-wpt");
 const { describePeerStates } = require("./wpt-failure");
 
@@ -527,7 +528,7 @@ function shouldRun(spec, name) {
   return !excludes.some((pattern) => name.includes(pattern));
 }
 
-class FileReaderShim extends webrtc.EventTarget {
+class FileReaderShim extends SimpleEventTarget {
   constructor() {
     super();
     this.result = null;

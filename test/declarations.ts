@@ -2,14 +2,15 @@
 // declarations in index.d.ts. Instances are compared because constructors take
 // internal arguments; RTCPeerConnection statics are checked separately.
 import type * as Declared from "..";
+import type * as Events from "../src/events";
 import type * as Impl from "../src/index";
 
 type Conforms<Actual extends Expected, Expected> = Actual;
 
 export type Checks = [
-  Conforms<InstanceType<typeof Impl.Event>, Declared.Event>,
-  Conforms<InstanceType<typeof Impl.MessageEvent>, Declared.MessageEvent<unknown>>,
-  Conforms<InstanceType<typeof Impl.EventTarget>, Declared.EventTarget>,
+  Conforms<InstanceType<typeof Events.SimpleEvent>, Declared.Event>,
+  Conforms<InstanceType<typeof Events.SimpleMessageEvent>, Declared.MessageEvent<unknown>>,
+  Conforms<InstanceType<typeof Events.SimpleEventTarget>, Declared.EventTarget>,
   Conforms<InstanceType<typeof Impl.RTCIceCandidatePair>, Declared.RTCIceCandidatePair>,
   Conforms<InstanceType<typeof Impl.RTCSessionDescription>, Declared.RTCSessionDescription>,
   Conforms<InstanceType<typeof Impl.RTCIceCandidate>, Declared.RTCIceCandidate>,

@@ -1,7 +1,8 @@
+import * as webrtc from "..";
 import {
-  Event,
-  EventTarget,
-  MessageEvent,
+  type Event,
+  type EventTarget,
+  type MessageEvent,
   nonstandard,
   RTCCertificate,
   RTCDataChannel,
@@ -22,8 +23,8 @@ import {
   type RTCSignalingState,
 } from "..";
 
-const target = new EventTarget();
-const event = new Event("custom", { cancelable: true });
+const target: EventTarget = new RTCPeerConnection();
+const event = new globalThis.Event("custom", { cancelable: true });
 
 target.addEventListener(
   "custom",
@@ -46,8 +47,11 @@ target.removeEventListener("custom", capturingListener, true);
 
 const dispatched: boolean = target.dispatchEvent(event);
 
-const message = new MessageEvent<string>("message", { data: "hello" });
-const payload: string = message.data;
+const readPayload = (message: MessageEvent<string>): string => message.data;
+// @ts-expect-error The event classes are types only.
+void webrtc.Event;
+// @ts-expect-error The event classes are types only.
+void webrtc.EventTarget;
 
 const description = new RTCSessionDescription({ type: "offer", sdp: "v=0\r\n" });
 const candidate = new RTCIceCandidate({
@@ -206,7 +210,7 @@ const importedCertificate: RTCCertificate = nonstandard.importCertificate({
 const nativeSurface: unknown = nonstandard.native;
 
 void dispatched;
-void payload;
+void readPayload;
 void description;
 void candidate;
 void candidateComponent;
