@@ -373,7 +373,16 @@ export interface RTCTransportStats extends RTCStats {
   readonly iceRole: RTCIceRole;
   readonly iceLocalUsernameFragment?: string;
   readonly selectedCandidatePairId?: string;
+  readonly selectedCandidatePairChanges: number;
+  readonly dtlsRole: "client" | "server" | "unknown";
+  readonly tlsVersion?: string;
+  readonly dtlsCipher?: string;
   readonly localCertificateId?: string;
+  readonly remoteCertificateId?: string;
+  readonly packetsSent?: number;
+  readonly bytesSent?: number;
+  readonly packetsReceived?: number;
+  readonly bytesReceived?: number;
 }
 
 export interface RTCIceCandidatePairStats extends RTCStats {

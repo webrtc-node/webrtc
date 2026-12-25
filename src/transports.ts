@@ -1,4 +1,3 @@
-import { certificatePemToArrayBuffer, getCertificateMaterial } from "./certificate";
 import {
   INITIAL_SCTP_MAX_MESSAGE_SIZE,
   LIBDATACHANNEL_SCTP_MAX_CHANNELS,
@@ -6,7 +5,7 @@ import {
 } from "./constants";
 import { kInternalConstruct } from "./errors";
 import { makeEvent, SimpleEventTarget } from "./events";
-import type { NativeCandidatePair } from "./native/binding";
+import type { NativeCandidatePair, NativeDtlsParameters } from "./native/binding";
 import type { RTCPeerConnection } from "./peer-connection";
 import {
   firstIceParameters,
@@ -50,6 +49,7 @@ export class RTCIceTransport extends SimpleEventTarget {
     key: string;
   } | null = null;
   #signaled = new Map<string, Set<string>>();
+  _selectedPairChanges = 0;
   declare onstatechange: EventHandler;
   declare ongatheringstatechange: EventHandler;
   declare onselectedcandidatepairchange: EventHandler;
@@ -170,6 +170,7 @@ export class RTCIceTransport extends SimpleEventTarget {
             key,
           }
         : null;
+    if (this.#selection) this._selectedPairChanges++;
     return true;
   }
 
@@ -194,6 +195,7 @@ export class RTCDtlsTransport extends SimpleEventTarget {
   // The association can be known before the connection state is reported.
   _carriesAssociation = false;
   #dispatchedState: RTCDtlsTransportState = "new";
+  #parameters: NativeDtlsParameters | null = null;
   declare onstatechange: EventHandler;
   declare onerror: EventHandler;
 
@@ -221,15 +223,16 @@ export class RTCDtlsTransport extends SimpleEventTarget {
   }
 
   getRemoteCertificates(): ArrayBuffer[] {
-    if (this.state !== "connected") return [];
-    const certificate = this._pc._pairedPeer?._nativeCertificates?.[0];
-    const material = getCertificateMaterial(certificate);
-    if (!material) return [];
-    try {
-      return [certificatePemToArrayBuffer(material.certificatePem)];
-    } catch {
-      return [];
-    }
+    const { remoteCertificate } = this._parameters() ?? {};
+    // Callers own the buffer they get.
+    return remoteCertificate ? [remoteCertificate.slice(0)] : [];
+  }
+
+  // They stay the same for the lifetime of the DTLS connection.
+  _parameters(): NativeDtlsParameters | null {
+    if (this.state !== "connected") return null;
+    this.#parameters ??= this._pc._native?.dtlsParameters() ?? null;
+    return this.#parameters;
   }
 }
 

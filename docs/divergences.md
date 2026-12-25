@@ -72,13 +72,17 @@ is received or sent, and later offers keep all negotiated sections in order.
 `local-candidate`, `remote-candidate`, `data-channel` and `certificate` entries.
 Its limits are:
 
-- A member is absent when its value is not known. Round-trip times, packet
-  counts and transport byte counts are never reported. Each data channel counts
-  its own messages and bytes.
+- A member is absent when its value is not known. Round-trip times are never
+  reported.
+- The packets and bytes of the transport are those of DTLS, without STUN and TURN.
+  They are not repeated on the candidate pair. Each data channel counts its own
+  messages and bytes.
+- After `close()`, the transport entry has no traffic counts, remote certificate,
+  or TLS version and cipher.
 - Only the selected candidate pair is listed, and `nominated` is present only
   once ICE is `completed`.
-- The remote certificate is not listed. A peer-reflexive remote candidate has no
-  address unless the remote side also signaled that address.
+- A peer-reflexive remote candidate has no address unless the remote side also
+  signaled that address.
 - A closed channel no longer has an entry. It still counts in
   `dataChannelsOpened` and `dataChannelsClosed`.
 - A selector other than `null` is rejected with a `TypeError`, because there are
@@ -158,9 +162,8 @@ strategy.
 `RTCSctpTransport` facade, with a minimal `RTCDtlsTransport` object available at
 `sctp.transport`. The facade is created only when SDP contains an
 `m=application` data section. It tracks `connecting`, `connected`, and `closed`
-from peer/data-channel state, exposes same-process remote certificates through
-`getRemoteCertificates()` after connection (an empty array when the remote peer
-is in another process), and exposes negotiated
+from peer/data-channel state, exposes the remote certificate through
+`getRemoteCertificates()` while DTLS is connected, and exposes negotiated
 `maxMessageSize` and post-connect `maxChannels` where the current native
 binding can support them.
 As in browsers, these transport facade objects are exposed from

@@ -1319,7 +1319,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
   }
 
   _refreshIceRole() {
-    if (this._iceRole !== "unknown" && this._iceConnectionState !== "new") return;
+    // The first negotiation decides, and later ones keep the role.
+    const negotiated = this._currentLocalDescription && this._currentRemoteDescription;
+    if (this._iceRole !== "unknown" && (negotiated || this._iceConnectionState !== "new")) return;
     if (this._localDescription?.type === "offer" && isAnswer(this._remoteDescription)) {
       this._iceRole = "controlling";
       return;

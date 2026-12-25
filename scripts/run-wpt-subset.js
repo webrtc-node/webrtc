@@ -77,6 +77,7 @@ const defaultSpecs = [
   { file: "webrtc/RTCPeerConnectionIceErrorEvent.html" },
   { file: "webrtc/RTCIceCandidate-constructor.html" },
   { file: "webrtc/toJSON.html" },
+  { file: "webrtc/RTCPeerConnection-transport-stats.https.html" },
   { file: "webrtc/RTCPeerConnection-plan-b-is-not-supported.html" },
   {
     file: "webrtc/historical.html",

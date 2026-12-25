@@ -36,9 +36,33 @@ test("getStats() describes a connected data channel and its path", async (t) => 
     assert.equal(candidate.address, selected[side].address ?? undefined);
     assert.equal(candidate.port, selected[side].port);
   }
-  const certificate = report.get(transport.localCertificateId);
-  const signaled = peerConnection.localDescription.sdp.match(/^a=fingerprint:\S+ (\S+)/m)[1];
-  assert.equal(certificate.fingerprint.toLowerCase(), signaled.toLowerCase());
+  for (const [side, description] of [
+    ["local", peerConnection.localDescription],
+    ["remote", peerConnection.remoteDescription],
+  ]) {
+    const certificate = report.get(transport[`${side}CertificateId`]);
+    const signaled = description.sdp.match(/^a=fingerprint:\S+ (\S+)/m)[1];
+    assert.equal(certificate.fingerprint, signaled.toUpperCase());
+  }
+  // The other peer runs in another process, so its certificate comes from DTLS.
+  const { transport: dtls } = peerConnection.sctp;
+  const [remoteCertificate, ...rest] = dtls.getRemoteCertificates();
+  assert.ok(remoteCertificate instanceof ArrayBuffer);
+  assert.equal(rest.length, 0);
+  assert.equal(
+    Buffer.from(remoteCertificate).toString("base64"),
+    report.get(transport.remoteCertificateId).base64Certificate,
+  );
+  new Uint8Array(remoteCertificate).fill(0);
+  assert.equal(new Uint8Array(dtls.getRemoteCertificates()[0])[0], 0x30);
+
+  assert.equal(transport.dtlsRole, "server");
+  assert.equal(transport.tlsVersion, "FEFD");
+  assert.match(transport.dtlsCipher, /^TLS_\w+$/);
+  assert.equal(transport.iceRole, "controlling");
+  assert.equal(transport.selectedCandidatePairChanges, 1);
+  for (const name of ["packetsSent", "packetsReceived"]) assert.ok(transport[name] > 4);
+  for (const name of ["bytesSent", "bytesReceived"]) assert.ok(transport[name] > 1000);
 
   assert.deepEqual(
     byType(report, "data-channel").map((stats) => ({
@@ -83,6 +107,74 @@ test("getStats() works before connecting and after close()", async () => {
   const [stats] = byType(report, "peer-connection");
   assert.equal(stats.dataChannelsOpened, 0);
   assert.equal(stats.dataChannelsClosed, 0);
+});
+
+test("getStats() describes the transport before the answer and after close()", async (t) => {
+  const peer = new RTCPeerConnection();
+  t.after(() => peer.close());
+  peer.createDataChannel("transport");
+  await peer.setLocalDescription();
+  const transportStats = async () => byType(await peer.getStats(), "transport")[0];
+  const before = await transportStats();
+  assert.equal(before.iceRole, "controlling");
+  assert.equal(before.dtlsRole, "unknown");
+  assert.equal(before.selectedCandidatePairChanges, 0);
+  for (const name of ["tlsVersion", "dtlsCipher", "remoteCertificateId", "packetsSent"])
+    assert.ok(!(name in before), name);
+  await peer.setLocalDescription({ type: "rollback" });
+  peer.createDataChannel("again");
+  await peer.setLocalDescription();
+  peer.close();
+  assert.equal((await transportStats()).dtlsState, "closed");
+});
+
+test("getStats() tells the negotiated DTLS role before the connection", async (t) => {
+  const offerer = new RTCPeerConnection();
+  t.after(() => offerer.close());
+  offerer.createDataChannel("role");
+  await offerer.setLocalDescription();
+  const { sdp } = offerer.localDescription;
+  for (const [setup, answererRole, offererRole] of [
+    ["actpass", "client", "server"],
+    ["active", "server", "client"],
+    ["passive", "client", "server"],
+  ]) {
+    const answerer = new RTCPeerConnection();
+    t.after(() => answerer.close());
+    const offer = { type: "offer", sdp: sdp.replace("a=setup:actpass", `a=setup:${setup}`) };
+    await answerer.setRemoteDescription(offer);
+    const role = async (peer) => byType(await peer.getStats(), "transport")[0].dtlsRole;
+    assert.equal(await role(answerer), "unknown");
+    await answerer.setLocalDescription();
+    assert.equal(await role(answerer), answererRole, setup);
+    if (setup !== "actpass") continue;
+    // The answer has no candidates yet, so the peers can't connect.
+    const answer = {
+      type: "answer",
+      sdp: answerer.localDescription.sdp.replace(/a=candidate.*\r\n/g, ""),
+    };
+    await offerer.setRemoteDescription(answer);
+    assert.equal(await role(offerer), offererRole);
+  }
+});
+
+test("the ICE role does not change when the answerer offers next", async (t) => {
+  const [first, second] = [new RTCPeerConnection(), new RTCPeerConnection()];
+  t.after(() => {
+    first.close();
+    second.close();
+  });
+  first.createDataChannel("role");
+  await first.setLocalDescription();
+  await second.setRemoteDescription(first.localDescription);
+  await second.setLocalDescription();
+  await first.setRemoteDescription(second.localDescription);
+  await second.setLocalDescription();
+  await first.setRemoteDescription(second.localDescription);
+  await first.setLocalDescription();
+  await second.setRemoteDescription(first.localDescription);
+  assert.equal(first.sctp.transport.iceTransport.role, "controlling");
+  assert.equal(second.sctp.transport.iceTransport.role, "controlled");
 });
 
 test("getStats() rejects a selector and declares no required argument", async (t) => {

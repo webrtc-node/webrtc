@@ -2,8 +2,8 @@
   "libdatachannelRepository": "https://github.com/webrtc-node/libdatachannel.git",
   "libdatachannelCommit": "41b5ade5b580c0414e93f9d2ae886e23a0c0b0b9",
   "wptCommit": "3a047195e4f0495c684b970a61523c9f66ccafad",
-  "expectedSelectedSubtests": 685,
-  "selectedSubtestsSha256": "98bb03456a46ee39f2f70f117fbf480b45b39cb7913e56b13512d5d47b499b4a",
+  "expectedSelectedSubtests": 687,
+  "selectedSubtestsSha256": "bb5e06daab3398f88e8cc98fca65a7b86d964097649d144b5d659b9104c2dc8e",
   "smokeTests": [
     {
       "file": "webrtc/RTCPeerConnection-createOffer.html",
@@ -38,6 +38,7 @@
     "webrtc/RTCPeerConnectionIceErrorEvent.html",
     "webrtc/RTCIceCandidate-constructor.html",
     "webrtc/toJSON.html",
+    "webrtc/RTCPeerConnection-transport-stats.https.html",
     "webrtc/RTCPeerConnection-plan-b-is-not-supported.html",
     "webrtc/historical.html#non-media-legacy-surface-subset",
     "webrtc/RTCPeerConnection-generateCertificate.html",

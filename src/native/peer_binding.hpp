@@ -522,6 +522,8 @@ public:
 		        InstanceMethod("remoteDescription", &NativePeerConnection::RemoteDescription),
 		        InstanceMethod("remoteFingerprint", &NativePeerConnection::RemoteFingerprint),
 		        InstanceMethod("selectedCandidatePair", &NativePeerConnection::SelectedCandidatePair),
+		        InstanceMethod("transportStats", &NativePeerConnection::TransportStats),
+		        InstanceMethod("dtlsParameters", &NativePeerConnection::DtlsParameters),
 		        InstanceMethod("setReceivePaused", &NativePeerConnection::SetReceivePaused),
 		        InstanceMethod("close", &NativePeerConnection::Close),
 		        InstanceAccessor("connectionState", &NativePeerConnection::GetConnectionState, nullptr),
@@ -755,6 +757,45 @@ private:
 			pair.Set("local", CandidateToObject(env, local));
 			pair.Set("remote", CandidateToObject(env, remote));
 			return pair;
+		} catch (const std::exception &e) {
+			Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
+			return env.Undefined();
+		}
+	}
+
+	Napi::Value TransportStats(const Napi::CallbackInfo &info) {
+		Napi::Env env = info.Env();
+		try {
+			auto stats = RequirePeer(env)->transportStats();
+			if (!stats)
+				return env.Null();
+			Napi::Object result = Napi::Object::New(env);
+			result.Set("packetsSent", static_cast<double>(stats->packetsSent));
+			result.Set("bytesSent", static_cast<double>(stats->bytesSent));
+			result.Set("packetsReceived", static_cast<double>(stats->packetsReceived));
+			result.Set("bytesReceived", static_cast<double>(stats->bytesReceived));
+			return result;
+		} catch (const std::exception &e) {
+			Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
+			return env.Undefined();
+		}
+	}
+
+	Napi::Value DtlsParameters(const Napi::CallbackInfo &info) {
+		Napi::Env env = info.Env();
+		try {
+			auto parameters = RequirePeer(env)->dtlsParameters();
+			if (!parameters)
+				return env.Null();
+			const auto &der = parameters->remoteCertificate;
+			auto certificate = Napi::ArrayBuffer::New(env, der.size());
+			std::copy(der.begin(), der.end(), static_cast<std::byte *>(certificate.Data()));
+			Napi::Object result = Napi::Object::New(env);
+			result.Set("role", parameters->isClient ? "client" : "server");
+			result.Set("version", static_cast<double>(parameters->version));
+			result.Set("cipher", parameters->cipher);
+			result.Set("remoteCertificate", certificate);
+			return result;
 		} catch (const std::exception &e) {
 			Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
 			return env.Undefined();
