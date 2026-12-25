@@ -10,6 +10,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Messages that arrived in the moment a channel opened could be lost.
 - A connection could stop sending after packet loss.
+- Channels close on both sides after packet loss, and messages sent before such a
+  close are delivered.
+- Closing a channel just as the connection opens also closes it for the peer.
+- Creating more than 512 channels before connecting stopped all of them from
+  opening.
+- Closing a partially reliable channel no longer waits for messages that were lost.
+- A channel closed by the peer during a short ICE disconnection no longer fires an
+  `error` event.
+- `createDataChannel()` throws an `OperationError` when all streams are in use.
 - Connections could become very slow after packet loss during setup, and rarely
   freeze with a TURN server.
 - Data channels that wait for their event now count towards the receive limit.
@@ -20,8 +29,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Native dependencies
 
-- Update the pinned libdatachannel revision to `f19a9ae`, libjuice to `d63db76` and
-  usrsctp to `9bde3ad`.
+- Update the pinned libdatachannel revision to `58699c8`, libjuice to `d63db76` and
+  usrsctp to `331d54e`.
 
 ## [1.0.0-rc.1] - 2026-12-25
 
