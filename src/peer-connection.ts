@@ -280,6 +280,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _dataChannelOpenRepairDeadline: number;
   _sctpTransportUpdateScheduled: boolean;
   _associationFailed = false;
+  _associationEnded = false;
   _sctpConnectedTransitionScheduled: boolean;
   _sctpConnectedTransitionReady: boolean;
   _eventLoopHold: EventLoopHold | null = null;
@@ -2349,6 +2350,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
       }
       case "connectionstatechange":
         this._associationFailed = event.state === "failed";
+        this._associationEnded = ["disconnected", "failed", "closed"].includes(event.state);
         this._connectionState = this._fromNativeConnectionState(event.state);
         this._updateSctpTransport();
         this._dispatchConnectionStateChange();

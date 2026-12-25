@@ -108,13 +108,14 @@ function handleNativeCloseEvent(channel: RTCDataChannel) {
 
 export function finishRemoteClose(channel: RTCDataChannel) {
   if (channel._readyState !== "closing") return;
+  // ICE can report "disconnected" for a peer that still responds. That alone
+  // does not turn a close by the peer into a failure.
+  const pc = channel._pc;
   const peerFailed =
-    channel._pc.connectionState === "closed" ||
-    channel._pc.connectionState === "disconnected" ||
-    channel._pc.connectionState === "failed" ||
-    channel._pc.iceConnectionState === "closed" ||
-    channel._pc.iceConnectionState === "disconnected" ||
-    channel._pc.iceConnectionState === "failed";
+    pc._closed ||
+    pc._associationEnded ||
+    pc._remoteTransportClosed ||
+    pc.connectionState === "failed";
   if (peerFailed) channel._handlePeerConnectionFailure();
   else channel._handleClose();
 }

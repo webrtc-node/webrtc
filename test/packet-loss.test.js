@@ -5,13 +5,34 @@ const { once } = require("node:events");
 const test = require("node:test");
 const { setTimeout: delay } = require("node:timers/promises");
 const { RTCPeerConnection } = require("..");
-const { createRelay } = require("./fixtures/relay");
+const { createRelay, describe } = require("./fixtures/relay");
 
-// RFC 7983: DTLS application data starts with 23.
+// RFC 7983: a STUN message starts with 0 to 3, DTLS application data with 23.
+const isStun = (data) => data[0] < 4;
 const isData = (data) => data[0] === 23;
 // Encryption hides the chunks, but only the messages of these tests are this long.
 const isMessage = (data) => data.length > 900;
 const message = (character) => character.repeat(900);
+
+async function connect(t, configurations) {
+  const relay = await createRelay(t);
+  const caller = new RTCPeerConnection();
+  const callee = new RTCPeerConnection();
+  t.after(() => {
+    caller.close();
+    callee.close();
+  });
+  const channels = [];
+  for (const [id, configuration] of configurations.entries()) {
+    const init = { negotiated: true, id, ...configuration };
+    channels.push([caller, callee].map((peer) => peer.createDataChannel(`${id}`, init)));
+  }
+  const opened = channels.flat().map((channel) => once(channel, "open"));
+  await callee.setRemoteDescription(await describe(caller, relay.ports[1]));
+  await caller.setRemoteDescription(await describe(callee, relay.ports[0]));
+  await Promise.all(opened);
+  return { relay, caller, callee, channels };
+}
 
 // Drops the first datagrams from the first peer that match, once each.
 function loseOnce(relay, ...matches) {
@@ -62,4 +83,20 @@ test("a partially reliable channel closes without its lost messages", async (t) 
   assert.ok(await closedWithin(closing, 10_000), "the closing side waited for the message");
   assert.ok(await closedWithin(remote, 10_000), "the other side stayed open");
   assert.equal(lost.length, 0);
+});
+
+test("a close is not an error while ICE misses responses", async (t) => {
+  const { relay, caller, channels } = await connect(t, [{}]);
+  const [[local, remote]] = channels;
+  const errors = [];
+  local.onerror = ({ error }) => errors.push(error.message);
+
+  relay.lose = isStun;
+  while (caller.iceConnectionState !== "disconnected") {
+    await once(caller, "iceconnectionstatechange");
+  }
+  remote.close();
+
+  assert.ok(await closedWithin(local, 10_000));
+  assert.deepEqual(errors, []);
 });
