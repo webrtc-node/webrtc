@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { once } = require("node:events");
 const { after, before, test } = require("node:test");
 const vm = require("node:vm");
 const {
@@ -17,6 +18,7 @@ const {
   connectNodeOffererTrickle,
   createChromeE2EContext,
   gatherLocalDescription,
+  gatherRestartedDescription,
   iceUfrag,
   waitFor,
   waitForMessage,
@@ -687,26 +689,51 @@ test("multiple channels keep matching stream identifiers", async () => {
   });
 });
 
+// Resolves once data uses a candidate pair with the credentials of the applied descriptions.
+async function waitForRestartedPair(peerConnection) {
+  const { iceTransport } = peerConnection.sctp.transport;
+  const signal = AbortSignal.timeout(DEFAULT_TIMEOUT);
+  for (;;) {
+    const pair = iceTransport.getSelectedCandidatePair();
+    if (
+      pair?.local.usernameFragment === iceUfrag(peerConnection.localDescription) &&
+      pair.remote.usernameFragment === iceUfrag(peerConnection.remoteDescription)
+    ) {
+      return;
+    }
+    await once(iceTransport, "selectedcandidatepairchange", { signal });
+  }
+}
+
 test("ICE restart remains live when initiated by either peer", async () => {
   await withPage(async (page) => {
     const { channel, peerConnection } = await connectNodeOfferer(page, "node-restart");
     try {
-      const oldUfrag = iceUfrag(peerConnection.localDescription);
+      const oldLocalUfrag = iceUfrag(peerConnection.localDescription);
+      const oldRemoteUfrag = iceUfrag(peerConnection.remoteDescription);
       peerConnection.restartIce();
-      const offer = await gatherLocalDescription(
+      const offer = await gatherRestartedDescription(
         peerConnection,
         await peerConnection.createOffer(),
       );
-      assert.equal(iceUfrag(offer), oldUfrag);
+      assert.notEqual(iceUfrag(offer), oldLocalUfrag);
       const answer = await page.evaluate(
-        (remoteOffer) => window.chromeE2E.acceptRenegotiation(remoteOffer),
+        (remoteOffer) => window.chromeE2E.acceptRestartOffer(remoteOffer),
         offer,
       );
+      assert.notEqual(iceUfrag(answer), oldRemoteUfrag);
       await peerConnection.setRemoteDescription(answer);
+      await waitForRestartedPair(peerConnection);
 
       const messagePromise = waitForMessage(channel, (data) => data === "after-node-restart");
       await page.evaluate(() => window.chromeE2E.sendString("after-node-restart"));
       await messagePromise;
+      channel.send("reply-after-node-restart");
+      await page.waitForFunction(
+        () => window.chromeE2E.snapshot().strings.includes("reply-after-node-restart"),
+        null,
+        { timeout: DEFAULT_TIMEOUT },
+      );
       assert.equal(channel.readyState, "open");
     } finally {
       await closePair(page, peerConnection);
@@ -716,19 +743,28 @@ test("ICE restart remains live when initiated by either peer", async () => {
   await withPage(async (page) => {
     const { channel, peerConnection } = await connectChromeOfferer(page, "chrome-restart");
     try {
-      const oldUfrag = iceUfrag(peerConnection.remoteDescription);
+      const oldLocalUfrag = iceUfrag(peerConnection.localDescription);
+      const oldRemoteUfrag = iceUfrag(peerConnection.remoteDescription);
       const offer = await page.evaluate(() => window.chromeE2E.createRestartOffer());
-      assert.notEqual(iceUfrag(offer), oldUfrag);
+      assert.notEqual(iceUfrag(offer), oldRemoteUfrag);
       await peerConnection.setRemoteDescription(offer);
-      const answer = await gatherLocalDescription(
+      const answer = await gatherRestartedDescription(
         peerConnection,
         await peerConnection.createAnswer(),
       );
+      assert.notEqual(iceUfrag(answer), oldLocalUfrag);
       await page.evaluate((remoteAnswer) => window.chromeE2E.acceptAnswer(remoteAnswer), answer);
+      await waitForRestartedPair(peerConnection);
 
       const messagePromise = waitForMessage(channel, (data) => data === "after-chrome-restart");
       await page.evaluate(() => window.chromeE2E.sendString("after-chrome-restart"));
       await messagePromise;
+      channel.send("reply-after-chrome-restart");
+      await page.waitForFunction(
+        () => window.chromeE2E.snapshot().strings.includes("reply-after-chrome-restart"),
+        null,
+        { timeout: DEFAULT_TIMEOUT },
+      );
       assert.equal(channel.readyState, "open");
     } finally {
       await closePair(page, peerConnection);

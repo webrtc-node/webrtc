@@ -1,5 +1,7 @@
 "use strict";
 
+const dgram = require("node:dgram");
+const { once } = require("node:events");
 const fs = require("node:fs");
 const http = require("node:http");
 const { chromium } = require("playwright-core");
@@ -69,6 +71,17 @@ async function gatherLocalDescription(peerConnection, description) {
       () => peerConnection.iceGatheringState === "complete",
     );
   }
+  return peerConnection.localDescription.toJSON();
+}
+
+// After a restart, the state stays "complete" until the new generation starts to gather.
+async function gatherRestartedDescription(peerConnection, description) {
+  const gathered = waitFor(
+    peerConnection,
+    "icegatheringstatechange",
+    () => peerConnection.iceGatheringState === "complete",
+  );
+  await Promise.all([gathered, peerConnection.setLocalDescription(description)]);
   return peerConnection.localDescription.toJSON();
 }
 
@@ -143,6 +156,12 @@ async function installBrowserHarness(page) {
 
     const waitForIceGathering = (peerConnection) => {
       if (peerConnection.iceGatheringState === "complete") return Promise.resolve();
+      return waitForIceGatheringEnd(peerConnection);
+    };
+
+    // After a restart, the state stays "complete" until the new generation starts to gather.
+    // Call this before setLocalDescription().
+    const waitForIceGatheringEnd = (peerConnection) => {
       return new Promise((resolve) => {
         const onChange = () => {
           if (peerConnection.iceGatheringState !== "complete") return;
@@ -292,17 +311,19 @@ async function installBrowserHarness(page) {
         return state.peerConnection.remoteDescription.toJSON();
       },
 
-      async acceptRenegotiation(offer) {
+      async acceptRestartOffer(offer) {
         await state.peerConnection.setRemoteDescription(offer);
+        const gathered = waitForIceGatheringEnd(state.peerConnection);
         await state.peerConnection.setLocalDescription(await state.peerConnection.createAnswer());
-        await waitForIceGathering(state.peerConnection);
+        await gathered;
         return state.peerConnection.localDescription.toJSON();
       },
 
       async createRestartOffer() {
         state.peerConnection.restartIce();
+        const gathered = waitForIceGatheringEnd(state.peerConnection);
         await state.peerConnection.setLocalDescription(await state.peerConnection.createOffer());
-        await waitForIceGathering(state.peerConnection);
+        await gathered;
         return state.peerConnection.localDescription.toJSON();
       },
 
@@ -416,6 +437,19 @@ async function installBrowserHarness(page) {
   });
 }
 
+async function hasIPv6() {
+  const socket = dgram.createSocket("udp6");
+  try {
+    socket.bind(0, "::");
+    await once(socket, "listening");
+    return true;
+  } catch {
+    return false;
+  } finally {
+    socket.close();
+  }
+}
+
 async function createChromeE2EContext() {
   const server = http.createServer((_request, response) => {
     response.writeHead(200, {
@@ -443,8 +477,13 @@ async function createChromeE2EContext() {
     throw error;
   }
 
+  // Without media permission, Chrome gathers on the IPv4 and IPv6 wildcard
+  // addresses. If the system has no IPv6, the second bind fails and Chrome never
+  // reports that gathering is complete. With permission, it uses the interfaces.
+  const permissions = (await hasIPv6()) ? [] : ["microphone"];
+
   async function newPage() {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ permissions });
     await page.goto(`http://127.0.0.1:${server.address().port}`, {
       waitUntil: "domcontentloaded",
     });
@@ -693,6 +732,7 @@ module.exports = {
   connectNodeOffererTrickle,
   createChromeE2EContext,
   gatherLocalDescription,
+  gatherRestartedDescription,
   iceUfrag,
   waitFor,
   waitForMessage,

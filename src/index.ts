@@ -6,11 +6,7 @@ import {
   RTCErrorEvent,
   RTCPeerConnectionIceErrorEvent,
   RTCPeerConnectionIceEvent,
-  SimpleEvent,
-  SimpleEventTarget,
-  SimpleMessageEvent,
 } from "./events";
-import { native } from "./native/binding";
 import {
   configurePeerConnection,
   getRemoteFingerprint,
@@ -19,6 +15,7 @@ import {
 } from "./nonstandard";
 import { RTCPeerConnection } from "./peer-connection";
 import { RTCIceCandidate, RTCIceCandidatePair, RTCSessionDescription } from "./sdp";
+import { RTCStatsReport } from "./stats";
 import { RTCDtlsTransport, RTCIceTransport, RTCSctpTransport } from "./transports";
 
 export {
@@ -36,9 +33,7 @@ export {
   RTCPeerConnectionIceEvent,
   RTCSctpTransport,
   RTCSessionDescription,
-  SimpleEvent as Event,
-  SimpleEventTarget as EventTarget,
-  SimpleMessageEvent as MessageEvent,
+  RTCStatsReport,
 };
 
 // Web IDL interfaces name themselves in Object.prototype.toString().
@@ -56,6 +51,7 @@ for (const [name, type] of Object.entries({
   RTCPeerConnectionIceEvent,
   RTCSctpTransport,
   RTCSessionDescription,
+  RTCStatsReport,
 })) {
   Object.defineProperty(type.prototype, Symbol.toStringTag, {
     value: name,
@@ -70,5 +66,4 @@ export const nonstandard = {
   setLocalIceCredentials,
   getRemoteFingerprint,
   importCertificate,
-  native,
 };

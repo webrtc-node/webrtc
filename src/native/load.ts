@@ -10,7 +10,17 @@ const { version } = require("../../package.json") as { version: string };
 
 function* nativeCandidates(packageName: string): Generator<string> {
   const override = process.env.WEBRTC_NODE_NATIVE_PATH;
-  if (override) yield path.resolve(override);
+  if (override) {
+    const file = path.resolve(override);
+    // Falling back would hide the mistake and run a different binary.
+    if (!fs.existsSync(file)) {
+      throw new Error(
+        `WEBRTC_NODE_NATIVE_PATH names ${file}, which does not exist. Correct the path, ` +
+          "or unset the variable to use the installed binary.",
+      );
+    }
+    yield file;
+  }
   yield path.join(root, "build", "Release", moduleName);
   yield path.join(root, "build", "Debug", moduleName);
   const platform = platformPackageCandidate(packageName);

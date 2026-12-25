@@ -38,7 +38,7 @@ Node tests separately exercise payload conversion and real transport delivery.
 ### Native dependency pins
 
 CMake and `wpt-manifest.json` pin the same repository and full commit.
-The [libdatachannel build](https://github.com/webrtc-node/libdatachannel/commit/f4f104d0799baeaa5b8636cb9a24e0a2e89591ed)
+The [libdatachannel build](https://github.com/webrtc-node/libdatachannel/commit/7b436649cb13bec729dc35446b9bdee5088d4ec3)
 starts at [v0.25.0](https://github.com/paullouisageneau/libdatachannel/releases/tag/v0.25.0).
 Its `deps/libjuice` submodule starts at [v1.7.6](https://github.com/paullouisageneau/libjuice/releases/tag/v1.7.6).
 The only changes on top of those releases are listed below.
@@ -54,9 +54,9 @@ The only changes on top of those releases are listed below.
 
 The current ICE changes also include the following patches.
 
-- [libjuice changes](https://github.com/webrtc-node/libjuice/compare/2b70fb6d16ae6430226478bd6f8de0fbfa5dec61...20a036b021e438fe832f8df09e00655be171f556) include Jasmin Sehic's [relay policy patch](https://github.com/paullouisageneau/libjuice/pull/363) at `356ee79`. The remaining commits handle server updates before gathering, checklist pacing, early checks, selected pair notifications and reports of an unresponsive peer. Retire each change when a release provides equivalent behavior and passes relay, TURN, nomination and candidate exchange tests.
-- [usrsctp change](https://github.com/webrtc-node/usrsctp/compare/6a768c4618ca2442cfda21064075f84ff94c1863...c7ea7fbfd19bcc21979f48b5d0514218cc04cb8c) keeps the references of a timer that restarts and stops before its handler runs, and reports the receiver window while an association shuts down. Retire it when libdatachannel pins a usrsctp with an equivalent fix.
-- [libdatachannel changes](https://github.com/webrtc-node/libdatachannel/compare/04cb44035381344fa80fc7a85214baa75f4f2bb7...f4f104d0799baeaa5b8636cb9a24e0a2e89591ed) carry the libjuice pin, configuration updates, candidate metadata, selection snapshots, initial answer handling, ordered ICE agent setup, unresponsive peer reports and receive flow control. Retire these overrides when upstream exposes equivalent transport events and configuration controls, passes full SDP and trickle tests and pins a suitable libjuice release.
+- [libjuice changes](https://github.com/webrtc-node/libjuice/compare/2b70fb6d16ae6430226478bd6f8de0fbfa5dec61...bc1adcea9e9797214eef07881b2430a2b5861cd9) include Jasmin Sehic's [relay policy patch](https://github.com/paullouisageneau/libjuice/pull/363) at `356ee79`. The remaining commits handle server updates before gathering, checklist pacing, early checks, selected pair notifications and reports of an unresponsive peer. Retire each change when a release provides equivalent behavior and passes relay, TURN, nomination and candidate exchange tests.
+- [usrsctp changes](https://github.com/webrtc-node/usrsctp/compare/6a768c4618ca2442cfda21064075f84ff94c1863...cedf92276c1b4e105536732050ce424f2adaf5d3) keep the references of a timer that restarts and stops before its handler runs, report the receiver window while an association shuts down, and make a tick visit only the timers that are due. Retire them when libdatachannel pins a usrsctp with equivalent changes.
+- [libdatachannel changes](https://github.com/webrtc-node/libdatachannel/compare/04cb44035381344fa80fc7a85214baa75f4f2bb7...7b436649cb13bec729dc35446b9bdee5088d4ec3) carry the libjuice pin, configuration updates, candidate metadata, selection snapshots, initial answer handling, ordered ICE agent setup, unresponsive peer reports and receive flow control. Retire these overrides when upstream exposes equivalent transport events and configuration controls, passes full SDP and trickle tests and pins a suitable libjuice release.
 
 During a dependency update, fast-forward the fork's default branch from upstream
 and fetch the release tags. In each fork, run
@@ -280,7 +280,8 @@ not list them. The targets are defined in `src/native/target.ts`.
 
 The loader uses the first binary it finds:
 
-1. `WEBRTC_NODE_NATIVE_PATH`, an absolute path to a `webrtc_node.node` file.
+1. `WEBRTC_NODE_NATIVE_PATH`, an absolute path to a `webrtc_node.node` file. A
+   file that does not exist is an error. An empty value counts as unset.
 2. A local build in `build/Release` or `build/Debug`.
 3. The platform package for the current target. Its version must match the
    main package.

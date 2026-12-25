@@ -122,11 +122,17 @@ export class RTCDataChannel extends SimpleEventTarget {
   }
 
   set _readyState(state: RTCDataChannelState) {
+    if (state === "open" && this._state !== "open") this._pc._dataChannelsOpened++;
+    if (state !== "open" && this._state === "open") this._pc._dataChannelsClosed++;
     this._state = state;
     this._refreshEventInterest?.();
   }
   _binaryType: BinaryType;
   _bufferedAmount: number;
+  _messagesSent = 0;
+  _bytesSent = 0;
+  _messagesReceived = 0;
+  _bytesReceived = 0;
   _bufferedAmountLowThreshold: number;
   _pendingBufferedAmountDecrease: number;
   _emptySendPending = false;
@@ -164,10 +170,10 @@ export class RTCDataChannel extends SimpleEventTarget {
   _createdLocally: boolean;
   // Backing field for the onmessage accessor, which must stay an accessor.
   _onmessage: EventHandler;
-  onopen: EventHandler;
-  onclose: EventHandler;
-  onerror: EventHandler;
-  onclosing: EventHandler;
+  declare onopen: EventHandler;
+  declare onclose: EventHandler;
+  declare onerror: EventHandler;
+  declare onclosing: EventHandler;
   onbufferedamountlow: EventHandler;
 
   static _fromNative(
@@ -205,6 +211,7 @@ export class RTCDataChannel extends SimpleEventTarget {
     this._state =
       initialReadyState ||
       (nativeChannel.isOpen ? "open" : nativeChannel.isClosed ? "closed" : "connecting");
+    if (this._state === "open") peerConnection._dataChannelsOpened++;
     this._binaryType = "arraybuffer";
     this._bufferedAmount = 0;
     this._bufferedAmountLowThreshold = 0;
@@ -235,13 +242,9 @@ export class RTCDataChannel extends SimpleEventTarget {
     this._assignedId = assignedId;
     this._pairedChannel = null;
     this._createdLocally = false;
-    this.onopen = null;
     this._onmessage = null;
-    this.onclose = null;
-    this.onerror = null;
-    this.onclosing = null;
     this.onbufferedamountlow = null;
-    this._watchEventHandlers(["open", "message", "closing", "error", "close"], () => {
+    this._watchEventHandlers(["open", "closing", "error", "close"], () => {
       const state = this._readyState;
       const observable =
         this._hasPendingSends() ||

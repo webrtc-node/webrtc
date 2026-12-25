@@ -1,4 +1,4 @@
-import crypto = require("node:crypto");
+import type * as Crypto from "node:crypto";
 
 import { defineReadonly, kInternalConstruct, makeDOMException, RTCError } from "./errors";
 import type {
@@ -270,7 +270,9 @@ export const ICE_CREDENTIAL_CHARS =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 export function randomIceCredential(length: number): string {
-  const bytes = crypto.randomBytes(length);
+  // Loading node:crypto is slow, and most connections never need it.
+  const { randomBytes } = require("node:crypto") as typeof Crypto;
+  const bytes = randomBytes(length);
   let value = "";
   for (const byte of bytes) value += ICE_CREDENTIAL_CHARS[byte & 0x3f];
   return value;

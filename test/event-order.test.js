@@ -64,3 +64,46 @@ test("a peer close does not overtake a message received during another delivery"
   await closed;
   assert.deepEqual(received, ["first", "second", "last"]);
 });
+
+test("a peer close ends every channel before the connection reports a failure", async (t) => {
+  const peer = new RTCPeerConnection();
+  const remote = new RTCPeerConnection();
+  t.after(() => {
+    peer.close();
+    remote.close();
+  });
+  peer.onicecandidate = ({ candidate }) => candidate && remote.addIceCandidate(candidate);
+  remote.onicecandidate = ({ candidate }) => candidate && peer.addIceCandidate(candidate);
+  const channels = ["one", "two"].map((label) => peer.createDataChannel(label));
+  const opened = Promise.all(channels.map((channel) => once(channel, "open")));
+  await peer.setLocalDescription();
+  await remote.setRemoteDescription(peer.localDescription);
+  await remote.setLocalDescription();
+  await peer.setRemoteDescription(remote.localDescription);
+  await opened;
+
+  const events = [];
+  for (const channel of channels) {
+    channel.onerror = ({ error }) => events.push(`${channel.label} ${error.errorDetail}`);
+    channel.onclose = () => events.push(`${channel.label} close`);
+  }
+  const failed = new Promise((resolve) => {
+    peer.onconnectionstatechange = () => {
+      if (peer.connectionState !== "failed") return;
+      events.push("failed");
+      resolve();
+    };
+  });
+  peer.onicecandidate = null; // A closed peer rejects candidates.
+  remote.close();
+  await failed;
+  assert.equal(events.pop(), "failed");
+  assert.deepEqual(events.sort(), [
+    "one close",
+    "one sctp-failure",
+    "two close",
+    "two sctp-failure",
+  ]);
+  assert.equal(peer.iceConnectionState, "disconnected");
+  assert.equal(peer.sctp.transport.state, "closed");
+});

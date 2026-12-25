@@ -32,6 +32,7 @@ struct IceUdpMuxBinding : public std::enable_shared_from_this<IceUdpMuxBinding> 
 		try {
 			binding->iceUdpMuxListener =
 			    std::make_unique<rtc::IceUdpMuxListener>(binding->port, binding->address);
+			binding->port = binding->iceUdpMuxListener->port();
 			binding->AttachCallback();
 		} catch (...) {
 			binding->Close();
@@ -132,7 +133,7 @@ private:
 	// Unhandled STUN requests that can wait for the JavaScript thread.
 	static constexpr uint32_t kMaxPendingDispatches = 256;
 
-	const uint16_t port;
+	uint16_t port; // the port in use once the listener is open
 	const std::optional<std::string> address;
 	bool active = true;
 	bool tsfnReleased = false;

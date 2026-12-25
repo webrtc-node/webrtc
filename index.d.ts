@@ -32,8 +32,12 @@ export interface EventInit {
   cancelable?: boolean;
 }
 
-export class Event {
-  constructor(type: string, init?: EventInit);
+// The classes behind these three types are not exported at runtime. Create
+// events with the global Event and MessageEvent.
+export type { Event, EventTarget, MessageEvent };
+
+declare class Event {
+  protected constructor();
   readonly type: string;
   readonly bubbles: boolean;
   readonly cancelable: boolean;
@@ -51,8 +55,7 @@ export interface MessageEventInit<T = unknown> extends EventInit {
   ports?: unknown[];
 }
 
-export class MessageEvent<T = unknown> extends Event {
-  constructor(type: string, init?: MessageEventInit<T>);
+declare class MessageEvent<T = unknown> extends Event {
   readonly data: T;
   readonly origin: string;
   readonly lastEventId: string;
@@ -74,7 +77,7 @@ export interface AddEventListenerOptions extends EventListenerOptions {
   once?: boolean;
 }
 
-export class EventTarget<Events extends Record<keyof Events, Event> = Record<string, Event>> {
+declare class EventTarget<Events extends Record<keyof Events, Event> = Record<string, Event>> {
   addEventListener<K extends keyof Events & string>(
     type: K,
     callback: EventListener<Events[K]> | null,
@@ -95,7 +98,8 @@ export class EventTarget<Events extends Record<keyof Events, Event> = Record<str
     callback: EventListener | null,
     options?: EventListenerOptions | boolean,
   ): void;
-  dispatchEvent(event: Event): boolean;
+  // Accepts the events of this package and of the global Event class.
+  dispatchEvent(event: Pick<Event, "type" | "defaultPrevented">): boolean;
 }
 
 export interface RTCConfiguration {
@@ -138,6 +142,9 @@ export interface RTCSessionDescriptionInit {
 }
 
 export type RTCLocalSessionDescriptionInit = Partial<RTCSessionDescriptionInit>;
+
+export type RTCSessionDescriptionCallback = (description: RTCSessionDescriptionInit) => void;
+export type RTCPeerConnectionErrorCallback = (error: DOMException) => void;
 
 export interface RTCOfferOptions {
   iceRestart?: boolean;
@@ -206,6 +213,7 @@ export interface RTCDtlsFingerprint {
 }
 
 export class RTCCertificate {
+  private constructor();
   readonly expires: number;
   getFingerprints(): RTCDtlsFingerprint[];
 }
@@ -347,6 +355,97 @@ export class RTCSctpTransport extends EventTarget<RTCSctpTransportEventMap> {
   onstatechange: ((event: Event) => void) | null;
 }
 
+export interface RTCStats {
+  readonly id: string;
+  readonly timestamp: number;
+}
+
+export interface RTCPeerConnectionStats extends RTCStats {
+  readonly type: "peer-connection";
+  readonly dataChannelsOpened: number;
+  readonly dataChannelsClosed: number;
+}
+
+export interface RTCTransportStats extends RTCStats {
+  readonly type: "transport";
+  readonly dtlsState: RTCDtlsTransportState;
+  readonly iceState: RTCIceTransportState;
+  readonly iceRole: RTCIceRole;
+  readonly iceLocalUsernameFragment?: string;
+  readonly selectedCandidatePairId?: string;
+  readonly localCertificateId?: string;
+}
+
+export interface RTCIceCandidatePairStats extends RTCStats {
+  readonly type: "candidate-pair";
+  readonly transportId: string;
+  readonly localCandidateId: string;
+  readonly remoteCandidateId: string;
+  readonly state: "succeeded" | "failed";
+  readonly nominated?: boolean;
+}
+
+export interface RTCIceCandidateStats extends RTCStats {
+  readonly type: "local-candidate" | "remote-candidate";
+  readonly transportId: string;
+  readonly address?: string;
+  readonly port?: number;
+  readonly protocol?: RTCIceProtocol;
+  readonly candidateType?: RTCIceCandidateType;
+  readonly priority?: number;
+  readonly foundation?: string;
+  readonly relatedAddress?: string;
+  readonly relatedPort?: number;
+  readonly usernameFragment?: string;
+  readonly tcpType?: RTCIceTcpCandidateType;
+}
+
+export interface RTCDataChannelStats extends RTCStats {
+  readonly type: "data-channel";
+  readonly label: string;
+  readonly protocol: string;
+  readonly dataChannelIdentifier?: number;
+  readonly state: RTCDataChannelState;
+  readonly messagesSent: number;
+  readonly bytesSent: number;
+  readonly messagesReceived: number;
+  readonly bytesReceived: number;
+}
+
+export interface RTCCertificateStats extends RTCStats {
+  readonly type: "certificate";
+  readonly fingerprint: string;
+  readonly fingerprintAlgorithm: string;
+  readonly base64Certificate: string;
+}
+
+export type RTCStatsReportEntry =
+  | RTCPeerConnectionStats
+  | RTCTransportStats
+  | RTCIceCandidatePairStats
+  | RTCIceCandidateStats
+  | RTCDataChannelStats
+  | RTCCertificateStats;
+
+export class RTCStatsReport implements ReadonlyMap<string, RTCStatsReportEntry> {
+  private constructor();
+  readonly size: number;
+  get(id: string): RTCStatsReportEntry | undefined;
+  has(id: string): boolean;
+  keys(): IterableIterator<string>;
+  values(): IterableIterator<RTCStatsReportEntry>;
+  entries(): IterableIterator<[string, RTCStatsReportEntry]>;
+  [Symbol.iterator](): IterableIterator<[string, RTCStatsReportEntry]>;
+  forEach(
+    callback: (
+      stats: RTCStatsReportEntry,
+      id: string,
+      report: ReadonlyMap<string, RTCStatsReportEntry>,
+    ) => void,
+    thisArg?: unknown,
+  ): void;
+}
+
 export interface RTCPeerConnectionEventMap {
   connectionstatechange: Event;
   datachannel: RTCDataChannelEvent;
@@ -382,13 +481,43 @@ export class RTCPeerConnection extends EventTarget<RTCPeerConnectionEventMap> {
   onsignalingstatechange: ((event: Event) => void) | null;
   onnegotiationneeded: ((event: Event) => void) | null;
   createDataChannel(label: string, init?: RTCDataChannelInit | null): RTCDataChannel;
+  /** @deprecated Use the promise form. */
+  createOffer(
+    successCallback: RTCSessionDescriptionCallback,
+    failureCallback: RTCPeerConnectionErrorCallback,
+    options?: RTCOfferOptions,
+  ): Promise<void>;
   createOffer(options?: RTCOfferOptions): Promise<RTCSessionDescriptionInit>;
+  /** @deprecated Use the promise form. */
+  createAnswer(
+    successCallback: RTCSessionDescriptionCallback,
+    failureCallback: RTCPeerConnectionErrorCallback,
+  ): Promise<void>;
   createAnswer(): Promise<RTCSessionDescriptionInit>;
+  /** @deprecated Use the promise form. */
+  setLocalDescription(
+    description: RTCLocalSessionDescriptionInit | null | undefined,
+    successCallback: () => void,
+    failureCallback: RTCPeerConnectionErrorCallback,
+  ): Promise<void>;
   setLocalDescription(description?: RTCLocalSessionDescriptionInit | null): Promise<void>;
+  /** @deprecated Use the promise form. */
+  setRemoteDescription(
+    description: RTCSessionDescriptionInit,
+    successCallback: () => void,
+    failureCallback: RTCPeerConnectionErrorCallback,
+  ): Promise<void>;
   setRemoteDescription(description: RTCSessionDescriptionInit): Promise<void>;
+  /** @deprecated Use the promise form. */
+  addIceCandidate(
+    candidate: RTCIceCandidateInit | RTCIceCandidate | null | undefined,
+    successCallback: () => void,
+    failureCallback: RTCPeerConnectionErrorCallback,
+  ): Promise<void>;
   addIceCandidate(candidate?: RTCIceCandidateInit | RTCIceCandidate | null): Promise<void>;
   getConfiguration(): RTCConfiguration;
   setConfiguration(configuration?: RTCConfigurationInput): void;
+  getStats(selector?: null): Promise<RTCStatsReport>;
   restartIce(): void;
   close(): void;
 }
@@ -411,6 +540,8 @@ export namespace nonstandard {
 
   interface PeerConnectionConfiguration {
     enableIceUdpMux?: boolean;
+    /** Port of the listener to use with `enableIceUdpMux`. Defaults to the oldest open listener. */
+    iceUdpMuxPort?: number;
     disableFingerprintVerification?: boolean;
     maxMessageSize?: number;
   }
@@ -444,5 +575,4 @@ export namespace nonstandard {
   ) => void;
   const getRemoteFingerprint: (peerConnection: RTCPeerConnection) => CertificateFingerprint | null;
   const importCertificate: (material: ImportedCertificate) => RTCCertificate;
-  const native: unknown;
 }

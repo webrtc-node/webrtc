@@ -1,9 +1,10 @@
+import * as webrtc from "..";
 import {
-  Event,
-  EventTarget,
-  MessageEvent,
+  type Event,
+  type EventTarget,
+  type MessageEvent,
   nonstandard,
-  type RTCCertificate,
+  RTCCertificate,
   RTCDataChannel,
   type RTCDataChannelEvent,
   type RTCDtlsTransport,
@@ -22,8 +23,8 @@ import {
   type RTCSignalingState,
 } from "..";
 
-const target = new EventTarget();
-const event = new Event("custom", { cancelable: true });
+const target: EventTarget = new RTCPeerConnection();
+const event = new globalThis.Event("custom", { cancelable: true });
 
 target.addEventListener(
   "custom",
@@ -46,8 +47,11 @@ target.removeEventListener("custom", capturingListener, true);
 
 const dispatched: boolean = target.dispatchEvent(event);
 
-const message = new MessageEvent<string>("message", { data: "hello" });
-const payload: string = message.data;
+const readPayload = (message: MessageEvent<string>): string => message.data;
+// @ts-expect-error The event classes are types only.
+void webrtc.Event;
+// @ts-expect-error The event classes are types only.
+void webrtc.EventTarget;
 
 const description = new RTCSessionDescription({ type: "offer", sdp: "v=0\r\n" });
 const candidate = new RTCIceCandidate({
@@ -66,6 +70,8 @@ const certificatePromise: Promise<RTCCertificate> = RTCPeerConnection.generateCe
 });
 // @ts-expect-error string-form certificate algorithms are not supported.
 RTCPeerConnection.generateCertificate("ECDSA");
+// @ts-expect-error Certificates come from generateCertificate().
+new RTCCertificate();
 const pc = new RTCPeerConnection();
 pc.setLocalDescription({});
 pc.setLocalDescription({ sdp: description.sdp });
@@ -78,6 +84,17 @@ const iterableConfiguration = {
   iceServers: new Set([{ urls: new Set(["stun:example.org"]) }]),
   certificates: new Set<RTCCertificate>(),
 };
+const legacyOffer: Promise<void> = pc.createOffer(
+  (description) => description.sdp,
+  (error) => error.name,
+  { iceRestart: true },
+);
+const legacyCandidate: Promise<void> = pc.addIceCandidate(
+  null,
+  () => {},
+  (error) => error.name,
+);
+void [legacyOffer, legacyCandidate];
 const iterablePeer = new RTCPeerConnection(iterableConfiguration);
 iterablePeer.setConfiguration(iterableConfiguration);
 const returnedServers: import("..").RTCIceServer[] | undefined =
@@ -109,6 +126,13 @@ pc.setRemoteDescription(signaled);
 void domChannel;
 void domCandidate;
 void domDescription;
+pc.getStats().then((report) => {
+  const domReport: globalThis.RTCStatsReport = report;
+  void domReport;
+  for (const stats of report.values()) {
+    if (stats.type === "data-channel") stats.bytesSent.toFixed();
+  }
+});
 const peerState: RTCPeerConnectionState = pc.connectionState;
 const signalingState: RTCSignalingState = pc.signalingState;
 const candidateProtocol: RTCIceProtocol | null = candidate.protocol;
@@ -187,6 +211,7 @@ udpMux.onUnhandledStunRequest((request) => {
 });
 nonstandard.configurePeerConnection(pc, {
   enableIceUdpMux: true,
+  iceUdpMuxPort: 9090,
   disableFingerprintVerification: false,
   maxMessageSize: 262144,
 });
@@ -201,10 +226,11 @@ const importedCertificate: RTCCertificate = nonstandard.importCertificate({
   privateKeyPem: "private-key",
   expires: Date.now() + 60000,
 });
-const nativeSurface: unknown = nonstandard.native;
+// @ts-expect-error The native binding is private.
+void nonstandard.native;
 
 void dispatched;
-void payload;
+void readPayload;
 void description;
 void candidate;
 void candidateComponent;
@@ -222,7 +248,6 @@ void udpMuxPort;
 void udpMuxAddress;
 void remoteFingerprint;
 void importedCertificate;
-void nativeSurface;
 udpMux.close();
 udpMux.stop();
 pc.close();

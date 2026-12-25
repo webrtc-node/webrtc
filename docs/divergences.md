@@ -29,6 +29,17 @@ Impact: WPT cases that mutate local SDP between `createOffer()` and
 `setLocalDescription()` are expected to fail until the binding grows a validated
 SDP-munging strategy or native support.
 
+## Legacy callback methods
+
+`createOffer()`, `createAnswer()`, `setLocalDescription()`,
+`setRemoteDescription()` and `addIceCandidate()` also accept the success and
+failure callbacks of the WebRTC legacy interface extensions. Prefer the promise
+forms.
+
+Impact: `setLocalDescription()`, `setRemoteDescription()` and
+`addIceCandidate()` need both callbacks. With only one, they ignore it and return
+the promise. Browsers reject such a call with a `TypeError`.
+
 ## Provisional answers
 
 A `pranswer` changes the signaling state and descriptions but does not start the
@@ -46,7 +57,7 @@ edge case remains outside the selected expected-pass set.
 ## Media APIs
 
 This package intentionally excludes media tracks, transceivers, RTP
-senders/receivers, stats, DTMF, capture devices, and `ontrack`. libdatachannel
+senders/receivers, media stats, DTMF, capture devices, and `ontrack`. libdatachannel
 has RTP/SRTP track primitives, but they do not map directly to the exposed
 `RTCPeerConnection` plus `RTCDataChannel` scope.
 
@@ -57,9 +68,21 @@ section, the answer accepts that section as `inactive` instead, because browsers
 with a `max-bundle` policy drop the whole bundle when it is rejected. No media
 is received or sent, and later offers keep all negotiated sections in order.
 
-`getStats()` does not exist, including for data channels and ICE candidate
-pairs. Use `getSelectedCandidatePair()` and `bufferedAmount` for basic
-monitoring.
+`getStats()` reports `peer-connection`, `transport`, `candidate-pair`,
+`local-candidate`, `remote-candidate`, `data-channel` and `certificate` entries.
+Its limits are:
+
+- A member is absent when its value is not known. Round-trip times, packet
+  counts and transport byte counts are never reported. Each data channel counts
+  its own messages and bytes.
+- Only the selected candidate pair is listed, and `nominated` is present only
+  once ICE is `completed`.
+- The remote certificate is not listed. A peer-reflexive remote candidate has no
+  address unless the remote side also signaled that address.
+- A closed channel no longer has an entry. It still counts in
+  `dataChannelsOpened` and `dataChannelsClosed`.
+- A selector other than `null` is rejected with a `TypeError`, because there are
+  no media tracks to select.
 
 Impact: media-oriented WPT files are marked not applicable in
 `wpt-manifest.json`.
@@ -136,7 +159,8 @@ strategy.
 `sctp.transport`. The facade is created only when SDP contains an
 `m=application` data section. It tracks `connecting`, `connected`, and `closed`
 from peer/data-channel state, exposes same-process remote certificates through
-`getRemoteCertificates()` after connection, and exposes negotiated
+`getRemoteCertificates()` after connection (an empty array when the remote peer
+is in another process), and exposes negotiated
 `maxMessageSize` and post-connect `maxChannels` where the current native
 binding can support them.
 As in browsers, these transport facade objects are exposed from
@@ -189,9 +213,9 @@ RFC 7675 sends each consent check once. An unanswered check is repeated every
 second here, so that one lost packet is not reported as a lost peer. The
 repeats only go to a peer that has stopped answering.
 libdatachannel stops its transport at remote closure, so the facade reports
-the terminal states immediately instead of reproducing those timers. State
-change events fire only when the reported value changes, and `close()` fires no
-state change events.
+the terminal states as soon as the channels have closed, instead of reproducing
+those timers. State change events fire only when the reported value changes, and
+`close()` fires no state change events.
 
 ## Data channel closing
 
@@ -245,6 +269,11 @@ identity, and removal during dispatch. Targets have no DOM tree, so capture does
 not introduce propagation. `on*` handlers run after registered listeners;
 handler registration order, `stopPropagation()`, passive listeners, and abort
 signals are not implemented.
+
+`dispatchEvent()` accepts events created with the global `Event` and
+`MessageEvent` classes. The events that this package fires are its own classes,
+so `event instanceof Event` is false for them. `Event`, `EventTarget` and
+`MessageEvent` are exported as TypeScript types only.
 
 Listener exceptions do not interrupt other listeners, message batches, or peer
 shutdown. They are reported on Node's next-tick queue as uncaught exceptions,
@@ -320,32 +349,28 @@ expected-pass WPT set until native ICE-server error events are available.
 
 ## ICE restart
 
-The default libdatachannel/libjuice path only accepts custom local ICE
-credentials before candidate gathering starts. After gathering has started, the
-facade treats `restartIce()` as a W3C-shaped renegotiation request and preserves
-existing data channels through the offer/answer exchange. It keeps the existing
-ICE ufrag/password because advertising credentials that the native transport did
-not adopt would disconnect browser peers.
+`restartIce()` and `createOffer({ iceRestart: true })` start a new ICE
+generation with new credentials, candidates and the current configuration. The
+connected generation carries data until the new one connects, so channels stay
+open, and a connection can move after either peer changes network. A restart
+from the remote peer is answered the same way. If the new generation cannot
+connect, the previous one stays in use.
 
-Rolling back a local restart offer preserves the established ICE candidates
-and peer association. Rolling back the initial offer clears the pending
-transport state.
+Impact:
 
-Impact: the selected suite covers data-channel liveness with
-`RTCDataChannel-iceRestart.html`, closed-state no-op behavior from
-`RTCPeerConnection-restartIce.https.html`, and data-channel explicit rollback
-gathering timing from
-`RTCPeerConnection-explicit-rollback-iceGatheringState.html`. When native
-gathering is already complete, the JS facade replays browser-shaped
-`gathering`/`complete` events for the restart offer so WPT-visible task timing
-matches the WebRTC API, but this does not imply fresh native ICE credentials.
-Chrome E2E verifies that this fallback remains connected. A restart that the
-remote peer starts is answered the same way: signaling completes, and the
-existing ICE generation stays in use on both sides. An ICE restart therefore
-cannot recover a connection after either peer changes network. Create a new
-`RTCPeerConnection` in that case. WPT cases that
-assert fresh local ICE credentials, media behavior, or detailed restart
-signaling remain outside the current expected-pass set.
+- The restart has to begin before `iceConnectionState` becomes `"failed"`.
+  libdatachannel closes its transports at that point, about 30 seconds after the
+  last response from the peer. Restart on `"disconnected"`, or create a new
+  `RTCPeerConnection`. Browsers can restart after `"failed"`.
+- `iceConnectionState` keeps its value during a restart instead of returning to
+  `"checking"`.
+- Peers with `enableIceUdpMux` cannot run two generations on their port. They
+  complete the signaling, but keep the credentials and the path in use. A
+  restart cannot recover their connection.
+- Before the first answer, `createOffer({ iceRestart: true })` returns an offer
+  with the same credentials and candidates. Browsers create new ones.
+
+WPT cases that need media remain outside the current expected-pass set.
 
 ## SCTP stream limit
 

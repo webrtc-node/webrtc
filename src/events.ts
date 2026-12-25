@@ -83,27 +83,47 @@ export class SimpleMessageEvent extends SimpleEvent {
   }
 }
 
+const eventHandlerAttributes = new Map<string, PropertyDescriptor>();
+
+// V8 stores an object as a slow hash table when its accessors differ from those of
+// other instances, or replace a data property. Share them, and never declare
+// the handler as a class field.
+function eventHandlerAttribute(key: string): PropertyDescriptor {
+  let attribute = eventHandlerAttributes.get(key);
+  if (!attribute) {
+    attribute = {
+      enumerable: true,
+      configurable: true,
+      get(this: SimpleEventTarget) {
+        return this._eventHandlers?.[key];
+      },
+      set(this: SimpleEventTarget, handler: unknown) {
+        if (!this._eventHandlers) return;
+        // Web IDL event handlers turn anything that is not an object into null.
+        this._eventHandlers[key] =
+          typeof handler === "function" || typeof handler === "object" ? handler : null;
+        this._refreshEventInterest?.();
+      },
+    };
+    eventHandlerAttributes.set(key, attribute);
+  }
+  return attribute;
+}
+
 export class SimpleEventTarget {
   _refreshEventInterest?: () => void;
 
-  // Keep the existing enumerable handler attributes. Custom accessors such as
-  // onmessage notify the same hook from their own setters.
+  _eventHandlers?: Record<string, unknown>;
+
+  // Keep the enumerable handler attributes. Custom accessors such as onmessage are
+  // not listed here and notify the same hook from their own setters.
   _watchEventHandlers(types: string[], update: () => void) {
     this._refreshEventInterest = update;
+    this._eventHandlers = {};
     for (const type of types) {
       const key = `on${type}`;
-      if (!Object.hasOwn(this, key)) continue;
-      let value: unknown = null;
-      Object.defineProperty(this, key, {
-        enumerable: true,
-        configurable: true,
-        get: () => value,
-        set: (handler) => {
-          // Web IDL event handlers turn anything that is not an object into null.
-          value = typeof handler === "function" || typeof handler === "object" ? handler : null;
-          update();
-        },
-      });
+      this._eventHandlers[key] = null;
+      Object.defineProperty(this, key, eventHandlerAttribute(key));
     }
   }
 
@@ -207,16 +227,36 @@ export function beginEventDispatch(target: object, event: DispatchableEvent): vo
   if (ownEvent ? event[kDispatching] : dispatchingEvents.has(event)) {
     throw makeDOMException("Event is already being dispatched", "InvalidStateError");
   }
-  event.target = target;
-  event.currentTarget = target;
-  if (ownEvent) event[kDispatching] = true;
-  else dispatchingEvents.add(event);
+  if (ownEvent) {
+    event.target = target as SimpleEventTarget;
+    event.currentTarget = target as SimpleEventTarget;
+    event[kDispatching] = true;
+    return;
+  }
+  setEventAttribute(event, "target", target);
+  setEventAttribute(event, "currentTarget", target);
+  dispatchingEvents.add(event);
 }
 
 export function endEventDispatch(event: DispatchableEvent): void {
-  event.currentTarget = null;
-  if (event instanceof SimpleEvent) event[kDispatching] = false;
-  else dispatchingEvents.delete(event);
+  if (event instanceof SimpleEvent) {
+    event.currentTarget = null;
+    event[kDispatching] = false;
+    return;
+  }
+  setEventAttribute(event, "currentTarget", null);
+  dispatchingEvents.delete(event);
+}
+
+// Node's Event declares its targets as accessors without setters. An own
+// property replaces them, since only Node's EventTarget can set them.
+function setEventAttribute(
+  event: DispatchableEvent,
+  name: "target" | "currentTarget",
+  value: object | null,
+): void {
+  if (Reflect.set(event, name, value)) return;
+  Object.defineProperty(event, name, { value, configurable: true, writable: true });
 }
 
 export function dispatchDirectEvent(

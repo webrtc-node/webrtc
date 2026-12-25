@@ -2,6 +2,7 @@ import { markPairedDeliveryReceived } from "../compatibility/local-peers";
 import { MESSAGE_CONSUMER_GATE_TIMEOUT_MS } from "../constants";
 import type { MessagePayload, RTCDataChannel } from "../data-channel";
 import { dispatchDirectEvent, makeDataMessageEvent } from "../events";
+import { byteLength } from "../webidl";
 
 export function queueMessageEvent(channel: RTCDataChannel, event: MessagePayload): void {
   if (channel._peerFailureClosePending) return;
@@ -77,6 +78,9 @@ export function flushQueuedMessageEvents(channel: RTCDataChannel) {
 
   channel._queuedMessageEventIndex++;
   channel._pc._receiveWindow.release(channel, event);
+  channel._messagesReceived++;
+  channel._bytesReceived +=
+    typeof event.data === "string" ? byteLength(event.data) : event.data.byteLength;
   const messageEvent = makeDataMessageEvent(convertMessage(channel, event));
   if (channel._onmessage && channel._messageEventListenerCount === 0) {
     dispatchDirectEvent(channel, messageEvent, channel._onmessage);
@@ -113,12 +117,12 @@ export function dispatchNativeMessageBatch(
 export function gateMessageEventsAfterAnnouncement(channel: RTCDataChannel) {
   if (channel._messageEventGateActive) return;
   channel._messageEventGateActive = true;
-  setTimeout(() => {
-    setTimeout(() => {
+  setImmediate(() => {
+    setImmediate(() => {
       channel._messageEventGateActive = false;
       channel._scheduleMessageEventFlush();
-    }, 0);
-  }, 0);
+    });
+  });
 }
 
 export function gateMessageEventsUntilConsumer(channel: RTCDataChannel) {

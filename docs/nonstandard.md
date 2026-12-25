@@ -2,16 +2,9 @@
 
 The `nonstandard` namespace exposes a small, typed set of libdatachannel
 capabilities for advanced integrations. These APIs are
-implementation-specific, may change between minor releases, and are not part of
-this package's W3C compatibility claims.
-
-## Raw native binding
-
-`nonstandard.native` is an implementation detail exposed for diagnostics.
-Its declaration is `unknown`. Its handle methods, callbacks and object layouts
-can change as the binding evolves. Use the typed helpers below for application
-code. Direct handle operations can bypass the facade's lifetime and ordering
-rules.
+implementation-specific and are not part of this package's W3C compatibility
+claims. [Versioning and compatibility](compatibility.md) says when they can
+change.
 
 ## Native worker pool limit
 
@@ -38,6 +31,8 @@ listener.onUnhandledStunRequest(({ ufrag, localUfrag, host, port }) => {
 listener.close(); // stop() is an equivalent, idempotent alias
 ```
 
+With port 0, the listener opens a free port, and `port()` returns it.
+
 Callbacks are delivered on the Node event loop. Closing or garbage-collecting
 the listener unregisters the native callback, and queued callbacks are
 discarded after close.
@@ -62,6 +57,10 @@ When `enableIceUdpMux` is true and an `IceUdpMuxListener` is active, the native
 peer connection is constrained to the listener's UDP port so libdatachannel
 joins the same mux socket. Without an active listener, libdatachannel chooses a
 port from its default ICE range.
+
+With several listeners, the oldest open one is used. Set `iceUdpMuxPort` to the
+`port()` of another listener to use that one. A server needs this for peers that
+reach any listener but the oldest.
 
 `disableFingerprintVerification` defaults to `false`. Set it to `true` only for
 a protocol that authenticates the remote certificate fingerprint through a

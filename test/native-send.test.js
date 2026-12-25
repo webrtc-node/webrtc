@@ -670,25 +670,28 @@ test("Worker native drain tracks repeated bursts", async (t) => {
   assert.equal(received.bytes, bytes);
 });
 
-test("bufferedamountlow follows native drain instead of the fallback polling interval", async (t) => {
+test("bufferedamountlow follows native drain instead of the fallback polling interval", {
+  timeout: 30_000,
+}, async (t) => {
   const remote = await connectRemotePeer();
   t.after(() => remote.close());
   const { channel } = remote;
+  // Without the fallback poll, only the native drain notice can release the bytes.
+  // Elapsed time can't tell the two apart when the machine is busy.
+  const schedule = channel._scheduleBufferedAmountDecrease;
+  channel._scheduleBufferedAmountDecrease = function (waitForNativeDrain) {
+    if (!waitForNativeDrain) schedule.call(this);
+  };
   const payload = new Uint8Array(16384);
-  const waits = [];
-  for (let index = 0; index < 25; index++) {
-    const start = performance.now();
+  const count = 25;
+  for (let index = 0; index < count; index++) {
     const low = nextEvent(channel, "bufferedamountlow");
     channel.send(payload);
     assert.equal(channel.bufferedAmount, payload.byteLength);
     await low;
-    waits.push(performance.now() - start);
+    assert.equal(channel.bufferedAmount, 0);
   }
-  await remote.request("received", { count: waits.length });
-  waits.sort((left, right) => left - right);
-  const median = waits[Math.floor(waits.length / 2)];
-  // The fallback poll is 10 ms (about 15.6 ms with Windows timers).
-  assert.ok(median < 8, `median stop-and-wait drain took ${median.toFixed(2)} ms`);
+  await remote.request("received", { count });
 });
 
 test("remote peer closure reports failed instead of the local-only closed state", async (t) => {

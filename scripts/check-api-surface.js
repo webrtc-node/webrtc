@@ -87,13 +87,13 @@ async function main() {
     const candidatePair = iceTransport.getSelectedCandidatePair();
     if (!candidatePair) throw new Error("Connected ICE transport has no selected pair");
     checkClasses(surface.classes, api, {
-      Event: new api.Event("surface-check"),
-      MessageEvent: new api.MessageEvent("message", { data: "surface-check" }),
-      EventTarget: new api.EventTarget(),
       RTCSessionDescription: peerConnection.localDescription,
       RTCIceCandidate: candidatePair.local,
       RTCIceCandidatePair: candidatePair,
-      RTCCertificate: new api.RTCCertificate(),
+      RTCCertificate: await api.RTCPeerConnection.generateCertificate({
+        name: "ECDSA",
+        namedCurve: "P-256",
+      }),
       RTCDataChannel: channel,
       RTCDataChannelEvent: new api.RTCDataChannelEvent("datachannel", { channel }),
       RTCPeerConnectionIceEvent: new api.RTCPeerConnectionIceEvent("icecandidate"),
@@ -103,6 +103,7 @@ async function main() {
       RTCDtlsTransport: dtlsTransport,
       RTCIceTransport: iceTransport,
       RTCSctpTransport: sctpTransport,
+      RTCStatsReport: await peerConnection.getStats(),
       RTCPeerConnection: peerConnection,
     });
   } finally {
