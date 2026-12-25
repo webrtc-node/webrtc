@@ -4,9 +4,7 @@ const assert = require("node:assert/strict");
 const { once } = require("node:events");
 const test = require("node:test");
 const { RTCPeerConnection } = require("..");
-const { createTurnServer } = require("./fixtures/turn-server");
-
-const account = { username: "user", credential: "secret" };
+const { account, createTurnServer } = require("./fixtures/turn-server");
 
 function createPeer(t, url, credentials = account) {
   const peer = new RTCPeerConnection({
@@ -26,7 +24,7 @@ async function describe(peer) {
 test("peers that only use relays exchange data through a TURN server", {
   timeout: 60000,
 }, async (t) => {
-  const { url, stats } = await createTurnServer(t, account);
+  const { url, stats } = await createTurnServer(t);
   const caller = createPeer(t, url);
   const callee = createPeer(t, url);
   const channel = caller.createDataChannel("relay");
@@ -56,7 +54,7 @@ test("peers that only use relays exchange data through a TURN server", {
 test("a TURN server that rejects the password yields no candidates", {
   timeout: 60000,
 }, async (t) => {
-  const { url, stats } = await createTurnServer(t, account);
+  const { url, stats } = await createTurnServer(t);
   const peer = createPeer(t, url, { ...account, credential: "wrong" });
   peer.createDataChannel("rejected");
   const { sdp } = await describe(peer);

@@ -2,7 +2,7 @@
 
 // A TURN server for tests: UDP over IPv4 with long-term credentials (RFC 8656),
 // limited to the requests an ICE agent makes.
-const { createHash, createHmac, randomBytes } = require("node:crypto");
+const { createHmac, randomBytes } = require("node:crypto");
 const dgram = require("node:dgram");
 const { once } = require("node:events");
 
@@ -23,6 +23,9 @@ const ATTRIBUTE = {
 };
 const CLASS = { request: 0, indication: 0x10, success: 0x100, error: 0x110 };
 const REALM = "test.invalid";
+const account = { username: "user", credential: "secret" };
+// The long-term key of this account: MD5 of "user:test.invalid:secret".
+const KEY = Buffer.from("4a57b33e0e0509e39a353cf576103e8c", "hex");
 
 function parse(packet) {
   if (packet.length < 20 || packet.readUInt32BE(4) !== MAGIC_COOKIE) return null;
@@ -98,8 +101,7 @@ function errorCode(code) {
   return attribute(ATTRIBUTE.errorCode, Buffer.from([0, 0, Math.floor(code / 100), code % 100]));
 }
 
-async function createTurnServer(t, { username, credential }) {
-  const key = createHash("md5").update(`${username}:${REALM}:${credential}`).digest();
+async function createTurnServer(t) {
   const nonce = Buffer.from(randomBytes(8).toString("hex"));
   const allocations = new Map();
   const stats = { allocations: 0, rejected: 0, relayed: 0 };
@@ -109,8 +111,8 @@ async function createTurnServer(t, { username, credential }) {
   function authenticated(message, packet) {
     const value = message.get(ATTRIBUTE.messageIntegrity);
     return (
-      message.get(ATTRIBUTE.username)?.toString() === username &&
-      value?.equals(integrity(packet, message.offsetOf(ATTRIBUTE.messageIntegrity), key))
+      message.get(ATTRIBUTE.username)?.toString() === account.username &&
+      value?.equals(integrity(packet, message.offsetOf(ATTRIBUTE.messageIntegrity), KEY))
     );
   }
 
@@ -197,17 +199,17 @@ async function createTurnServer(t, { username, credential }) {
           attribute(ATTRIBUTE.xorMappedAddress, encodeAddress(client)),
           lifetime,
         ],
-        key,
+        KEY,
       );
       return;
     }
     const allocation = allocations.get(id);
     if (!allocation) {
-      reply(CLASS.error, [errorCode(437)], key);
+      reply(CLASS.error, [errorCode(437)], KEY);
       return;
     }
     if (message.method === METHOD.refresh) {
-      reply(CLASS.success, [lifetime], key);
+      reply(CLASS.success, [lifetime], KEY);
       return;
     }
     const peer = decodeAddress(message.get(ATTRIBUTE.xorPeerAddress));
@@ -216,7 +218,7 @@ async function createTurnServer(t, { username, credential }) {
       const number = message.get(ATTRIBUTE.channelNumber).readUInt16BE(0);
       allocation.channels.set(`${peer.address}:${peer.port}`, number);
     }
-    reply(CLASS.success, [], key);
+    reply(CLASS.success, [], KEY);
   }
 
   server.on("message", handle);
@@ -230,4 +232,4 @@ async function createTurnServer(t, { username, credential }) {
   return { stats, url: `turn:127.0.0.1:${server.address().port}?transport=udp` };
 }
 
-module.exports = { createTurnServer };
+module.exports = { account, createTurnServer };
