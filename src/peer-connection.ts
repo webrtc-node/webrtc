@@ -1424,7 +1424,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
   }
 
   _scheduleDeferredIceEventFlush() {
-    if (this._iceEventFlushScheduled || this._deferredIceEvents.length === 0) return;
+    if (this._iceEventFlushScheduled) return;
+    // An ICE restart can drop the events that the callbacks still wait for.
+    if (!this._deferredIceEvents.length && !this._iceEventIdleCallbacks.length) return;
     this._iceEventFlushScheduled = true;
     setImmediate(() => {
       this._iceEventFlushScheduled = false;
