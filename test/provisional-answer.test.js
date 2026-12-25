@@ -126,3 +126,16 @@ test("the final answer comes from the same peer", { timeout: 30000 }, async (t) 
   assert.equal(offerer.signalingState, "stable");
   await exchange(channel, remote);
 });
+
+test("a local offer waits for the final answer", { timeout: 30000 }, async (t) => {
+  const { offerer, answerer, channel, remote } = await connectProvisionally(t);
+  const invalidState = { name: "InvalidStateError" };
+  await assert.rejects(offerer.setLocalDescription(), invalidState);
+  await assert.rejects(offerer.setLocalDescription({ type: "offer" }), invalidState);
+  assert.equal(offerer.signalingState, "have-remote-pranswer");
+  await answerer.setLocalDescription();
+  await offerer.setRemoteDescription(answerer.localDescription);
+  await offerer.setLocalDescription();
+  assert.equal(offerer.signalingState, "have-local-offer");
+  await exchange(channel, remote);
+});

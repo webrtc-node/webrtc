@@ -717,13 +717,15 @@ export class RTCPeerConnection extends SimpleEventTarget {
     try {
       await nextTask();
       if (this._closed) return new Promise<never>(() => {});
-      if (normalized?.type === "offer") {
+      if (type === "offer") {
         if (this._signalingState !== "stable" && this._signalingState !== "have-local-offer") {
           throw makeDOMException(
             "Cannot set a local offer in current signaling state",
             "InvalidStateError",
           );
         }
+      }
+      if (normalized?.type === "offer") {
         if (normalized.sdp === "") {
           normalized = null;
         } else if (normalized.sdp !== this._lastCreatedOffer?.sdp) {
