@@ -231,12 +231,15 @@ private:
 					// A false result means SCTP buffered the accepted message; never resend it.
 					dataChannel->send(std::move(pending.data));
 				} catch (const std::exception &error) {
-					NativeEvent event;
-					event.target = "datachannel";
-					event.type = "error";
-					event.channelId = id;
-					event.error = error.what();
-					Emit(std::move(event));
+					// A message that loses the race against a close is not a channel error.
+					if (!dataChannel->isClosed()) {
+						NativeEvent event;
+						event.target = "datachannel";
+						event.type = "error";
+						event.channelId = id;
+						event.error = error.what();
+						Emit(std::move(event));
+					}
 				}
 			}
 			// Decrease after the SCTP handoff so bufferedAmount never reports a false zero.
