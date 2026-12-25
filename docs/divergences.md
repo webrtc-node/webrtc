@@ -267,15 +267,19 @@ including the cases that close or send from inside the `datachannel` handler.
 
 ## Event dispatch and listener errors
 
-The facade's `EventTarget` supports function/object listeners, `once`, capture
-identity, and removal during dispatch. Targets have no DOM tree, so capture does
-not introduce propagation. `on*` handlers run after registered listeners;
-handler registration order, `stopPropagation()`, passive listeners, and abort
-signals are not implemented.
+The facade's `EventTarget` supports function/object listeners, `once`, `signal`,
+capture identity, `stopImmediatePropagation()`, and removal during dispatch. An
+`on*` handler runs in the order in which it was set among the listeners. Targets
+have no DOM tree, so capture and `stopPropagation()` have no effect. Passive
+listeners are not implemented, and events have no `timeStamp`, `eventPhase` or
+`isTrusted`.
 
 `dispatchEvent()` accepts events created with the global `Event` and
-`MessageEvent` classes. The events that this package fires are its own classes,
-so `event instanceof Event` is false for them. `Event`, `EventTarget` and
+`MessageEvent` classes, but `stopImmediatePropagation()` has no effect on these.
+The events that this package fires are its own classes. `instanceof` accepts them
+as `Event`, but not as `MessageEvent`. The peer connection, its channels and its
+transports are `EventTarget` instances, and `RTCError` is a `DOMException`. The
+methods of the global classes can't be applied to them. `Event`, `EventTarget` and
 `MessageEvent` are exported as TypeScript types only.
 
 Listener exceptions do not interrupt other listeners, message batches, or peer

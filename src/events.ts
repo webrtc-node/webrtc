@@ -1,6 +1,6 @@
 import type { RTCDataChannel } from "./data-channel";
 import type { RTCError } from "./errors";
-import { makeDOMException } from "./errors";
+import { extendGlobalInterface, makeDOMException } from "./errors";
 import { RTCIceCandidate } from "./sdp";
 import { enforceRange } from "./webidl";
 
@@ -13,6 +13,7 @@ interface ListenerEntry {
   once: boolean;
   capture: boolean;
   removed: boolean;
+  order: number;
 }
 
 // Any object with a string type can be dispatched, not only SimpleEvent.
@@ -41,7 +42,8 @@ export class SimpleEvent {
   defaultPrevented: boolean;
   target: SimpleEventTarget | null;
   currentTarget: SimpleEventTarget | null;
-  [kDispatching]: boolean;
+  // "skip" is an event that was stopped before its dispatch.
+  [kDispatching]: boolean | "stopped" | "skip";
 
   constructor(type: unknown, init: SimpleEventInit = {}) {
     this.type = String(type);
@@ -55,6 +57,17 @@ export class SimpleEvent {
 
   preventDefault(): void {
     if (this.cancelable) this.defaultPrevented = true;
+  }
+
+  // Targets have no parents to propagate to.
+  stopPropagation(): void {}
+
+  stopImmediatePropagation(): void {
+    this[kDispatching] = this.currentTarget ? "stopped" : "skip";
+  }
+
+  composedPath(): SimpleEventTarget[] {
+    return this.currentTarget ? [this.currentTarget] : [];
   }
 }
 
@@ -83,48 +96,50 @@ export class SimpleMessageEvent extends SimpleEvent {
   }
 }
 
-const eventHandlerAttributes = new Map<string, PropertyDescriptor>();
-
-// V8 stores an object as a slow hash table when its accessors differ from those of
-// other instances, or replace a data property. Share them, and never declare
-// the handler as a class field.
-function eventHandlerAttribute(key: string): PropertyDescriptor {
-  let attribute = eventHandlerAttributes.get(key);
-  if (!attribute) {
-    attribute = {
+// Declares on* attributes on the interface, as Web IDL does. Instances then need no
+// accessors of their own, which would make V8 store them as slow hash tables.
+export function defineEventHandlers(
+  type: { prototype: SimpleEventTarget },
+  events: readonly string[],
+): void {
+  for (const event of events) {
+    const key = `on${event}`;
+    Object.defineProperty(type.prototype, key, {
       enumerable: true,
       configurable: true,
       get(this: SimpleEventTarget) {
-        return this._eventHandlers?.[key];
+        return this._eventHandlers?.[key] ?? null;
       },
-      set(this: SimpleEventTarget, handler: unknown) {
+      set(this: SimpleEventTarget, value: unknown) {
         if (!this._eventHandlers) return;
         // Web IDL event handlers turn anything that is not an object into null.
-        this._eventHandlers[key] =
-          typeof handler === "function" || typeof handler === "object" ? handler : null;
+        const handler = typeof value === "function" || typeof value === "object" ? value : null;
+        this._orderEventHandler(key, this._eventHandlers[key], handler);
+        this._eventHandlers[key] = handler;
         this._refreshEventInterest?.();
       },
-    };
-    eventHandlerAttributes.set(key, attribute);
+    });
   }
-  return attribute;
 }
+
+let listenerCount = 0;
 
 export class SimpleEventTarget {
   _refreshEventInterest?: () => void;
 
   _eventHandlers?: Record<string, unknown>;
 
-  // Keep the enumerable handler attributes. Custom accessors such as onmessage are
-  // not listed here and notify the same hook from their own setters.
-  _watchEventHandlers(types: string[], update: () => void) {
+  #handlerOrder: Record<string, number> | null = null;
+
+  // Handlers with their own accessors, such as onmessage, call the same hook.
+  _watchEventHandlers(update: () => void) {
     this._refreshEventInterest = update;
     this._eventHandlers = {};
-    for (const type of types) {
-      const key = `on${type}`;
-      this._eventHandlers[key] = null;
-      Object.defineProperty(this, key, eventHandlerAttribute(key));
-    }
+  }
+
+  // A handler keeps its place among the listeners until it is set to null.
+  _orderEventHandler(key: string, previous: unknown, handler: unknown): void {
+    if (handler && !previous) (this.#handlerOrder ??= {})[key] = ++listenerCount;
   }
 
   // Optional hooks that subclasses implement to track listener interest.
@@ -142,6 +157,8 @@ export class SimpleEventTarget {
       kHandlers.set(this, map);
     }
     const key = String(type);
+    const signal = listenerSignal(options);
+    if (signal?.aborted) return;
     let listeners = map.get(key);
     if (!listeners) {
       listeners = [];
@@ -156,8 +173,17 @@ export class SimpleEventTarget {
     if (
       !listeners.some((listener) => listener.callback === callback && listener.capture === capture)
     ) {
-      listeners.push({ callback: callback as EventListenerValue, once, capture, removed: false });
+      listeners.push({
+        callback: callback as EventListenerValue,
+        once,
+        capture,
+        removed: false,
+        order: ++listenerCount,
+      });
       added = true;
+      signal?.addEventListener("abort", () => this.removeEventListener(key, callback, capture), {
+        once: true,
+      });
     }
     if (added && typeof this._eventListenerAdded === "function") this._eventListenerAdded(key);
     if (added) this._refreshEventInterest?.();
@@ -187,19 +213,27 @@ export class SimpleEventTarget {
     beginEventDispatch(this, dispatched);
     try {
       const registeredListeners = kHandlers.get(this)?.get(dispatched.type);
-      const listeners = registeredListeners?.length ? Array.from(registeredListeners) : null;
-      const handler = (this as unknown as Record<string, unknown>)[`on${dispatched.type}`];
-      if (listeners) {
-        for (const listener of listeners) {
-          if (listener.removed) continue;
-          if (listener.once)
-            this.removeEventListener(dispatched.type, listener.callback, listener.capture);
-          callListener(listener.callback, this, dispatched);
+      const listeners = registeredListeners?.length ? Array.from(registeredListeners) : [];
+      const key = `on${dispatched.type}`;
+      const handlers = this as unknown as Record<string, unknown>;
+      // A handler set during the dispatch replaces an earlier one, but isn't added.
+      let handlerOrder = handlers[key] ? (this.#handlerOrder?.[key] ?? Infinity) : null;
+      const callHandler = () => {
+        handlerOrder = null;
+        const handler = handlers[key];
+        if (typeof handler === "function") {
+          callListener(handler as EventListenerValue, this, dispatched);
         }
+      };
+      for (const listener of listeners) {
+        if (handlerOrder !== null && handlerOrder < listener.order) callHandler();
+        if (isStopped(dispatched)) break;
+        if (listener.removed) continue;
+        if (listener.once)
+          this.removeEventListener(dispatched.type, listener.callback, listener.capture);
+        callListener(listener.callback, this, dispatched);
       }
-      if (typeof handler === "function") {
-        callListener(handler as EventListenerValue, this, dispatched);
-      }
+      if (handlerOrder !== null && !isStopped(dispatched)) callHandler();
       return !dispatched.defaultPrevented;
     } finally {
       endEventDispatch(dispatched);
@@ -215,6 +249,19 @@ export class SimpleEventTarget {
   }
 }
 
+function listenerSignal(options: unknown): AbortSignal | undefined {
+  if (typeof options !== "object" || options === null) return undefined;
+  const { signal } = options as { signal?: unknown };
+  if (signal !== undefined && !(signal instanceof AbortSignal)) {
+    throw new TypeError("signal must be an AbortSignal");
+  }
+  return signal;
+}
+
+function isStopped(event: DispatchableEvent): boolean {
+  return event instanceof SimpleEvent && event[kDispatching] === "stopped";
+}
+
 export function listenerCapture(options: unknown): boolean {
   return typeof options === "object" && options !== null
     ? Boolean((options as { capture?: unknown }).capture)
@@ -224,13 +271,14 @@ export function listenerCapture(options: unknown): boolean {
 // Facade events carry their dispatch flag; other event objects use the WeakSet.
 export function beginEventDispatch(target: object, event: DispatchableEvent): void {
   const ownEvent = event instanceof SimpleEvent;
-  if (ownEvent ? event[kDispatching] : dispatchingEvents.has(event)) {
+  const state = ownEvent ? event[kDispatching] : dispatchingEvents.has(event);
+  if (state === true || state === "stopped") {
     throw makeDOMException("Event is already being dispatched", "InvalidStateError");
   }
   if (ownEvent) {
     event.target = target as SimpleEventTarget;
     event.currentTarget = target as SimpleEventTarget;
-    event[kDispatching] = true;
+    event[kDispatching] = state === "skip" ? "stopped" : true;
     return;
   }
   setEventAttribute(event, "target", target);
@@ -383,3 +431,6 @@ export class RTCErrorEvent extends SimpleEvent {
     this.error = init.error;
   }
 }
+
+extendGlobalInterface(SimpleEvent, globalThis.Event);
+extendGlobalInterface(SimpleEventTarget, globalThis.EventTarget);

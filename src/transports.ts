@@ -4,7 +4,7 @@ import {
   MAX_REMOTE_ICE_CANDIDATES,
 } from "./constants";
 import { kInternalConstruct } from "./errors";
-import { makeEvent, SimpleEventTarget } from "./events";
+import { defineEventHandlers, makeEvent, SimpleEventTarget } from "./events";
 import type { NativeCandidatePair, NativeDtlsParameters } from "./native/binding";
 import type { RTCPeerConnection } from "./peer-connection";
 import {
@@ -24,12 +24,16 @@ import type {
 
 export type EventHandler = ((event: unknown) => unknown) | null;
 
+const iceTransportEvents = ["statechange", "gatheringstatechange", "selectedcandidatepairchange"];
+const dtlsTransportEvents = ["statechange", "error"];
+const sctpTransportEvents = ["statechange"];
+
 function watchTransportEvents(
   target: RTCIceTransport | RTCDtlsTransport | RTCSctpTransport,
   types: string[],
 ) {
   const peer = target._pc;
-  target._watchEventHandlers(types, () => {
+  target._watchEventHandlers(() => {
     const sctp = peer._sctpTransport;
     const attached =
       target === sctp || target === sctp?.transport || target === sctp?.transport.iceTransport;
@@ -58,11 +62,7 @@ export class RTCIceTransport extends SimpleEventTarget {
     if (token !== kInternalConstruct) throw new TypeError("Illegal constructor");
     super();
     this._pc = peerConnection;
-    watchTransportEvents(this, [
-      "statechange",
-      "gatheringstatechange",
-      "selectedcandidatepairchange",
-    ]);
+    watchTransportEvents(this, iceTransportEvents);
   }
 
   get role(): RTCIceRole {
@@ -204,7 +204,7 @@ export class RTCDtlsTransport extends SimpleEventTarget {
     super();
     this._pc = peerConnection;
     this.iceTransport = new RTCIceTransport(kInternalConstruct, peerConnection);
-    watchTransportEvents(this, ["statechange", "error"]);
+    watchTransportEvents(this, dtlsTransportEvents);
   }
 
   get state(): RTCDtlsTransportState {
@@ -252,7 +252,7 @@ export class RTCSctpTransport extends SimpleEventTarget {
     this._state = "connecting";
     this._maxMessageSize = INITIAL_SCTP_MAX_MESSAGE_SIZE;
     this._maxChannels = null;
-    watchTransportEvents(this, ["statechange"]);
+    watchTransportEvents(this, sctpTransportEvents);
   }
 
   get transport(): RTCDtlsTransport {
@@ -291,3 +291,7 @@ export class RTCSctpTransport extends SimpleEventTarget {
     this._maxChannels = maxChannels;
   }
 }
+
+defineEventHandlers(RTCIceTransport, iceTransportEvents);
+defineEventHandlers(RTCDtlsTransport, dtlsTransportEvents);
+defineEventHandlers(RTCSctpTransport, sctpTransportEvents);

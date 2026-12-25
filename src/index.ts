@@ -57,6 +57,11 @@ for (const [name, type] of Object.entries({
     value: name,
     configurable: true,
   });
+  // Web IDL members are enumerable, unlike those of a class.
+  for (const [key, member] of Object.entries(Object.getOwnPropertyDescriptors(type.prototype))) {
+    if (key === "constructor" || key.startsWith("_")) continue;
+    Object.defineProperty(type.prototype, key, { ...member, enumerable: true });
+  }
 }
 
 // Nonstandard libdatachannel extensions; see docs/nonstandard.md.

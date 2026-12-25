@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 const test = require("node:test");
+const { inspect } = require("node:util");
 const v8 = require("node:v8");
 const vm = require("node:vm");
 const webrtc = require("..");
@@ -282,4 +283,107 @@ test("event handler attributes belong to one object and keep it in fast mode", (
     assert.equal(hasFastProperties(first), true);
     assert.equal(hasFastProperties(second), true);
   }
+});
+
+// Chrome and Firefox give the same results for the next two tests.
+test("event handler attributes keep their place among the listeners", (t) => {
+  const peer = new webrtc.RTCPeerConnection();
+  t.after(() => peer.close());
+  const channel = peer.createDataChannel("order");
+  const calls = [];
+  const record = (name) => () => calls.push(name);
+  const dispatch = (type) => {
+    channel.dispatchEvent(new Event(type));
+    return calls.splice(0).join(" ");
+  };
+  for (const type of ["close", "message"]) {
+    channel[`on${type}`] = record("first");
+    channel.addEventListener(type, record("listener"));
+    assert.equal(dispatch(type), "first listener");
+    channel[`on${type}`] = record("replaced");
+    assert.equal(dispatch(type), "replaced listener");
+    channel[`on${type}`] = null;
+    channel[`on${type}`] = record("again");
+    assert.equal(dispatch(type), "listener again");
+  }
+
+  channel.addEventListener("open", () => {
+    channel.onopen = record("new");
+  });
+  assert.equal(dispatch("open"), "");
+  assert.equal(dispatch("open"), "new");
+  channel.addEventListener("closing", () => {
+    channel.onclosing = null;
+  });
+  channel.onclosing = record("removed");
+  assert.equal(dispatch("closing"), "");
+});
+
+test("stopImmediatePropagation() skips the remaining listeners", (t) => {
+  const peer = new webrtc.RTCPeerConnection();
+  t.after(() => peer.close());
+  const calls = [];
+  const stop = (event) => {
+    event.stopPropagation();
+    calls.push(event.composedPath()[0] === peer);
+    event.stopImmediatePropagation();
+  };
+  peer.addEventListener("icecandidate", stop);
+  peer.addEventListener("icecandidate", () => calls.push("listener"));
+  peer.onicecandidate = () => calls.push("handler");
+  const event = new webrtc.RTCPeerConnectionIceEvent("icecandidate");
+  peer.dispatchEvent(event);
+  assert.deepEqual(calls.splice(0), [true]);
+  assert.deepEqual(event.composedPath(), []);
+
+  peer.removeEventListener("icecandidate", stop);
+  peer.dispatchEvent(event);
+  assert.deepEqual(calls.splice(0), ["listener", "handler"]);
+  event.stopImmediatePropagation();
+  peer.dispatchEvent(event);
+  assert.deepEqual(calls.splice(0), []);
+  peer.dispatchEvent(event);
+  assert.deepEqual(calls.splice(0), ["listener", "handler"]);
+});
+
+test("an abort signal removes event listeners", () => {
+  const target = new EventTarget();
+  const controller = new AbortController();
+  const { signal } = controller;
+  const calls = [];
+  target.addEventListener("event", () => controller.abort());
+  target.addEventListener("event", () => calls.push("aborted"), { signal });
+  target.addEventListener("event", () => calls.push("kept"));
+  target.dispatchEvent(new Event("event"));
+  target.addEventListener("event", () => calls.push("late"), { signal });
+  target.dispatchEvent(new Event("event"));
+  assert.deepEqual(calls, ["kept", "kept"]);
+  for (const value of [null, {}]) {
+    assert.throws(() => target.addEventListener("event", () => {}, { signal: value }), TypeError);
+  }
+});
+
+test("interfaces extend the global ones", (t) => {
+  const peer = new webrtc.RTCPeerConnection();
+  t.after(() => peer.close());
+  const channel = peer.createDataChannel("interfaces");
+  const { transport } = peer.sctp ?? {};
+  for (const target of [peer, channel, transport]) {
+    if (target) assert.ok(target instanceof globalThis.EventTarget);
+  }
+  const error = new webrtc.RTCError({ errorDetail: "data-channel-failure" }, "message");
+  assert.ok(error instanceof DOMException && error instanceof Error);
+  assert.equal(String(error), "OperationError: message");
+  const event = new webrtc.RTCErrorEvent("error", { error });
+  assert.ok(event instanceof Event);
+  // Members that only the global class has don't throw.
+  for (const key in Event.prototype) event[key];
+  assert.match(inspect(event), /RTCErrorEvent \{[\s\S]*data-channel-failure/);
+  assert.match(inspect(channel), /RTCDataChannel \{/);
+
+  assert.ok("onopen" in webrtc.RTCDataChannel.prototype);
+  assert.ok("ondatachannel" in webrtc.RTCPeerConnection.prototype);
+  const members = [];
+  for (const key in webrtc.RTCDataChannel.prototype) members.push(key);
+  for (const key of ["label", "send", "onbufferedamountlow"]) assert.ok(members.includes(key), key);
 });

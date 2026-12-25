@@ -50,6 +50,7 @@ import {
 import { kInternalConstruct, makeDOMException, mapNativeError } from "./errors";
 import type { RTCDataChannelEvent as DataChannelEventType } from "./events";
 import {
+  defineEventHandlers,
   makeEvent,
   RTCDataChannelEvent,
   RTCPeerConnectionIceErrorEvent,
@@ -161,8 +162,6 @@ const peerEvents = [
   "negotiationneeded",
   "signalingstatechange",
 ];
-// ondatachannel has its own accessor.
-const peerHandlerAttributes = peerEvents.filter((type) => type !== "datachannel");
 
 // The native dispatcher roots this callback until shutdown. Keep its closure
 // separate from the peer constructor and retain only targets with live work.
@@ -381,7 +380,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._lastDispatchedSignalingState = "stable";
     this._native = null;
     this._nativeCertificates = null;
-    this._watchEventHandlers(peerHandlerAttributes, () => {
+    this._watchEventHandlers(() => {
       this._nativeEvents.retain(
         this,
         !this._closed &&
@@ -521,8 +520,10 @@ export class RTCPeerConnection extends SimpleEventTarget {
   }
 
   set ondatachannel(callback: unknown) {
-    this._ondatachannel =
+    const handler =
       typeof callback === "function" ? (callback as (event: unknown) => unknown) : null;
+    this._orderEventHandler("ondatachannel", this._ondatachannel, handler);
+    this._ondatachannel = handler;
     this._refreshEventInterest?.();
     this._scheduleDataChannelFlush();
   }
@@ -2665,3 +2666,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
     });
   }
 }
+
+// ondatachannel has its own accessor.
+defineEventHandlers(
+  RTCPeerConnection,
+  peerEvents.filter((type) => type !== "datachannel"),
+);

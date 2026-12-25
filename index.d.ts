@@ -45,6 +45,9 @@ declare class Event {
   readonly target: EventTarget | null;
   readonly currentTarget: EventTarget | null;
   preventDefault(): void;
+  stopPropagation(): void;
+  stopImmediatePropagation(): void;
+  composedPath(): EventTarget[];
 }
 
 export interface MessageEventInit<T = unknown> extends EventInit {
@@ -75,6 +78,7 @@ export interface EventListenerOptions {
 
 export interface AddEventListenerOptions extends EventListenerOptions {
   once?: boolean;
+  signal?: AbortSignal;
 }
 
 declare class EventTarget<Events extends Record<keyof Events, Event> = Record<string, Event>> {
