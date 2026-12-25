@@ -18,7 +18,7 @@ async function declaredSurface(root = path.resolve(__dirname, "..")) {
   }
   try {
     snapshot = compiler.createSnapshot({ openProjects: [config] });
-    const { program, checker } = snapshot.getProject(config);
+    const { program, checker } = snapshot.getConfiguredProject(config);
     const file = program.getSourceFile(path.join(root, "index.d.ts"));
     if (!file || program.getSyntacticDiagnostics(file.fileName).length)
       throw new Error("Cannot read public TypeScript declarations");
