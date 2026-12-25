@@ -303,6 +303,10 @@ export function markJsOnlyIceRestart<T>(description: T): T {
   return description;
 }
 
+export function isAnswer(description: MaybeDescription): boolean {
+  return description?.type === "answer" || description?.type === "pranswer";
+}
+
 export function hasDifferentIceCredentials(
   left: MaybeDescription,
   right: MaybeDescription,

@@ -80,8 +80,13 @@ function assertAnswerMatchesOffer(offer: ParsedSdp, answer: ParsedSdp) {
 }
 
 function assertSameDtlsIdentity(pc: RTCPeerConnection, description: SdpDescriptionLike) {
-  const current = pc._currentRemoteDescription;
-  if (!current || pc._sctpTransport?.transport.state !== "connected") return;
+  const provisional = pc._provisionalAnswerApplied && description.type !== "offer";
+  const current = provisional ? pc._pendingRemoteDescription : pc._currentRemoteDescription;
+  if (!current) return;
+  // Chrome moves to another peer here; Firefox rejects the answer too.
+  if (provisional && hasDifferentIceCredentials(description, current))
+    throw invalid("The answer changes the ICE credentials of the provisional answer");
+  if (!provisional && pc._sctpTransport?.transport.state !== "connected") return;
   if (pc._nonstandardConfiguration.disableFingerprintVerification) return;
   const [before, after] = [current, description].map((value) => {
     const parsed = parseSdpMediaSections(value.sdp);

@@ -89,6 +89,7 @@ import {
   hasDataMediaSection,
   hasDifferentIceCredentials,
   hasTrickleIceOption,
+  isAnswer,
   isDataTransportCandidate,
   limitIceCandidateLinesInDescription,
   markJsOnlyIceRestart,
@@ -223,6 +224,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _canTrickleIceCandidates: boolean | null;
   _localDescription: SessionDescriptionType | null;
   _remoteDescription: SessionDescriptionType | null;
+  // Native already uses the pending provisional answer.
+  _provisionalAnswerApplied: boolean;
   _currentLocalDescription: SessionDescriptionType | null;
   _currentRemoteDescription: SessionDescriptionType | null;
   _pendingLocalDescription: SessionDescriptionType | null;
@@ -310,6 +313,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._closed = false;
     this._localDescription = null;
     this._remoteDescription = null;
+    this._provisionalAnswerApplied = false;
     this._currentLocalDescription = null;
     this._pendingLocalDescription = null;
     this._currentRemoteDescription = null;
@@ -659,6 +663,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
     try {
       await nextTask();
       if (this._closed) return new Promise<never>(() => {});
+      if (this._provisionalAnswerApplied && this._pendingLocalDescription) {
+        const { sdp } = this._pendingLocalDescription;
+        this._lastCreatedAnswer = new RTCSessionDescription({ type: "answer", sdp });
+        return this._lastCreatedAnswer.toJSON();
+      }
       if (this._jsOnlyIceRestartRemoteOffer) {
         const answer = markJsOnlyIceRestart(this._createNativeAnswer());
         this._lastCreatedAnswer = answer;
@@ -784,8 +793,12 @@ export class RTCPeerConnection extends SimpleEventTarget {
             "InvalidModificationError",
           );
         }
-        setPendingLocalDescription(this, normalized);
-        registerLocalDescriptionForPairing(this);
+        if (this._startsTransport(normalized)) {
+          this._applyProvisionalLocalAnswer(normalized);
+        } else if (!this._provisionalAnswerApplied) {
+          setPendingLocalDescription(this, normalized);
+          registerLocalDescriptionForPairing(this);
+        }
         this._signalingState = "have-local-pranswer";
         this._refreshIceRole();
         this._updateSctpTransport();
@@ -811,6 +824,10 @@ export class RTCPeerConnection extends SimpleEventTarget {
             "InvalidModificationError",
           );
         }
+      }
+      if (type === "answer" && this._provisionalAnswerApplied) {
+        await this._confirmProvisionalLocalAnswer(normalized);
+        return;
       }
       if (normalized && !hasDataMediaSection(normalized)) {
         await this._applyNoMediaLocalDescription(normalized);
@@ -971,6 +988,13 @@ export class RTCPeerConnection extends SimpleEventTarget {
         "InvalidStateError",
       );
     }
+    // As in browsers, a provisional answer cannot be rolled back, also not implicitly.
+    if (normalized.type === "offer" && /pranswer$/.test(this._signalingState)) {
+      throw makeDOMException(
+        "Cannot set a remote offer in current signaling state",
+        "InvalidStateError",
+      );
+    }
     if (normalized.type === "rollback" && this._signalingState !== "have-remote-offer") {
       throw makeDOMException(
         "Cannot roll back a remote description in current signaling state",
@@ -991,32 +1015,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
           "InvalidStateError",
         );
       }
-      if (normalized.type === "pranswer") {
-        if (
-          this._signalingState !== "have-local-offer" &&
-          this._signalingState !== "have-remote-pranswer"
-        ) {
-          throw makeDOMException(
-            "Cannot set a remote pranswer in current signaling state",
-            "InvalidStateError",
-          );
-        }
-        const previousState = this._signalingState;
-        setPendingRemoteDescription(this, normalized);
-        pairWithRemoteDescription(this, this._remoteDescription);
-        this._canTrickleIceCandidates = hasTrickleIceOption(normalized);
-        this._signalingState = "have-remote-pranswer";
-        this._refreshIceRole();
-        this._updateSctpTransport();
-        if (previousState !== this._signalingState) this._dispatchSignalingStateChange();
-        await nextTask();
-        return;
-      }
-      if (
-        normalized.type === "offer" &&
-        (this._signalingState === "have-local-offer" ||
-          this._signalingState === "have-remote-pranswer")
-      ) {
+      if (normalized.type === "offer" && this._signalingState === "have-local-offer") {
         await implicitRollbackLocalDescription(this);
         if (this._closed) return new Promise<never>(() => {});
       }
@@ -1064,6 +1063,29 @@ export class RTCPeerConnection extends SimpleEventTarget {
         await nextTask();
         if (this._suppressNextNativeSignalingState === "stable")
           this._suppressNextNativeSignalingState = null;
+        return;
+      }
+      if (
+        normalized.type !== "offer" &&
+        (this._provisionalAnswerApplied ||
+          (normalized.type === "pranswer" && !this._startsTransport(normalized)))
+      ) {
+        const previousState = this._signalingState;
+        if (this._provisionalAnswerApplied) addRenegotiatedRemoteCandidates(this, normalized);
+        setPendingRemoteDescription(this, normalized);
+        pairWithRemoteDescription(this, this._remoteDescription);
+        if (normalized.type === "answer") {
+          commitLocalDescription(this);
+          commitRemoteDescription(this);
+          this._provisionalAnswerApplied = false;
+        }
+        this._canTrickleIceCandidates = hasTrickleIceOption(normalized);
+        this._syncSignalingStateFromDescriptions();
+        this._refreshIceRole();
+        assignDataChannelIdsFromDtlsRole(this);
+        this._updateSctpTransport();
+        if (previousState !== this._signalingState) this._dispatchSignalingStateChange();
+        await nextTask();
         return;
       }
       if (
@@ -1223,6 +1245,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
         commitLocalDescription(this);
         commitRemoteDescription(this, this._remoteDescription);
         this._syncSignalingStateFromDescriptions();
+      } else {
+        setPendingRemoteDescription(this, this._remoteDescription);
+        this._provisionalAnswerApplied = true;
+        this._syncSignalingStateFromDescriptions();
+        this._updateSctpTransport();
       }
       this._refreshIceRole();
       assignDataChannelIdsFromDtlsRole(this);
@@ -1291,11 +1318,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
 
   _refreshIceRole() {
     if (this._iceRole !== "unknown" && this._iceConnectionState !== "new") return;
-    if (this._localDescription?.type === "offer" && this._remoteDescription?.type === "answer") {
+    if (this._localDescription?.type === "offer" && isAnswer(this._remoteDescription)) {
       this._iceRole = "controlling";
       return;
     }
-    if (this._remoteDescription?.type === "offer" && this._localDescription?.type === "answer") {
+    if (this._remoteDescription?.type === "offer" && isAnswer(this._localDescription)) {
       this._iceRole = "controlled";
       return;
     }
@@ -1325,8 +1352,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
     } else if (
       (this._connectionState === "new" || this._connectionState === "connecting") &&
       this._sctpTransport?.state === "connecting" &&
-      hasDataMediaSection(this._currentLocalDescription) &&
-      hasDataMediaSection(this._currentRemoteDescription)
+      (this._provisionalAnswerApplied ||
+        (hasDataMediaSection(this._currentLocalDescription) &&
+          hasDataMediaSection(this._currentRemoteDescription)))
     ) {
       needed = "connecting";
     }
@@ -1823,7 +1851,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
 
   _setNativeRemoteDescription(description: SessionDescriptionType) {
     const native = this._ensureNativePeerConnection();
-    const { type, sdp } = dataOnlyDescription(description, this._nativeDataMid());
+    const { sdp } = dataOnlyDescription(description, this._nativeDataMid());
+    // Native starts the transport the same way for both kinds of answers.
+    const type = isAnswer(description) ? "answer" : description.type;
     const established =
       hasDataMediaSection(this._currentLocalDescription) &&
       hasDataMediaSection(this._currentRemoteDescription);
@@ -1869,6 +1899,53 @@ export class RTCPeerConnection extends SimpleEventTarget {
         this._dispatchIceGatheringStateChange();
       }
     }
+  }
+
+  // Whether native has to apply this answer to the pending offer. The others
+  // leave the transport as it is.
+  _startsTransport(answer: SessionDescriptionType) {
+    return (
+      !this._provisionalAnswerApplied &&
+      hasDataMediaSection(answer) &&
+      !this._jsOnlyIceRestartRemoteOffer &&
+      !this._jsOnlyIceRestartOfferPending &&
+      !this._shouldApplyDataOnlyLocalAnswer(answer) &&
+      !this._shouldApplyDataOnlyRemoteAnswer(answer)
+    );
+  }
+
+  _applyProvisionalLocalAnswer(input: SessionDescriptionType) {
+    let description = this._preparedLocalDescription;
+    if (description) {
+      this._preparedLocalDescription = null;
+      this._nonstandardPreparedLocalDescriptionType = null;
+      this._nonstandardLocalIceCredentials = null;
+    } else {
+      this._discardIceRestartBeforeConnection();
+      if (this._setNativeLocalDescription("answer", input)) this._clearIceRestartRequest();
+      description = this._alignLocalDescription(
+        new RTCSessionDescription(this._ensureNativePeerConnection().localDescription()),
+      );
+    }
+    const { sdp } = description;
+    setPendingLocalDescription(this, new RTCSessionDescription({ type: "pranswer", sdp }));
+    this._provisionalAnswerApplied = true;
+    this._syncSignalingStateFromDescriptions();
+    this._scheduleNativeCandidateGathering();
+    this._flushPendingRemoteCandidatesForNative();
+    registerAppliedLocalDescription(this, input);
+  }
+
+  // The final answer describes the transport that is already in use.
+  async _confirmProvisionalLocalAnswer(input: SessionDescriptionType | null) {
+    const sdp = this._pendingLocalDescription?.sdp;
+    commitRemoteDescription(this);
+    commitLocalDescription(this, new RTCSessionDescription({ type: "answer", sdp }));
+    this._provisionalAnswerApplied = false;
+    this._syncStatesFromNative();
+    registerAppliedLocalDescription(this, input);
+    this._dispatchSignalingStateChange();
+    await nextTask();
   }
 
   // Native ICE restarts next to the connected generation. A multiplexed UDP

@@ -3,6 +3,7 @@ import { MAX_LOCAL_DESCRIPTION_PAIRING_KEYS } from "../constants";
 import type { MessagePayload, RTCDataChannel } from "../data-channel";
 import type { RTCPeerConnection } from "../peer-connection";
 import type { RTCSessionDescription as SessionDescriptionType } from "../sdp";
+import { isAnswer } from "../sdp";
 import { byteLength } from "../webidl";
 import {
   descriptionPairingKey,
@@ -30,8 +31,7 @@ export function registerAppliedLocalDescription(
   // The caller can apply the answer before the callee does. Complete only
   // the reciprocal link for that exact answer, without applying any SDP.
   const caller = pc._pairedPeer;
-  if (!caller || caller._closed || caller._pairedPeer || pc._localDescription?.type !== "answer")
-    return;
+  if (!caller || caller._closed || caller._pairedPeer || !isAnswer(pc._localDescription)) return;
   const remoteKey = descriptionPairingKey(caller._remoteDescription);
   if (remoteKey && keys.has(remoteKey))
     pairWithRemoteDescription(caller, caller._remoteDescription);

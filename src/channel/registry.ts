@@ -1,6 +1,6 @@
 import type { RTCDataChannel } from "../data-channel";
 import type { RTCPeerConnection } from "../peer-connection";
-import { dtlsSetupFromDescription } from "../sdp";
+import { dtlsSetupFromDescription, isAnswer } from "../sdp";
 
 export function pendingChannelEvents(pc: RTCPeerConnection, bindingId: number) {
   // A retired binding has no future announcement, even if its SCTP stream
@@ -77,7 +77,7 @@ export function isDataChannelIdInUse(pc: RTCPeerConnection, id: number) {
 }
 
 function dataChannelIdParityFromDtlsRole(pc: RTCPeerConnection) {
-  if (pc._remoteDescription?.type !== "answer") return null;
+  if (!isAnswer(pc._remoteDescription)) return null;
   if (pc._localDescription?.type !== "offer") return null;
   const setup = dtlsSetupFromDescription(pc._remoteDescription);
   if (setup === "passive") return 0;

@@ -42,9 +42,9 @@ the promise. Browsers reject such a call with a `TypeError`.
 
 ## Provisional answers
 
-A `pranswer` changes the signaling state and descriptions but does not start the
-transport. The connection starts with the final answer. Browsers connect on the
-provisional one.
+A `pranswer` starts the transport, as in browsers. The final answer has to come from
+the same peer. An answer with other ICE credentials is rejected with an
+`InvalidAccessError`, as in Firefox. Chrome moves the connection to the other peer.
 
 ## Malformed offers during implicit rollback
 

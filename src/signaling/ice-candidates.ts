@@ -120,8 +120,9 @@ function nativeUsesRemoteGeneration(
 ) {
   if (
     pc._previousIceGeneration ||
-    !hasDataMediaSection(pc._currentLocalDescription) ||
-    !hasDataMediaSection(pc._currentRemoteDescription)
+    (!pc._provisionalAnswerApplied &&
+      (!hasDataMediaSection(pc._currentLocalDescription) ||
+        !hasDataMediaSection(pc._currentRemoteDescription)))
   ) {
     return false;
   }
