@@ -56,8 +56,10 @@ test("child processes do not inherit the sockets of a peer", async (t) => {
 });
 
 async function isPortFree(port) {
-  for (const type of ["udp4", "udp6"]) {
-    const socket = dgram.createSocket({ type, ipv6Only: type === "udp6" });
+  // Windows lets a socket for one IP version share the port of a socket for both.
+  const kinds = [{ type: "udp4" }, { type: "udp6", ipv6Only: true }, { type: "udp6" }];
+  for (const kind of kinds) {
+    const socket = dgram.createSocket(kind);
     try {
       socket.bind({ port, exclusive: true });
       await once(socket, "listening");
