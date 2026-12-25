@@ -61,14 +61,15 @@ export function rollbackLocalDescription(pc: RTCPeerConnection) {
   pc._localDescription = pc._currentLocalDescription;
 }
 
-// Candidates belong to an applied description. Drop those of the rolled-back
-// initial offer until the next local description replays them.
-export function rollbackCandidateGathering(pc: RTCPeerConnection) {
+// Native discarded the sockets and candidates of the rolled-back initial offer.
+// The next local description gathers with the current configuration.
+export function rollbackCandidateGathering(pc: RTCPeerConnection, nativeBacked: boolean) {
   pc._iceGatheringState = "new";
-  pc._candidateGatheringRolledBack = pc._native !== null && pc._native.iceGatheringState !== "new";
-  pc._deferredIceEvents = pc._deferredIceEvents.filter(
-    (event) => event.type !== "localcandidate" && event.type !== "icegatheringstatechange",
-  );
+  if (!nativeBacked) return;
+  pc._candidateGatheringFailed = false;
+  pc._lastCreatedOfferRolledBack = true;
+  pc._ignoreStaleIceEvents("stable");
+  pc._applyNativeIceConfiguration();
 }
 
 export function restoreLocalTransportAfterRollback(pc: RTCPeerConnection) {
@@ -127,7 +128,7 @@ export async function implicitRollbackLocalDescription(pc: RTCPeerConnection) {
   restoreLocalTransportAfterRollback(pc);
   pc._syncStatesFromNative();
   pc._signalingState = "stable";
-  if (rollingBackInitialOffer) rollbackCandidateGathering(pc);
+  if (rollingBackInitialOffer) rollbackCandidateGathering(pc, nativeBackedRollback);
   pc._refreshIceRole();
   pc._updateSctpTransport();
   if (previousGatheringState !== pc._iceGatheringState) {

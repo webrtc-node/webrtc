@@ -96,7 +96,53 @@ test("a peer that yields to a colliding offer signals its candidates again", {
   await connected(channel);
 });
 
-test("a rollback during gathering holds later candidates for the next offer", {
+test("a rolled-back initial offer can be applied again", { timeout: 15000 }, async (t) => {
+  const offerer = peer(t);
+  const answerer = peer(t);
+  const channel = offerer.createDataChannel("same offer");
+  const offer = await offerer.createOffer();
+  await offerer.setLocalDescription(offer);
+  await gathered(offerer);
+  await offerer.setLocalDescription({ type: "rollback" });
+  offerer.candidates = [];
+  await offerer.setLocalDescription(offer);
+  await gathered(offerer);
+
+  // The remote peer got the offer as it was created.
+  await answerer.setRemoteDescription(offer);
+  await answerer.setLocalDescription();
+  await gathered(answerer);
+  await offerer.setRemoteDescription(withoutCandidates(answerer.localDescription));
+  await Promise.all([trickle(offerer, answerer), trickle(answerer, offerer)]);
+  await connected(channel);
+});
+
+for (const order of ["before", "after"]) {
+  test(`a configuration set ${order} the rollback of the initial offer applies to the next one`, {
+    timeout: 15000,
+  }, async (t) => {
+    const pc = peer(t);
+    pc.createDataChannel("configuration");
+    await pc.setLocalDescription();
+    await gathered(pc);
+    assert.ok(pc.candidates.length > 0);
+    const [{ usernameFragment }] = pc.candidates;
+    pc.candidates = [];
+
+    const relayOnly = { ...pc.getConfiguration(), iceTransportPolicy: "relay" };
+    if (order === "before") pc.setConfiguration(relayOnly);
+    await pc.setLocalDescription({ type: "rollback" });
+    if (order === "after") pc.setConfiguration(relayOnly);
+    await pc.setLocalDescription();
+    await gathered(pc);
+    // There is no relay server, and host candidates are not allowed.
+    assert.deepEqual(pc.candidates, []);
+    assert.doesNotMatch(pc.localDescription.sdp, /a=candidate:/);
+    assert.ok(!pc.localDescription.sdp.includes(`a=ice-ufrag:${usernameFragment}`));
+  });
+}
+
+test("a rollback during gathering discards it, and the next offer gathers again", {
   timeout: 15000,
 }, async (t) => {
   // This server never answers, so gathering is still in progress at the rollback.
