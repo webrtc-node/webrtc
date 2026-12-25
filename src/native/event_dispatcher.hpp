@@ -105,6 +105,7 @@ struct NativeEvent {
 	std::string candidate;
 	std::string mid;
 	std::string error;
+	size_t cost = 0; // memory that an announced channel holds until it is delivered
 };
 
 // Every received message crosses threads, so keep it much smaller than NativeEvent.
@@ -169,11 +170,15 @@ struct EventDispatcher : public std::enable_shared_from_this<EventDispatcher> {
 
 		// Later messages need a new batch so they cannot arrive before this event.
 		openBatch.reset();
+		const size_t cost = queued->cost;
 		napi_status status = tsfn.NonBlockingCall(queued, DispatchDirect);
 		if (status != napi_ok) {
 			if (queued->channel)
 				pendingChannels.erase(queued->channelId);
 			delete queued;
+		} else if (cost > 0) {
+			queuedMessageCost += cost;
+			UpdateReceivePauseLocked();
 		}
 	}
 
@@ -294,6 +299,10 @@ private:
 				return;
 			if (scoped->channel)
 				scoped->dispatcher->pendingChannels.erase(scoped->channelId);
+			if (scoped->cost > 0) {
+				scoped->dispatcher->queuedMessageCost -= scoped->cost;
+				scoped->dispatcher->UpdateReceivePauseLocked();
+			}
 		}
 		// The loop still finishes this callback and the tasks it schedules. A native
 		// close can end gathering without a completion event.
@@ -328,7 +337,7 @@ private:
 	std::shared_ptr<MessageBatch> openBatch; // guarded by lifecycleMutex; accepts messages
 	std::unordered_set<uint32_t> pendingChannels;
 	std::function<void(bool)> receivePause; // guarded by lifecycleMutex, like the rest
-	size_t queuedMessageCost = 0;           // messages waiting for the JavaScript thread
+	size_t queuedMessageCost = 0; // messages and new channels waiting for the JavaScript thread
 	bool queuePaused = false;
 	bool consumerPaused = false;
 	bool receivePaused = false;

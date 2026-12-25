@@ -82,6 +82,11 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 		return options;
 	}
 
+	// Approximate. The protocol is also kept in the options.
+	size_t MemoryCost() const {
+		return CHANNEL_OVERHEAD + dataChannel->label().size() + 2 * options.protocol.size();
+	}
+
 	// Payloads wait in a per-channel backlog; the shared send worker drains busy
 	// channels in bounded turns instead of running one queued job per message.
 	template <typename Producer> bool Send(size_t size, Producer produce) {
@@ -360,6 +365,8 @@ private:
 				self->EmitMessage(std::move(data));
 		});
 	}
+
+	static constexpr size_t CHANNEL_OVERHEAD = 4096;
 
 	bool callbacksActive = true;
 	std::shared_ptr<SendQueue> sendQueue;

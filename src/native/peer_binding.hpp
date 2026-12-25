@@ -465,6 +465,7 @@ private:
 				event.target = "peerconnection";
 				event.type = "datachannel";
 				event.channelId = channel->id;
+				event.cost = channel->MemoryCost();
 				event.channel = std::move(channel);
 				self->Emit(std::move(event));
 			} else {
