@@ -201,9 +201,9 @@ RFC 7675 sends each consent check once. An unanswered check is repeated every
 second here, so that one lost packet is not reported as a lost peer. The
 repeats only go to a peer that has stopped answering.
 libdatachannel stops its transport at remote closure, so the facade reports
-the terminal states immediately instead of reproducing those timers. State
-change events fire only when the reported value changes, and `close()` fires no
-state change events.
+the terminal states as soon as the channels have closed, instead of reproducing
+those timers. State change events fire only when the reported value changes, and
+`close()` fires no state change events.
 
 ## Data channel closing
 

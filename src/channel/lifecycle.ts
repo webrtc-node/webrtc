@@ -181,6 +181,7 @@ export function handleClose(channel: RTCDataChannel, error?: RTCError) {
   if (channel._pc._channels.get(channel._native.bindingId) === channel) {
     channel._pc._channels.delete(channel._native.bindingId);
   }
+  channel._pc._releaseRemoteCloseEvents();
   if (error) channel.dispatchEvent(new RTCErrorEvent("error", { error }));
   channel.dispatchEvent(makeEvent("close"));
 }

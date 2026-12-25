@@ -197,6 +197,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _remoteIceCandidates: NormalizedCandidateInit[];
   _pairedPeer: RTCPeerConnection | null;
   _remoteTransportClosed: boolean;
+  // State changes from a remote close, held until its channels have closed.
+  _remoteCloseEvents: NativePeerEvent[] = [];
   _sctpTransport: RTCSctpTransport | null;
   _nativeCertificates: RTCCertificate[] | null;
   _channels: Map<number, RTCDataChannel>;
@@ -2165,6 +2167,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
       return;
     }
 
+    if (this._holdForRemoteClose(event)) return;
+
     switch (event.type) {
       case "datachannel": {
         const channel = RTCDataChannel._fromNative(this, event.channel, event.channelReadyState);
@@ -2382,6 +2386,35 @@ export class RTCPeerConnection extends SimpleEventTarget {
       // Transport callbacks can overtake messages still queued for JS delivery.
       channel._queueNativeCloseEvent(true);
     }
+  }
+
+  // A remote close ends the channels first, as in browsers. Applications can
+  // then tell it from a failure, which only reaches them as a state change.
+  _holdForRemoteClose(event: NativePeerEvent | DeferredIceEvent) {
+    if (event.type !== "connectionstatechange" && event.type !== "iceconnectionstatechange")
+      return false;
+    if (event.state === "closed" && !this._associationFailed) {
+      this._remoteTransportClosed = true;
+      this._closeChannelsOnPeerFailure();
+    }
+    if (!this._remoteTransportClosed) return false;
+    if (!this._remoteCloseEvents.length && !this._hasChannelsClosingRemotely()) return false;
+    this._remoteCloseEvents.push(event);
+    return true;
+  }
+
+  _hasChannelsClosingRemotely() {
+    for (const channel of this._channels.values()) {
+      if (channel._peerFailureClosePending) return true;
+    }
+    return false;
+  }
+
+  _releaseRemoteCloseEvents() {
+    if (!this._remoteCloseEvents.length || this._hasChannelsClosingRemotely()) return;
+    setImmediate(() => {
+      for (const event of this._remoteCloseEvents.splice(0)) this._handleNativeEvent(event);
+    });
   }
 
   // https://w3c.github.io/webrtc-pc/#dfn-update-the-negotiation-needed-flag
