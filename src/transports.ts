@@ -1,5 +1,9 @@
 import { certificatePemToArrayBuffer, getCertificateMaterial } from "./certificate";
-import { INITIAL_SCTP_MAX_MESSAGE_SIZE, LIBDATACHANNEL_SCTP_MAX_CHANNELS } from "./constants";
+import {
+  INITIAL_SCTP_MAX_MESSAGE_SIZE,
+  LIBDATACHANNEL_SCTP_MAX_CHANNELS,
+  MAX_REMOTE_ICE_CANDIDATES,
+} from "./constants";
 import { kInternalConstruct } from "./errors";
 import { makeEvent, SimpleEventTarget } from "./events";
 import type { NativeCandidatePair } from "./native/binding";
@@ -124,7 +128,7 @@ export class RTCIceTransport extends SimpleEventTarget {
     if (!generation || !candidate.address) return;
     let addresses = this.#signaled.get(generation);
     if (!addresses) this.#signaled.set(generation, (addresses = new Set()));
-    addresses.add(candidate.address);
+    if (addresses.size < MAX_REMOTE_ICE_CANDIDATES) addresses.add(candidate.address);
   }
 
   _retainRemoteGeneration() {

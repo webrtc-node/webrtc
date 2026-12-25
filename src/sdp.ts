@@ -1,5 +1,6 @@
 import type * as Crypto from "node:crypto";
 
+import { MAX_REMOTE_ICE_CANDIDATES } from "./constants";
 import { defineReadonly, kInternalConstruct, makeDOMException, RTCError } from "./errors";
 import type {
   RTCIceCandidateType,
@@ -659,17 +660,27 @@ export function appendRemoteCandidateToDescription<D extends MaybeDescription>(
   if (targets.length === 0) return description;
 
   const line = candidateLine === "" ? "a=end-of-candidates" : `a=${candidateLine}`;
+  let changed = false;
   for (const section of targets) {
     if (section.lines.includes(line)) continue;
+    if (candidateLine !== "" && candidateLineCount(section) >= MAX_REMOTE_ICE_CANDIDATES) continue;
+    changed = true;
     // Signaling can deliver a candidate after the marker, as in browsers.
     const marker = section.lines.indexOf("a=end-of-candidates");
     if (marker === -1) section.lines.push(line);
     else section.lines.splice(marker, 0, line);
   }
+  if (!changed) return description;
   return new RTCSessionDescription({
     type: description.type,
     sdp: serializeSdp(parsed.sessionLines, parsed.mediaSections),
   });
+}
+
+function candidateLineCount(section: SdpMediaSection): number {
+  let count = 0;
+  for (const line of section.lines) if (line.startsWith("a=candidate:")) count += 1;
+  return count;
 }
 
 export function isIceCandidateLine(line: string): boolean {
