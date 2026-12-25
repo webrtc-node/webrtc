@@ -56,3 +56,47 @@ test("channels created while the connection opens stay open and deliver", async 
     }
   }
 });
+
+// Closes channels one by one while the native threads connect the peers.
+async function closeChannelsWhileConnecting() {
+  const peers = [new RTCPeerConnection(), new RTCPeerConnection()];
+  const [offerer, answerer] = peers;
+  offerer.onicecandidate = ({ candidate }) => answerer.addIceCandidate(candidate);
+  answerer.onicecandidate = ({ candidate }) => offerer.addIceCandidate(candidate);
+  const announced = [];
+  answerer.ondatachannel = ({ channel }) => announced.push(channel);
+  try {
+    const closing = Array.from({ length: 24 }, () => offerer.createDataChannel("closing"));
+    const kept = offerer.createDataChannel("kept");
+    await offerer.setLocalDescription();
+    await answerer.setRemoteDescription(offerer.localDescription);
+    await answerer.setLocalDescription();
+    await offerer.setRemoteDescription(answerer.localDescription);
+    while (closing.length) {
+      const until = performance.now() + Math.random() * 0.4;
+      while (performance.now() < until);
+      if (offerer.connectionState !== "new") closing.pop().close();
+      await nextImmediate();
+    }
+    const deadline = Date.now() + 5000;
+    while (kept.readyState !== "open" && Date.now() < deadline) await delay(5);
+    await delay(100);
+    const left = () =>
+      announced.filter(({ label, readyState }) => label === "closing" && readyState !== "closed");
+    while (left().length && Date.now() < deadline) await delay(20);
+    return { kept: kept.readyState, left: left().length };
+  } finally {
+    for (const peer of peers) peer.close();
+  }
+}
+
+test("channels closed while SCTP connects do not stay open on the other side", async () => {
+  // The threads rarely meet, so this takes many connections at different stages.
+  let started = 0;
+  const run = async () => {
+    while (started++ < 160) {
+      assert.deepEqual(await closeChannelsWhileConnecting(), { kept: "open", left: 0 });
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, run));
+});
