@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const { setImmediate: nextImmediate } = require("node:timers/promises");
 const { RTCPeerConnection } = require("..");
 const { answerer } = require("./fixtures/transport-parity");
 
@@ -37,6 +38,32 @@ for (const phase of ["constructor", "channel", "offer", "remote offer"]) {
     assert.equal(pc._native.selectedCandidatePair(), null);
   });
 }
+
+test("relay policy applies until gathering starts for a known remote candidate", {
+  timeout: 15000,
+}, async (t) => {
+  const offerer = new RTCPeerConnection();
+  t.after(() => offerer.close());
+  offerer.createDataChannel("policy");
+  assert.ok((await gather(offerer)).includes("host"));
+
+  for (let step = 0; step < 4; step++) {
+    const pc = new RTCPeerConnection();
+    t.after(() => pc.close());
+    const types = [];
+    pc.onicecandidate = ({ candidate }) => {
+      if (candidate?.candidate) types.push(candidate.type);
+    };
+    await pc.setRemoteDescription(offerer.localDescription);
+    const applied = pc.setLocalDescription();
+    for (let i = 0; i < step; i++) await nextImmediate();
+    pc.setConfiguration({ iceTransportPolicy: "relay" });
+    await applied;
+    while (pc.iceGatheringState !== "complete") await waitFor(pc, "icegatheringstatechange");
+    // Gathering starts in the second task at the earliest.
+    if (step < 2) assert.deepEqual(types, []);
+  }
+});
 
 test("returning to all before gathering permits direct ICE", { timeout: 15000 }, async (t) => {
   const pc = new RTCPeerConnection({ iceTransportPolicy: "relay" });
