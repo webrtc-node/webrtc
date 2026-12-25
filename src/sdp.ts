@@ -336,23 +336,32 @@ export class RTCSessionDescription {
   }
 }
 
+// Applications can read these fields but not assign them.
+export function setCandidateFields(
+  candidate: RTCIceCandidate,
+  fields: Partial<Omit<RTCIceCandidate, "toJSON">>,
+) {
+  for (const [name, value] of Object.entries(fields)) defineReadonly(candidate, name, value);
+}
+
 export class RTCIceCandidate implements CandidateInitLike, ParsedCandidate {
-  candidate: string;
-  sdpMid: string | null;
-  sdpMLineIndex: number | null;
-  usernameFragment: string | null;
-  relayProtocol: string | null;
-  url: string | null;
-  foundation: string | null;
-  component: "rtp" | "rtcp" | null;
-  priority: number | null;
-  address: string | null;
-  protocol: RTCIceProtocol | null;
-  port: number | null;
-  type: RTCIceCandidateType | null;
-  tcpType: RTCIceTcpCandidateType | null;
-  relatedAddress: string | null;
-  relatedPort: number | null;
+  // Set as read-only own properties in the constructor.
+  declare readonly candidate: string;
+  declare readonly sdpMid: string | null;
+  declare readonly sdpMLineIndex: number | null;
+  declare readonly usernameFragment: string | null;
+  declare readonly relayProtocol: string | null;
+  declare readonly url: string | null;
+  declare readonly foundation: string | null;
+  declare readonly component: "rtp" | "rtcp" | null;
+  declare readonly priority: number | null;
+  declare readonly address: string | null;
+  declare readonly protocol: RTCIceProtocol | null;
+  declare readonly port: number | null;
+  declare readonly type: RTCIceCandidateType | null;
+  declare readonly tcpType: RTCIceTcpCandidateType | null;
+  declare readonly relatedAddress: string | null;
+  declare readonly relatedPort: number | null;
 
   constructor(init: unknown = {}) {
     if (init == null || typeof init !== "object")
@@ -364,24 +373,16 @@ export class RTCIceCandidate implements CandidateInitLike, ParsedCandidate {
       throw new TypeError("Either sdpMid or sdpMLineIndex must be provided");
     }
 
-    this.candidate = input.candidate === undefined ? "" : String(input.candidate);
-    this.sdpMid = sdpMid;
-    this.sdpMLineIndex = sdpMLineIndex;
-    this.usernameFragment = input.usernameFragment == null ? null : String(input.usernameFragment);
-    this.relayProtocol = input.relayProtocol == null ? null : String(input.relayProtocol);
-    this.url = input.url == null ? null : String(input.url);
-
-    const parsed = parseCandidate(this.candidate);
-    this.foundation = parsed.foundation;
-    this.component = parsed.component;
-    this.priority = parsed.priority;
-    this.address = parsed.address;
-    this.protocol = parsed.protocol;
-    this.port = parsed.port;
-    this.type = parsed.type;
-    this.tcpType = parsed.tcpType;
-    this.relatedAddress = parsed.relatedAddress;
-    this.relatedPort = parsed.relatedPort;
+    const candidate = input.candidate === undefined ? "" : String(input.candidate);
+    setCandidateFields(this, {
+      candidate,
+      sdpMid,
+      sdpMLineIndex,
+      usernameFragment: input.usernameFragment == null ? null : String(input.usernameFragment),
+      relayProtocol: input.relayProtocol == null ? null : String(input.relayProtocol),
+      url: input.url == null ? null : String(input.url),
+      ...parseCandidate(candidate),
+    });
   }
 
   toJSON(): CandidateInitLike {

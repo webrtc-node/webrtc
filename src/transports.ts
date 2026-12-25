@@ -8,7 +8,12 @@ import { kInternalConstruct } from "./errors";
 import { makeEvent, SimpleEventTarget } from "./events";
 import type { NativeCandidatePair } from "./native/binding";
 import type { RTCPeerConnection } from "./peer-connection";
-import { firstIceParameters, RTCIceCandidate, RTCIceCandidatePair } from "./sdp";
+import {
+  firstIceParameters,
+  RTCIceCandidate,
+  RTCIceCandidatePair,
+  setCandidateFields,
+} from "./sdp";
 import type {
   RTCDtlsTransportState,
   RTCIceComponent,
@@ -105,20 +110,24 @@ export class RTCIceTransport extends SimpleEventTarget {
       [local, pair.local],
       [remote, pair.remote],
     ] as const) {
-      candidate.protocol = native.protocol ?? candidate.protocol;
-      candidate.foundation = native.foundation ?? candidate.foundation;
-      if (native.component === 1 || native.component === 2)
-        candidate.component = native.component === 1 ? "rtp" : "rtcp";
-      candidate.address = native.address ?? candidate.address;
-      candidate.port = native.port ?? candidate.port;
-      candidate.priority = native.priority ?? candidate.priority;
+      setCandidateFields(candidate, {
+        protocol: native.protocol ?? candidate.protocol,
+        foundation: native.foundation ?? candidate.foundation,
+        component:
+          native.component === 1 ? "rtp" : native.component === 2 ? "rtcp" : candidate.component,
+        address: native.address ?? candidate.address,
+        port: native.port ?? candidate.port,
+        priority: native.priority ?? candidate.priority,
+      });
     }
     if (pair.remote.peerReflexive || remote.type === "prflx") {
-      remote.candidate = "";
-      remote.type = "prflx";
-      remote.relatedAddress = null;
-      if (!(remote.address && this.#signaled.get(remoteUfrag)?.has(remote.address)))
-        remote.address = null;
+      const known = remote.address && this.#signaled.get(remoteUfrag)?.has(remote.address);
+      setCandidateFields(remote, {
+        candidate: "",
+        type: "prflx",
+        relatedAddress: null,
+        address: known ? remote.address : null,
+      });
     }
     return new RTCIceCandidatePair(kInternalConstruct, local, remote);
   }
