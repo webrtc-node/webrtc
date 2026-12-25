@@ -41,7 +41,7 @@ If your message handlers are slower than the sender, the package stops reading
 from that peer once 16 MiB of messages wait, in either the native or the
 JavaScript queue. The sender then sees its `bufferedAmount` stay high. No reliable
 message is lost, and other peers are not affected. All channels of the slow peer
-wait together. Plan for about 32 MiB for each slow peer.
+wait together. Plan for about 36 MiB for each slow peer.
 
 ## Channels
 
