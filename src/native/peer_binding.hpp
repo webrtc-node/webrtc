@@ -352,6 +352,8 @@ private:
 			channel->DeactivateCallbacks();
 			if (channel->dataChannel)
 				work.dataChannels.push_back(channel->dataChannel);
+			work.notBefore =
+			    std::max(work.notBefore, channel->openedAt.load() + CHANNEL_ANNOUNCEMENT_TIME);
 		}
 		DeactivateCallbacks();
 		dispatcher->Close();

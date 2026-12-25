@@ -13,10 +13,15 @@ namespace {
 
 constexpr auto PEER_CLOSE_TIMEOUT = std::chrono::seconds(5);
 constexpr auto PEER_CLOSE_HANDOFF_GRACE = std::chrono::milliseconds(50);
+// Browsers drop the messages of a new channel when the connection ends before the page
+// knows the channel. Messages can follow right after the channel opens, so give the
+// remote peer this long.
+constexpr auto CHANNEL_ANNOUNCEMENT_TIME = std::chrono::milliseconds(50);
 
 struct PeerTeardownWork {
 	std::shared_ptr<rtc::PeerConnection> peerConnection;
 	std::vector<std::shared_ptr<rtc::DataChannel>> dataChannels;
+	std::chrono::steady_clock::time_point notBefore;
 };
 
 void CloseDataChannelForTeardown(const std::shared_ptr<rtc::DataChannel> &dataChannel) {
@@ -47,6 +52,8 @@ public:
 			const auto handoffDeadline = handoff->HandoffDeadline();
 			if (handoffDeadline && now < *handoffDeadline)
 				return handoffDeadline;
+			if (now < work.notBefore)
+				return work.notBefore;
 			Close();
 			closeDeadline = Clock::now() + PEER_CLOSE_TIMEOUT;
 		}

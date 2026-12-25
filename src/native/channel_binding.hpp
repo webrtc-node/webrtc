@@ -4,6 +4,7 @@
 #include <rtc/rtc.hpp>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -148,6 +149,8 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 		callbacksActive = false;
 	}
 
+	// When the channel opened, or the epoch of the clock before that
+	std::atomic<std::chrono::steady_clock::time_point> openedAt{};
 	const uint32_t id;
 	std::shared_ptr<rtc::DataChannel> dataChannel;
 	std::shared_ptr<EventDispatcher> dispatcher;
@@ -343,6 +346,7 @@ private:
 
 		dataChannel->onOpen([weak]() {
 			if (auto self = weak.lock()) {
+				self->openedAt.store(std::chrono::steady_clock::now());
 				NativeEvent event;
 				event.target = "datachannel";
 				event.type = "open";
