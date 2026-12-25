@@ -5,7 +5,7 @@ import {
 import { makeEvent } from "../events";
 import type { RTCPeerConnection } from "../peer-connection";
 import type { RTCSessionDescription as SessionDescriptionType } from "../sdp";
-import { hasDataMediaSection, isNoMediaSdp } from "../sdp";
+import { hasDataMediaSection } from "../sdp";
 import { nextTask } from "../timing";
 
 export function implicitLocalDescriptionType(pc: RTCPeerConnection) {
@@ -52,8 +52,23 @@ export function commitLocalDescription(
 
 export function rollbackLocalDescription(pc: RTCPeerConnection) {
   pc._jsOnlyIceRestartOfferPending = false;
+  if (pc._restartIceOffered) {
+    pc._restartIceOffered = false;
+    pc._restartIceRequested = true;
+    pc._iceRestartPending = true;
+  }
   pc._pendingLocalDescription = null;
   pc._localDescription = pc._currentLocalDescription;
+}
+
+// Candidates belong to an applied description. Drop those of the rolled-back
+// initial offer until the next local description replays them.
+export function rollbackCandidateGathering(pc: RTCPeerConnection) {
+  pc._iceGatheringState = "new";
+  pc._candidateGatheringRolledBack = pc._native !== null && pc._native.iceGatheringState !== "new";
+  pc._deferredIceEvents = pc._deferredIceEvents.filter(
+    (event) => event.type !== "localcandidate" && event.type !== "icegatheringstatechange",
+  );
 }
 
 export function restoreLocalTransportAfterRollback(pc: RTCPeerConnection) {
@@ -97,9 +112,7 @@ export async function implicitRollbackLocalDescription(pc: RTCPeerConnection) {
   const previousGatheringState = pc._iceGatheringState;
   const rollingBackInitialOffer = !pc._currentLocalDescription;
   const nativeBackedRollback =
-    !pc._jsOnlyIceRestartOfferPending &&
-    pc._localDescription &&
-    !isNoMediaSdp(pc._localDescription);
+    !pc._jsOnlyIceRestartOfferPending && hasDataMediaSection(pc._localDescription);
   if (nativeBackedRollback) {
     pc._suppressNextNativeSignalingState = "stable";
     try {
@@ -113,7 +126,7 @@ export async function implicitRollbackLocalDescription(pc: RTCPeerConnection) {
   restoreLocalTransportAfterRollback(pc);
   pc._syncStatesFromNative();
   pc._signalingState = "stable";
-  if (rollingBackInitialOffer) pc._iceGatheringState = "new";
+  if (rollingBackInitialOffer) rollbackCandidateGathering(pc);
   pc._refreshIceRole();
   pc._updateSctpTransport();
   if (rollingBackInitialOffer && previousGatheringState !== "new") {

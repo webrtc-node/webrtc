@@ -127,7 +127,8 @@ jobs:
             webrtc-node-ci-debian sh -ec '
               cp -R /source/. .
               npm ci --ignore-scripts
-              npm run build -- --CDWEBRTC_NODE_STATIC_OPENSSL=ON
+              OPENSSL_ROOT_DIR=/opt/openssl npm run build -- --CDWEBRTC_NODE_STATIC_OPENSSL=ON
+              node scripts/check-openssl-version.js build/Release/webrtc_node.node --expected 3.5.10
             '
 
   package-debian:

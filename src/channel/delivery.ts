@@ -6,11 +6,19 @@ import { dispatchDirectEvent, makeDataMessageEvent } from "../events";
 export function queueMessageEvent(channel: RTCDataChannel, event: MessagePayload): void {
   if (channel._peerFailureClosePending) return;
   channel._queuedMessageEvents.push(event);
+  channel._pc._receiveWindow.add(channel, [event]);
   channel._scheduleMessageEventFlush();
 }
 
 export function queueMessageEvents(channel: RTCDataChannel, events: MessagePayload[]): void {
   if (channel._peerFailureClosePending) return;
+  channel._pc._receiveWindow.add(channel, events);
+  queueCountedMessageEvents(channel, events);
+}
+
+// For messages that the receive window already counts. They can have been held
+// since before the peer failed, so they are still delivered.
+export function queueCountedMessageEvents(channel: RTCDataChannel, events: MessagePayload[]): void {
   for (const event of events) channel._queuedMessageEvents.push(event);
   channel._scheduleMessageEventFlush();
 }
@@ -32,6 +40,7 @@ export function flushQueuedMessageEvents(channel: RTCDataChannel) {
     }
     channel._queuedMessageEvents.length = 0;
     channel._queuedMessageEventIndex = 0;
+    channel._pc._receiveWindow.release(channel);
     return;
   }
 
@@ -67,6 +76,7 @@ export function flushQueuedMessageEvents(channel: RTCDataChannel) {
   }
 
   channel._queuedMessageEventIndex++;
+  channel._pc._receiveWindow.release(channel, event);
   const messageEvent = makeDataMessageEvent(convertMessage(channel, event));
   if (channel._onmessage && channel._messageEventListenerCount === 0) {
     dispatchDirectEvent(channel, messageEvent, channel._onmessage);
@@ -95,6 +105,7 @@ export function dispatchNativeMessageBatch(
   if (channel._queuedMessageEvents.length > 0 || !channel._hasEventConsumer("message"))
     return false;
   for (const event of events) channel._queuedMessageEvents.push(event);
+  channel._pc._receiveWindow.add(channel, events);
   channel._flushQueuedMessageEvents();
   return true;
 }

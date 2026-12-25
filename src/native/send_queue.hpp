@@ -7,6 +7,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -21,14 +22,14 @@ class PeerSendHandoff {
 	std::atomic<Tick> deadline{OPEN};
 	std::atomic<size_t> pending{0};
 	std::mutex completionMutex;
-	std::condition_variable completed;
+	std::function<void()> completed; // guarded by completionMutex
 
 	void Complete() {
 		if (pending.fetch_sub(1) == 1 && !Accepting()) {
-			// Coordinate the last completion with the teardown wait. If this
-			// happened before Close(), the waiter will already see zero.
+			// If this happened before OnHandoff(), teardown will already see zero.
 			std::lock_guard lock(completionMutex);
-			completed.notify_one();
+			if (completed)
+				completed();
 		}
 	}
 
@@ -55,10 +56,18 @@ public:
 		deadline.store((Clock::now() + grace).time_since_epoch().count());
 	}
 
-	void WaitForHandoff() {
-		std::unique_lock lock(completionMutex);
-		const auto until = Clock::time_point(Clock::duration(deadline.load()));
-		completed.wait_until(lock, until, [&]() { return pending.load() == 0; });
+	// Reports the last completion after Close(). Check HandoffDeadline() afterwards,
+	// because the last send may already have completed. The callback must not block.
+	void OnHandoff(std::function<void()> callback) {
+		std::lock_guard lock(completionMutex);
+		completed = std::move(callback);
+	}
+
+	// Returns when a closed peer stops waiting, or nothing once every send completed.
+	std::optional<Clock::time_point> HandoffDeadline() const {
+		if (pending.load() == 0)
+			return std::nullopt;
+		return Clock::time_point(Clock::duration(deadline.load()));
 	}
 };
 

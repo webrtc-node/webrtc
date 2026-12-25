@@ -555,3 +555,139 @@ test("peer connections without configured certificates each use their own certif
   }
   assert.equal(new Set(fingerprints).size, connections.length);
 });
+
+test("negotiationneeded follows data channels, rollback and restartIce", async (t) => {
+  const settle = () => delay(20);
+  const count = (peer) => {
+    const seen = { events: 0 };
+    peer.addEventListener("negotiationneeded", () => seen.events++);
+    return seen;
+  };
+  const negotiate = async (from, to) => {
+    await from.setLocalDescription();
+    await to.setRemoteDescription(from.localDescription);
+    await to.setLocalDescription();
+    await from.setRemoteDescription(to.localDescription);
+  };
+
+  await t.test("rolling back the first offer asks again", async (t) => {
+    const [peer] = peers(t);
+    const seen = count(peer);
+    peer.createDataChannel("rollback");
+    await settle();
+    await peer.setLocalDescription();
+    await peer.setLocalDescription({ type: "rollback" });
+    await settle();
+    assert.equal(seen.events, 2);
+  });
+
+  await t.test("a channel created during an exchange waits for stable", async (t) => {
+    const [offerer, answerer] = peers(t);
+    const seen = [count(offerer), count(answerer)];
+    await offerer.setLocalDescription(await offerer.createOffer());
+    offerer.createDataChannel("offerer");
+    await answerer.setRemoteDescription(offerer.localDescription);
+    answerer.createDataChannel("answerer");
+    await settle();
+    assert.deepEqual(
+      seen.map(({ events }) => events),
+      [0, 0],
+    );
+    await answerer.setLocalDescription();
+    await offerer.setRemoteDescription(answerer.localDescription);
+    await settle();
+    assert.deepEqual(
+      seen.map(({ events }) => events),
+      [1, 1],
+    );
+  });
+
+  for (const [name, exchange, expected] of [
+    ["is satisfied by its offer", (a, b) => negotiate(a, b), 1],
+    ["survives a rollback", rollBackOffer, 2],
+    ["survives a remote offer without a restart", (a, b) => negotiate(b, a), 2],
+  ]) {
+    await t.test(`restartIce ${name}`, async (t) => {
+      const [offerer, answerer] = peers(t);
+      offerer.createDataChannel("restart");
+      await negotiate(offerer, answerer);
+      const seen = count(offerer);
+      offerer.restartIce();
+      await settle();
+      await exchange(offerer, answerer);
+      await settle();
+      assert.equal(seen.events, expected);
+    });
+  }
+
+  await t.test("restartIce during an offer asks again once stable", async (t) => {
+    const [offerer, answerer] = peers(t);
+    offerer.createDataChannel("restart");
+    await negotiate(offerer, answerer);
+    const seen = count(offerer);
+    await offerer.setLocalDescription();
+    offerer.restartIce();
+    await answerer.setRemoteDescription(offerer.localDescription);
+    await answerer.setLocalDescription();
+    assert.equal(seen.events, 0);
+    await offerer.setRemoteDescription(answerer.localDescription);
+    await settle();
+    assert.equal(seen.events, 1);
+  });
+
+  async function rollBackOffer(peer) {
+    await peer.setLocalDescription();
+    await peer.setLocalDescription({ type: "rollback" });
+  }
+});
+
+test("either side can renegotiate after the remote peer restarted ICE", async (t) => {
+  const [page, node] = peers(t);
+  const channel = page.createDataChannel("restart");
+  const opened = waitFor(channel, "open");
+  trickle(page, node);
+  await page.setLocalDescription();
+  await node.setRemoteDescription(page.localDescription);
+  await node.setLocalDescription();
+  await page.setRemoteDescription(node.localDescription);
+  await opened;
+
+  // A browser answers and offers with new credentials from here on.
+  const restarted = (type) => ({
+    type,
+    sdp: page.localDescription.sdp
+      .replace(/a=ice-ufrag:.*/g, "a=ice-ufrag:restarted")
+      .replace(/a=ice-pwd:.*/g, "a=ice-pwd:restartedrestartedrestarted")
+      .replace(/a=setup:.*/g, type === "offer" ? "a=setup:actpass" : "a=setup:passive"),
+  });
+  await node.setRemoteDescription(restarted("offer"));
+  await node.setLocalDescription();
+  for (let round = 0; round < 2; round += 1) {
+    await node.setLocalDescription();
+    await node.setRemoteDescription(restarted("answer"));
+    await node.setRemoteDescription(restarted("offer"));
+    await node.setLocalDescription();
+    assert.equal(node.signalingState, "stable");
+  }
+  const message = waitFor(channel, "message");
+  node._channels.values().next().value.send("still connected");
+  assert.equal((await message).data, "still connected");
+
+  function trickle(...pair) {
+    for (const [from, to] of [pair, pair.toReversed()]) {
+      from.addEventListener("icecandidate", ({ candidate }) => {
+        if (candidate) to.addIceCandidate(candidate);
+      });
+    }
+  }
+});
+
+test("a lost peer keeps the failed ICE state when native closes the transport", (t) => {
+  const [peer] = peers(t);
+  const states = [];
+  peer.oniceconnectionstatechange = () => states.push(peer.iceConnectionState);
+  for (const state of ["checking", "connected", "failed", "closed"]) {
+    peer._handleNativeEvent({ type: "iceconnectionstatechange", state });
+  }
+  assert.deepEqual(states, ["checking", "connected", "failed"]);
+});

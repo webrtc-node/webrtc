@@ -78,6 +78,14 @@ function runWorker() {
       for (let i = 0; i < 2; i++) channel.send(`greeting ${++greetings}`);
       await drained(channel);
     },
+    async openSendAndClose() {
+      const channel = peer.createDataChannel("last");
+      if (channel.readyState !== "open") await once(channel, "open");
+      channel.send("only");
+      await drained(channel);
+      peer.close();
+      await delay(SETTLE_MS);
+    },
     async sendAndClose() {
       const channel = await getChannel("busy");
       channel.send("last");

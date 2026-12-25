@@ -38,7 +38,7 @@ Node tests separately exercise payload conversion and real transport delivery.
 ### Native dependency pins
 
 CMake and `wpt-manifest.json` pin the same repository and full commit.
-The [libdatachannel build](https://github.com/webrtc-node/libdatachannel/commit/c1f4e7ee09a92c656f8e40500af640e06adea696)
+The [libdatachannel build](https://github.com/webrtc-node/libdatachannel/commit/f4f104d0799baeaa5b8636cb9a24e0a2e89591ed)
 starts at [v0.25.0](https://github.com/paullouisageneau/libdatachannel/releases/tag/v0.25.0).
 Its `deps/libjuice` submodule starts at [v1.7.6](https://github.com/paullouisageneau/libjuice/releases/tag/v1.7.6).
 The only changes on top of those releases are listed below.
@@ -54,8 +54,9 @@ The only changes on top of those releases are listed below.
 
 The current ICE changes also include the following patches.
 
-- [libjuice changes](https://github.com/webrtc-node/libjuice/compare/2b70fb6d16ae6430226478bd6f8de0fbfa5dec61...1f145e713022ac66fa933b1f26bc309af4e24817) include Jasmin Sehic's [relay policy patch](https://github.com/paullouisageneau/libjuice/pull/363) at `356ee79`. The remaining commits handle server updates before gathering, checklist pacing, early checks and selected pair notifications. Retire each change when a release provides equivalent behavior and passes relay, TURN, nomination and candidate exchange tests.
-- [libdatachannel changes](https://github.com/webrtc-node/libdatachannel/compare/04cb44035381344fa80fc7a85214baa75f4f2bb7...c1f4e7ee09a92c656f8e40500af640e06adea696) carry the libjuice pin, configuration updates, candidate metadata, selection snapshots and initial answer handling. Retire these overrides when upstream exposes equivalent transport events and configuration controls, passes full SDP and trickle tests and pins a suitable libjuice release.
+- [libjuice changes](https://github.com/webrtc-node/libjuice/compare/2b70fb6d16ae6430226478bd6f8de0fbfa5dec61...20a036b021e438fe832f8df09e00655be171f556) include Jasmin Sehic's [relay policy patch](https://github.com/paullouisageneau/libjuice/pull/363) at `356ee79`. The remaining commits handle server updates before gathering, checklist pacing, early checks, selected pair notifications and reports of an unresponsive peer. Retire each change when a release provides equivalent behavior and passes relay, TURN, nomination and candidate exchange tests.
+- [usrsctp change](https://github.com/webrtc-node/usrsctp/compare/6a768c4618ca2442cfda21064075f84ff94c1863...c7ea7fbfd19bcc21979f48b5d0514218cc04cb8c) keeps the references of a timer that restarts and stops before its handler runs, and reports the receiver window while an association shuts down. Retire it when libdatachannel pins a usrsctp with an equivalent fix.
+- [libdatachannel changes](https://github.com/webrtc-node/libdatachannel/compare/04cb44035381344fa80fc7a85214baa75f4f2bb7...f4f104d0799baeaa5b8636cb9a24e0a2e89591ed) carry the libjuice pin, configuration updates, candidate metadata, selection snapshots, initial answer handling, ordered ICE agent setup, unresponsive peer reports and receive flow control. Retire these overrides when upstream exposes equivalent transport events and configuration controls, passes full SDP and trickle tests and pins a suitable libjuice release.
 
 During a dependency update, fast-forward the fork's default branch from upstream
 and fetch the release tags. In each fork, run
@@ -98,6 +99,14 @@ continue to use the Visual Studio generator. To try Ninja locally, use an
 MSVC developer shell targeting the requested architecture, a clean `build/`
 directory and `CMAKE_GENERATOR=Ninja Multi-Config`. The compiler cache is
 optional for local builds.
+
+The addon links the Visual C++ runtime statically, because Node.js does not
+ship it and a clean Windows installation may lack it. Prebuild validation
+rejects an addon that imports those DLLs.
+
+macOS builds target macOS 11, the oldest version that Node.js 22 supports,
+whatever version the build machine runs. Set `MACOSX_DEPLOYMENT_TARGET` to
+build for a newer one. Prebuild validation rejects such an addon.
 
 The ARM64 static
 triplet builds OpenSSL C code with `/Od` to avoid an access violation during
@@ -298,6 +307,11 @@ The script compares each package with the registry first: a version already
 published with identical contents is skipped and a different one stops the
 run, so a partly failed publish can be rerun. The `Validate prebuild assets`
 job dry-runs the same script on every run, including manual ones.
+
+Release candidates use a version such as `1.0.0-rc.1` and a GitHub release
+marked as a prerelease. They publish under the npm tag `next`, so `latest`
+stays on the newest stable version. Validation fails when the version and the
+prerelease flag disagree.
 
 ## Package Artifact
 

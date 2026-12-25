@@ -2,21 +2,17 @@
 
 #include <rtc/rtc.hpp>
 #include <chrono>
-#include <condition_variable>
 #include <memory>
-#include <mutex>
+#include <optional>
+#include <utility>
 #include <vector>
+
+#include "environment.hpp"
 
 namespace {
 
 constexpr auto PEER_CLOSE_TIMEOUT = std::chrono::seconds(5);
 constexpr auto PEER_CLOSE_HANDOFF_GRACE = std::chrono::milliseconds(50);
-
-struct PeerCloseSignal {
-	std::mutex mutex;
-	std::condition_variable condition;
-	bool closed = false;
-};
 
 struct PeerTeardownWork {
 	std::shared_ptr<rtc::PeerConnection> peerConnection;
@@ -27,43 +23,61 @@ void CloseDataChannelForTeardown(const std::shared_ptr<rtc::DataChannel> &dataCh
 	if (!dataChannel)
 		return;
 	try {
-		dataChannel->resetCallbacks();
+		// Closing also resets the callbacks. Resetting them first would leave an open
+		// channel without a reader.
 		dataChannel->close();
 	} catch (...) {
 	}
 }
 
-void RunPeerTeardown(PeerTeardownWork work) {
-	auto closeSignal = std::make_shared<PeerCloseSignal>();
-	work.peerConnection->onStateChange([closeSignal](rtc::PeerConnection::State state) {
-		if (state != rtc::PeerConnection::State::Closed)
-			return;
-		{
-			std::lock_guard<std::mutex> lock(closeSignal->mutex);
-			closeSignal->closed = true;
+// Hands off admitted sends, closes the transports and waits for the native peer to
+// report Closed before releasing it. Each step returns instead of blocking.
+class PeerTeardown {
+	using Clock = webrtc_node::TeardownTasks::Clock;
+
+public:
+	PeerTeardown(PeerTeardownWork work_, std::shared_ptr<PeerSendHandoff> handoff_,
+	             webrtc_node::TeardownTasks::Wake wake_)
+	    : work(std::move(work_)), handoff(std::move(handoff_)), wake(std::move(wake_)) {
+		handoff->OnHandoff(wake);
+	}
+
+	std::optional<Clock::time_point> Step(Clock::time_point now) {
+		if (!closeDeadline) {
+			const auto handoffDeadline = handoff->HandoffDeadline();
+			if (handoffDeadline && now < *handoffDeadline)
+				return handoffDeadline;
+			Close();
+			closeDeadline = Clock::now() + PEER_CLOSE_TIMEOUT;
 		}
-		closeSignal->condition.notify_all();
-	});
-
-	for (auto &dataChannel : work.dataChannels) {
-		CloseDataChannelForTeardown(dataChannel);
-	}
-	work.dataChannels.clear();
-
-	try {
-		work.peerConnection->close();
-	} catch (...) {
+		if (work.peerConnection->state() != rtc::PeerConnection::State::Closed &&
+		    now < *closeDeadline)
+			return closeDeadline;
+		for (auto &dataChannel : work.dataChannels)
+			CloseDataChannelForTeardown(dataChannel);
+		work.dataChannels.clear();
+		work.peerConnection.reset();
+		return std::nullopt;
 	}
 
-	{
-		std::unique_lock<std::mutex> lock(closeSignal->mutex);
-		closeSignal->condition.wait_for(lock, PEER_CLOSE_TIMEOUT, [&]() {
-			return closeSignal->closed ||
-			       work.peerConnection->state() == rtc::PeerConnection::State::Closed;
+private:
+	void Close() {
+		work.peerConnection->onStateChange([wake = wake](rtc::PeerConnection::State state) {
+			if (state == rtc::PeerConnection::State::Closed)
+				wake();
 		});
+		// The channels end with the association. Closing them one by one first would tell
+		// the remote peer that they were closed normally instead of with an error.
+		try {
+			work.peerConnection->close();
+		} catch (...) {
+		}
 	}
-	work.peerConnection->resetCallbacks();
-	work.peerConnection.reset();
-}
+
+	PeerTeardownWork work;
+	std::shared_ptr<PeerSendHandoff> handoff;
+	webrtc_node::TeardownTasks::Wake wake;
+	std::optional<Clock::time_point> closeDeadline;
+};
 
 } // namespace

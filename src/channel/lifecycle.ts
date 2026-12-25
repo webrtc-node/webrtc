@@ -45,8 +45,15 @@ export function queueNativeCloseEvent(channel: RTCDataChannel, peerFailure = fal
   if (peerFailure) {
     channel._peerFailureClosePending = true;
     // Preserve preceding receive tasks. A local close still takes effect immediately.
-    if (channel._readyState === "open" && !channel._queuedMessageEvents.length)
+    // A channel also stays open for its datachannel event and for held messages.
+    if (
+      channel._readyState === "open" &&
+      !channel._announcementPending &&
+      !channel._nativeEventDrainActive &&
+      !channel._queuedMessageEvents.length
+    ) {
       channel._readyState = "closing";
+    }
   }
   if (channel._nativeCloseEventQueued) return;
   channel._nativeCloseEventQueued = true;
@@ -67,6 +74,7 @@ function deferRemoteCloseUntilMessagesFlushed(channel: RTCDataChannel, callback:
     if (channel._readyState === "closed") return;
     if (
       Date.now() < notBefore ||
+      isAnnouncementDue(channel) ||
       channel._messageEventGateActive ||
       channel._messageEventFlushScheduled ||
       channel._queuedMessageEvents.length > 0
@@ -77,6 +85,15 @@ function deferRemoteCloseUntilMessagesFlushed(channel: RTCDataChannel, callback:
     callback();
   };
   setTimeout(closeAfterMessages, 0);
+}
+
+// The datachannel event and the messages behind it come before the close.
+// Without a listener for that event there is nothing to wait for.
+function isAnnouncementDue(channel: RTCDataChannel) {
+  return (
+    channel._nativeEventDrainActive ||
+    (channel._announcementPending && channel._pc._hasEventConsumer("datachannel"))
+  );
 }
 
 function handleNativeCloseEvent(channel: RTCDataChannel) {
@@ -153,6 +170,7 @@ export function handleClose(channel: RTCDataChannel, error?: RTCError) {
   channel._queuedNativeEvents.length = 0;
   channel._queuedMessageEvents.length = 0;
   channel._queuedMessageEventIndex = 0;
+  channel._pc._receiveWindow.release(channel);
   channel._resumePairedDelivery();
   releasePairedDeliveryHold(channel);
   if (channel._pairedChannel) releasePairedDeliveryHold(channel._pairedChannel);
@@ -227,6 +245,8 @@ export function repairMissedOpenEvent(channel: RTCDataChannel) {
   if (channel._readyState !== "connecting" || channel._native.isClosed || !channel._native.isOpen)
     return false;
   if (channel._createdLocally && exceedsStreamLimit(channel)) return false;
+  // Native can be ahead of the ICE states that still have to reach JavaScript.
+  if (channel._pc._hasPendingDeferredIceEvents() || channel._pc._isIceConnecting()) return false;
   channel._readyState = "open";
   channel._pc._registerDataChannelId(channel);
   if (channel._announcementPending) {

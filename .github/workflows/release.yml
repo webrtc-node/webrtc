@@ -60,6 +60,7 @@ jobs:
           docker run --rm \
             -v "$PWD:/usr/app" \
             -w /usr/app \
+            -e OPENSSL_ROOT_DIR=/opt/openssl \
             "${{ matrix.image }}" \
             sh -lc "npm ci --ignore-scripts && npm run build -- --CDWEBRTC_NODE_STATIC_OPENSSL=ON && npm run native:check && npm test && npm run api:check && npm run types:check && npm run prebuild:package -- --platform=linux --arch=${{ matrix.arch }} --libc=${{ matrix.libc }} && node -e \"const { RTCPeerConnection } = require('./'); const pc = new RTCPeerConnection(); pc.close();\" && npm exec -c \"node scripts/validate-prebuild-install.js\""
 
@@ -78,6 +79,7 @@ jobs:
               newest="$(readelf --version-info build/Release/webrtc_node.node | grep -oE "GLIBC_[0-9.]+" | sed "s/GLIBC_//" | sort -Vu | tail -1)"
               test "$(printf "%s\n" "$newest" 2.31 | sort -V | tail -1)" = 2.31
             fi
+            node scripts/check-openssl-version.js build/Release/webrtc_node.node --expected 3.5.10
           '
 
       - uses: actions/upload-artifact@v7
@@ -112,6 +114,30 @@ jobs:
 
       - uses: ./.github/actions/setup-native-build
 
+      # Homebrew builds its OpenSSL for the runner's macOS version. Keep the version
+      # and checksum in step with build-containers/Dockerfile.debian.
+      - name: Build OpenSSL for the oldest supported macOS
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+          OPENSSL_VERSION: 3.5.10
+          OPENSSL_SHA256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+          OPENSSL_TARGET: ${{ matrix.arch == 'arm64' && 'darwin64-arm64-cc' || 'darwin64-x86_64-cc' }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz"
+          echo "${OPENSSL_SHA256}  openssl-${OPENSSL_VERSION}.tar.gz" | shasum -a 256 -c -
+          tar xzf "openssl-${OPENSSL_VERSION}.tar.gz"
+          cd "openssl-${OPENSSL_VERSION}"
+          prefix="$RUNNER_TEMP/openssl"
+          ./Configure "$OPENSSL_TARGET" no-shared no-tests --prefix="$prefix" --libdir=lib --openssldir="$prefix/ssl"
+          make -j"$(sysctl -n hw.ncpu)"
+          make install_sw
+          versions="$(otool -l "$prefix/lib/libssl.a" "$prefix/lib/libcrypto.a" | awk '$1 == "minos" { print $2 }' | sort -u)"
+          test "$versions" = "$MACOSX_DEPLOYMENT_TARGET"
+          echo "OPENSSL_ROOT_DIR=$prefix" >> "$GITHUB_ENV"
+
       - run: npm ci --ignore-scripts
 
       - run: npm run build -- --arch=${{ matrix.arch }} --CDWEBRTC_NODE_STATIC_OPENSSL=ON
@@ -119,12 +145,15 @@ jobs:
       - name: Verify static OpenSSL selection
         shell: bash
         run: |
-          test "$(grep -Ec 'OPENSSL_(CRYPTO|SSL)_LIBRARY:FILEPATH=.*\.(a|lib)$' build/CMakeCache.txt)" = 2
+          test "$(grep -Ec "OPENSSL_(CRYPTO|SSL)_LIBRARY:FILEPATH=$RUNNER_TEMP/openssl/lib/.*\.a$" build/CMakeCache.txt)" = 2
 
       - name: Inspect macOS addon linkage
         run: |
           otool -L build/Release/webrtc_node.node | tee /tmp/addon-dependencies
           ! grep -Ei '/(libssl|libcrypto)[^/]*\.dylib' /tmp/addon-dependencies
+
+      - name: Verify OpenSSL version
+        run: node scripts/check-openssl-version.js build/Release/webrtc_node.node --expected 3.5.10
 
       - run: npm run native:check
       - run: npm test
@@ -195,6 +224,10 @@ jobs:
             throw 'The release addon must not depend on an OpenSSL DLL'
           }
 
+      - name: Verify OpenSSL version
+        shell: bash
+        run: node scripts/check-openssl-version.js build/Release/webrtc_node.node --expected 3.5.10
+
       - run: npm run native:check
       - run: npm test
       - run: npm run api:check
@@ -245,6 +278,11 @@ jobs:
 
       - run: npm run native:check
 
+      # Floor-only across every prebuild archive: catches an end-of-life or
+      # unpatched OpenSSL linked into any platform's addon before it publishes.
+      - name: Verify OpenSSL version in all prebuild archives
+        run: node scripts/check-openssl-version.js prebuild-artifacts/*.tar.gz
+
       - name: Dry-run the npm publish
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -261,11 +299,20 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           set -euo pipefail
           expected="v$(node -p "require('./package.json').version")"
           if [ "$EVENT_NAME" = "release" ] && [ "$RELEASE_TAG" != "$expected" ]; then
             echo "Release tag $RELEASE_TAG does not match package version $expected"
+            exit 1
+          fi
+          # The prerelease flag selects the npm tag. Without it, a release
+          # candidate would become "latest" for every user.
+          prerelease=false
+          if [[ "$expected" == *-* ]]; then prerelease=true; fi
+          if [ "$EVENT_NAME" = "release" ] && [ "$RELEASE_PRERELEASE" != "$prerelease" ]; then
+            echo "Release $expected must have its prerelease flag set to $prerelease"
             exit 1
           fi
 

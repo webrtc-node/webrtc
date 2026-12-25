@@ -16,3 +16,5 @@ export const LIBDATACHANNEL_SCTP_MAX_CHANNELS = 1024;
 export const PAIRED_DELIVERY_HOLD_TIMEOUT_MS = 1000;
 // libjuice fails unanswered checks after about 40 seconds.
 export const CONNECTING_HOLD_TIMEOUT_MS = 60_000;
+// Remote ICE candidates accepted per generation. libjuice keeps at most 30.
+export const MAX_REMOTE_ICE_CANDIDATES = 400;

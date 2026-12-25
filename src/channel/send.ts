@@ -21,11 +21,7 @@ export function sendData(channel: RTCDataChannel, data: unknown): void {
   if (channel._readyState === "connecting") {
     throw makeDOMException("RTCDataChannel is not open", "InvalidStateError");
   }
-  if (
-    channel._peerFailureClosePending ||
-    channel._readyState === "closing" ||
-    channel._readyState === "closed"
-  ) {
+  if (channel._readyState === "closing" || channel._readyState === "closed") {
     throw makeDOMException("RTCDataChannel is closing or closed", "InvalidStateError");
   }
 
@@ -33,6 +29,7 @@ export function sendData(channel: RTCDataChannel, data: unknown): void {
     const payload = data;
     const size = byteLength(payload);
     assertWithinMaxMessageSize(channel, size);
+    if (discardAfterPeerFailure(channel, size)) return;
     if (
       channel._hasPendingSends() ||
       !channel._nativeReadyForSend() ||
@@ -48,6 +45,7 @@ export function sendData(channel: RTCDataChannel, data: unknown): void {
   if (typeof Blob !== "undefined" && data instanceof Blob) {
     const size = data.size;
     assertWithinMaxMessageSize(channel, size);
+    if (discardAfterPeerFailure(channel, size)) return;
     enqueueSend(channel, data, size);
     return;
   }
@@ -55,6 +53,7 @@ export function sendData(channel: RTCDataChannel, data: unknown): void {
   const view = toUint8Array(data);
   const size = view.byteLength;
   assertWithinMaxMessageSize(channel, size);
+  if (discardAfterPeerFailure(channel, size)) return;
   if (
     channel._hasPendingSends() ||
     !channel._nativeReadyForSend() ||
@@ -64,6 +63,15 @@ export function sendData(channel: RTCDataChannel, data: unknown): void {
   } else {
     channel._increaseBufferedAmount(size);
   }
+}
+
+// The channel stays open until the messages received before the failure are
+// delivered. Nothing can be sent any more, so the bytes stay counted, as they
+// do for data that is still queued when a channel closes.
+function discardAfterPeerFailure(channel: RTCDataChannel, size: number): boolean {
+  if (!channel._peerFailureClosePending) return false;
+  channel._bufferedAmount += size;
+  return true;
 }
 
 export function increaseBufferedAmount(channel: RTCDataChannel, size: number): void {
@@ -277,6 +285,8 @@ async function sendDeferred(
   }
 }
 
+// The remote peer can close the channel before its closing events reach
+// JavaScript. Such a send is not handed over, and the close drops it.
 function sendNativeString(channel: RTCDataChannel, data: string): boolean {
   try {
     let sent = channel._native.sendString(data);
@@ -288,6 +298,7 @@ function sendNativeString(channel: RTCDataChannel, data: string): boolean {
     if (sent && channel._pairedChannel) channel._pendingPairedDeliveryBytes += byteLength(data);
     return sent;
   } catch (error) {
+    if (channel._native.isClosed) return false;
     throw mapNativeError(error, "OperationError");
   }
 }
@@ -306,6 +317,7 @@ export function sendNativeBinary(channel: RTCDataChannel, data: unknown): boolea
     }
     return sent;
   } catch (error) {
+    if (channel._native.isClosed) return false;
     throw mapNativeError(error, "OperationError");
   }
 }

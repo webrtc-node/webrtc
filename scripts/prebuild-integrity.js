@@ -10,6 +10,8 @@ const tar = require("tar-stream");
 const moduleName = "webrtc_node.node";
 const maxArchiveBytes = 64 * 1024 * 1024;
 const maxAddonBytes = 128 * 1024 * 1024;
+// Matches CMAKE_OSX_DEPLOYMENT_TARGET in CMakeLists.txt.
+const maxMinimumMacOS = 11;
 
 function sha256(buffer) {
   return crypto.createHash("sha256").update(buffer).digest("hex");
@@ -119,6 +121,85 @@ function verifyBinaryTarget(buffer, platform, arch, libcTag = null) {
   }
 }
 
+// Names the DLLs in the import and delay-import tables of a 64-bit PE file.
+function readPeImports(buffer) {
+  const header = buffer.readUInt32LE(0x3c);
+  const sectionCount = buffer.readUInt16LE(header + 6);
+  const optionalSize = buffer.readUInt16LE(header + 20);
+  const optional = header + 24;
+  if (optionalSize === 0) return [];
+  const directoryCount = buffer.readUInt32LE(optional + 108);
+  const sections = Array.from({ length: sectionCount }, (_, index) => {
+    const section = optional + optionalSize + index * 40;
+    return {
+      address: buffer.readUInt32LE(section + 12),
+      size: buffer.readUInt32LE(section + 16),
+      offset: buffer.readUInt32LE(section + 20),
+    };
+  });
+  const fileOffset = (address) => {
+    const section = sections.find(
+      (entry) => address >= entry.address && address < entry.address + entry.size,
+    );
+    if (!section) throw new Error("prebuild PE import table is invalid");
+    return address - section.address + section.offset;
+  };
+  const names = [];
+  // Directory index, descriptor size and offset of the name field.
+  for (const [directory, size, nameField] of [
+    [1, 20, 12],
+    [13, 32, 4],
+  ]) {
+    if (directory >= directoryCount) continue;
+    const table = buffer.readUInt32LE(optional + 112 + directory * 8);
+    if (table === 0) continue;
+    for (let entry = fileOffset(table); ; entry += size) {
+      const address = buffer.readUInt32LE(entry + nameField);
+      if (address === 0) break;
+      const start = fileOffset(address);
+      names.push(buffer.toString("latin1", start, buffer.indexOf(0, start)));
+    }
+  }
+  return names;
+}
+
+// Reads the oldest macOS version a Mach-O file supports, as [major, minor].
+function readMinimumMacOS(buffer) {
+  const commandCount = buffer.readUInt32LE(16);
+  let offset = 32;
+  for (let index = 0; index < commandCount; index += 1) {
+    const command = buffer.readUInt32LE(offset);
+    // LC_BUILD_VERSION stores the platform first; LC_VERSION_MIN_MACOSX does not.
+    if (command === 0x32 || command === 0x24) {
+      const version = buffer.readUInt32LE(offset + (command === 0x32 ? 12 : 8));
+      return [version >>> 16, (version >>> 8) & 0xff];
+    }
+    offset += buffer.readUInt32LE(offset + 4);
+  }
+  throw new Error("prebuild Mach-O binary names no minimum macOS version");
+}
+
+// Rejects an addon that needs more than the operating system Node.js runs on.
+function verifyBinaryRequirements(buffer) {
+  const { format } = readBinaryIdentity(buffer);
+  if (format === "Mach-O") {
+    const [major, minor] = readMinimumMacOS(buffer);
+    if (major > maxMinimumMacOS) {
+      throw new Error(
+        `prebuild addon needs macOS ${major}.${minor}, newer than ${maxMinimumMacOS}.0`,
+      );
+    }
+    return;
+  }
+  if (format !== "PE") return;
+  const runtime = readPeImports(buffer).filter((name) =>
+    /^(?:concrt|msvcp|vcruntime)\d/i.test(name),
+  );
+  if (runtime.length > 0) {
+    throw new Error(`prebuild addon needs the Visual C++ runtime: ${runtime.join(", ")}`);
+  }
+}
+
 async function readAddon(archiveBuffer) {
   // Decode only the checksummed bytes. No archive path is ever used for filesystem I/O.
   const data = gunzipSync(archiveBuffer, { maxOutputLength: maxAddonBytes + 1024 * 1024 });
@@ -163,6 +244,7 @@ async function validateArchiveFile({
   verifyArchiveChecksum(archiveBuffer, checksumContents, archiveName);
   const addon = await readAddon(archiveBuffer);
   verifyBinaryTarget(addon, platform, arch, libcTag);
+  verifyBinaryRequirements(addon);
   const extractionRoot = fs.mkdtempSync(path.join(path.dirname(archivePath), ".verified-"));
   try {
     const addonPath = path.join(extractionRoot, moduleName);
@@ -209,6 +291,7 @@ module.exports = {
   sha256,
   validateArchiveFile,
   verifyArchiveChecksum,
+  verifyBinaryRequirements,
   verifyBinaryTarget,
   writeChecksumFile,
 };

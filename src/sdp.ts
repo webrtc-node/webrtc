@@ -1,7 +1,12 @@
 import crypto = require("node:crypto");
 
 import { defineReadonly, kInternalConstruct, makeDOMException, RTCError } from "./errors";
-import type { RTCSdpType } from "./types";
+import type {
+  RTCIceCandidateType,
+  RTCIceProtocol,
+  RTCIceTcpCandidateType,
+  RTCSdpType,
+} from "./types";
 import { normalizeEnum, toDictionary, toDOMString } from "./webidl";
 
 // Any object with SDP, such as RTCSessionDescription or a plain description.
@@ -27,10 +32,10 @@ export interface ParsedCandidate {
   component: "rtp" | "rtcp" | null;
   priority: number | null;
   address: string | null;
-  protocol: string | null;
+  protocol: RTCIceProtocol | null;
   port: number | null;
-  type: string | null;
-  tcpType: string | null;
+  type: RTCIceCandidateType | null;
+  tcpType: RTCIceTcpCandidateType | null;
   relatedAddress: string | null;
   relatedPort: number | null;
 }
@@ -107,6 +112,149 @@ export function assertValidSdpSyntax(description: SdpDescriptionLike): void {
 
 export function hasDataMediaSection(description: MaybeDescription): boolean {
   return /\r?\nm=application\b/i.test(description?.sdp || "");
+}
+
+export function isDataSection(section: SdpMediaSection): boolean {
+  return /^m=application\b/i.test(section.startLine);
+}
+
+export function dataSectionMid(description: MaybeDescription): string | null {
+  return parseSdpMediaSections(description?.sdp).mediaSections.find(isDataSection)?.mid ?? null;
+}
+
+function withMid(section: SdpMediaSection, mid: string | null): SdpMediaSection {
+  if (mid === null || section.mid === mid) return section;
+  const lines = section.lines.filter((line) => !line.startsWith("a=mid:"));
+  lines.splice(1, 0, `a=mid:${mid}`);
+  return { ...section, lines, mid };
+}
+
+function withBundleGroup(sessionLines: readonly string[], mids: Array<string | null>): string[] {
+  const lines = sessionLines.filter((line) => !line.startsWith("a=group:"));
+  const tags = mids.filter((mid) => mid !== null);
+  if (tags.length > 0) lines.push(`a=group:BUNDLE ${tags.join(" ")}`);
+  return lines;
+}
+
+function isRejected(section: SdpMediaSection): boolean {
+  return /^m=\S+ 0 /.test(section.startLine);
+}
+
+// The section whose transport a bundle uses when it is not the data section.
+function bundleCarrier({ sessionLines, mediaSections }: ParsedSdp): SdpMediaSection | null {
+  const data = mediaSections.find(isDataSection);
+  for (const line of sessionLines) {
+    if (!line.startsWith("a=group:BUNDLE ")) continue;
+    const mids = line.slice("a=group:BUNDLE ".length).split(" ");
+    if (data?.mid == null || !mids.includes(data.mid) || mids[0] === data.mid) continue;
+    return mediaSections.find((section) => section.mid === mids[0]) ?? null;
+  }
+  return null;
+}
+
+const TRANSPORT_ATTRIBUTES = ["a=ice-ufrag:", "a=ice-pwd:", "a=fingerprint:", "a=setup:"];
+
+function transportLines(section: SdpMediaSection, sessionLines: readonly string[] = []): string[] {
+  return TRANSPORT_ATTRIBUTES.flatMap((attribute) => {
+    const line = [...section.lines, ...sessionLines].find((entry) => entry.startsWith(attribute));
+    return line === undefined ? [] : [line];
+  });
+}
+
+// The native transport only carries data channels. Give it the data section
+// alone, under the mid it already uses, so other sections and their transports
+// cannot affect it.
+export function dataOnlyDescription(
+  description: RTCSessionDescription,
+  nativeMid: string | null,
+): RTCSessionDescription {
+  const parsed = parseSdpMediaSections(description.sdp);
+  const { sessionLines, mediaSections } = parsed;
+  const data = mediaSections.find(isDataSection);
+  if (!data) return description;
+  if (mediaSections.length === 1 && (nativeMid === null || nativeMid === data.mid)) {
+    return description;
+  }
+  const section = withMid(data, nativeMid);
+  const carrier = bundleCarrier(parsed);
+  if (carrier && !data.lines.some((line) => line.startsWith("a=ice-ufrag:"))) {
+    // A bundle-only section may leave its transport attributes to the carrier.
+    section.lines = [...section.lines, ...transportLines(carrier)];
+  }
+  return new RTCSessionDescription({
+    type: description.type,
+    sdp: serializeSdp(withBundleGroup(sessionLines, [section.mid]), [section]),
+  });
+}
+
+function withoutMedia(section: SdpMediaSection, port: number): SdpMediaSection {
+  const startLine = section.startLine.replace(/^(m=\S+) \S+/, `$1 ${port}`);
+  const lines = [startLine, "c=IN IP4 0.0.0.0"];
+  if (section.mid !== null) lines.push(`a=mid:${section.mid}`);
+  lines.push("a=inactive");
+  return { ...section, startLine, lines };
+}
+
+// Offers and answers must keep every media section negotiated so far, in order
+// (RFC 8829, sections 5.2.2 and 5.3.1). Reject the ones that are not data. The
+// exception is the section that carries the bundled transport: with max-bundle,
+// rejecting it takes the data section down too, so accept it without media.
+export function alignMediaSections(
+  description: RTCSessionDescription,
+  reference: MaybeDescription,
+): RTCSessionDescription {
+  const remote = parseSdpMediaSections(reference?.sdp);
+  const expected = remote.mediaSections;
+  const { sessionLines, mediaSections } = parseSdpMediaSections(description.sdp);
+  let data = mediaSections.find(isDataSection);
+  const known = expected.find(isDataSection);
+  if (expected.length === 0 || (expected.length === 1 && known && known.mid === data?.mid)) {
+    return description;
+  }
+  if (data) {
+    let mid = known ? known.mid : data.mid;
+    for (let next = 0; !known && expected.some((entry) => entry.mid === mid); next += 1) {
+      mid = String(next);
+    }
+    data = withMid(data, mid);
+  }
+  const shared = bundleCarrier(remote);
+  // Offers do not say which bundle policy made them, so matching ICE
+  // credentials are the only sign that the data section has no fallback.
+  const carrier =
+    data &&
+    shared &&
+    !isRejected(shared) &&
+    [null, shared.iceUfrag].includes(known?.iceUfrag ?? null)
+      ? shared
+      : null;
+  const sections = expected.map((entry) => {
+    if (entry === known && data) return data;
+    if (entry !== carrier || !data) return withoutMedia(entry, 0);
+    const accepted = withoutMedia(entry, 9);
+    accepted.lines.push(
+      "a=rtcp-mux",
+      ...transportLines(data, sessionLines),
+      ...entry.lines.filter((line) => /^a=(?:rtpmap|fmtp):/.test(line)),
+    );
+    return accepted;
+  });
+  if (data && !known) sections.push(data);
+  const mids = data ? [...(carrier ? [carrier.mid] : []), data.mid] : [];
+  return new RTCSessionDescription({
+    type: description.type,
+    sdp: serializeSdp(withBundleGroup(sessionLines, mids), sections),
+  });
+}
+
+// Candidates for a rejected section belong to another transport unless that
+// section shares the transport of the data section.
+export function isDataTransportCandidate(parsed: ParsedSdp, candidate: CandidateInitLike): boolean {
+  const targets = selectSections(parsed, candidate);
+  if (targets.length === 0) return true;
+  const data = parsed.mediaSections.find(isDataSection);
+  const ufrag = data?.iceUfrag ?? bundleCarrier(parsed)?.iceUfrag;
+  return targets.some((section) => section === data || section.iceUfrag === ufrag);
 }
 
 export function hasTrickleIceOption(description: MaybeDescription): boolean {
@@ -192,10 +340,10 @@ export class RTCIceCandidate implements CandidateInitLike, ParsedCandidate {
   component: "rtp" | "rtcp" | null;
   priority: number | null;
   address: string | null;
-  protocol: string | null;
+  protocol: RTCIceProtocol | null;
   port: number | null;
-  type: string | null;
-  tcpType: string | null;
+  type: RTCIceCandidateType | null;
+  tcpType: RTCIceTcpCandidateType | null;
   relatedAddress: string | null;
   relatedPort: number | null;
 
@@ -311,12 +459,12 @@ export function parseCandidate(candidate: unknown): ParsedCandidate {
     index += 4;
   } else if (parts[index]?.toLowerCase() === "rport") return empty;
 
-  let tcpType = null;
+  let tcpType: RTCIceTcpCandidateType | null = null;
   if (protocol === "tcp" && (type !== "relay" || parts[index]?.toLowerCase() === "tcptype")) {
     if (parts[index]?.toLowerCase() !== "tcptype") return empty;
     const value = parts[index + 1]?.toLowerCase();
     if (!value || !["active", "passive", "so"].includes(value)) return empty;
-    tcpType = value;
+    tcpType = value as RTCIceTcpCandidateType;
   }
 
   return {
@@ -326,7 +474,7 @@ export function parseCandidate(candidate: unknown): ParsedCandidate {
     priority,
     address,
     port: Number(portText),
-    type,
+    type: type as RTCIceCandidateType,
     tcpType,
     relatedAddress,
     relatedPort,
@@ -439,8 +587,12 @@ export function selectCandidateSections(
   candidate: CandidateInitLike,
 ): { parsed: ParsedSdp; targets: SdpMediaSection[] } {
   const parsed = parseSdpMediaSections(description?.sdp || "");
+  return { parsed, targets: selectSections(parsed, candidate) };
+}
+
+function selectSections(parsed: ParsedSdp, candidate: CandidateInitLike): SdpMediaSection[] {
   const sections = parsed.mediaSections;
-  if (sections.length === 0) return { parsed, targets: [] };
+  if (sections.length === 0) return [];
 
   let targets: SdpMediaSection[];
   if (candidate.sdpMid !== null) {
@@ -479,7 +631,7 @@ export function selectCandidateSections(
     }
   }
 
-  return { parsed, targets };
+  return targets;
 }
 
 export function appendRemoteCandidateToDescription<D extends MaybeDescription>(
@@ -506,7 +658,11 @@ export function appendRemoteCandidateToDescription<D extends MaybeDescription>(
 
   const line = candidateLine === "" ? "a=end-of-candidates" : `a=${candidateLine}`;
   for (const section of targets) {
-    if (!section.lines.includes(line)) section.lines.push(line);
+    if (section.lines.includes(line)) continue;
+    // Signaling can deliver a candidate after the marker, as in browsers.
+    const marker = section.lines.indexOf("a=end-of-candidates");
+    if (marker === -1) section.lines.push(line);
+    else section.lines.splice(marker, 0, line);
   }
   return new RTCSessionDescription({
     type: description.type,
@@ -521,17 +677,41 @@ export function isIceCandidateLine(line: string): boolean {
 export function stripIceCandidateLinesFromDescription<D extends MaybeDescription>(
   description: D,
 ): D | RTCSessionDescription {
+  return filterDescriptionLines(description, (line) => !isIceCandidateLine(line));
+}
+
+// Keeps the first candidates of each media section.
+export function limitIceCandidateLinesInDescription<D extends MaybeDescription>(
+  description: D,
+  limit: number,
+): D | RTCSessionDescription {
+  let section: SdpMediaSection | null = null;
+  let count = 0;
+  return filterDescriptionLines(description, (line, current) => {
+    if (current !== section) {
+      section = current;
+      count = 0;
+    }
+    if (!line.startsWith("a=candidate:")) return true;
+    count += 1;
+    return count <= limit;
+  });
+}
+
+function filterDescriptionLines<D extends MaybeDescription>(
+  description: D,
+  keep: (line: string, section: SdpMediaSection) => boolean,
+): D | RTCSessionDescription {
   if (!description?.sdp || isNoMediaSdp(description)) return description;
   const parsed = parseSdpMediaSections(description.sdp);
-  let stripped = false;
+  let changed = false;
   for (const section of parsed.mediaSections) {
-    section.lines = section.lines.filter((line) => {
-      if (!isIceCandidateLine(line)) return true;
-      stripped = true;
-      return false;
-    });
+    const lines = section.lines.filter((line) => keep(line, section));
+    if (lines.length === section.lines.length) continue;
+    section.lines = lines;
+    changed = true;
   }
-  if (!stripped) return description;
+  if (!changed) return description;
   const result = new RTCSessionDescription({
     type: description.type,
     sdp: serializeSdp(parsed.sessionLines, parsed.mediaSections),
@@ -577,9 +757,12 @@ export function resolveCandidateMid(
 export function firstIceParameters(
   description: MaybeDescription,
 ): { usernameFragment: string; password: string } | null {
-  const section = parseSdpMediaSections(description?.sdp || "").mediaSections.find(
+  const sections = parseSdpMediaSections(description?.sdp || "").mediaSections.filter(
     (entry) => entry.iceUfrag && entry.icePwd,
   );
+  // A rejected media section can still carry the credentials of a stopped
+  // transport, so the data section decides when there is one.
+  const section = sections.find(isDataSection) || sections[0];
   if (!section) return null;
   return {
     // find() above only matches sections with both values.

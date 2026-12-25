@@ -15,6 +15,7 @@ const {
   parseChecksumFile,
   sha256,
   validateArchiveFile,
+  verifyBinaryRequirements,
 } = require("../../scripts/prebuild-integrity");
 
 function peBinary(machine) {
@@ -26,6 +27,25 @@ function peBinary(machine) {
   return buffer;
 }
 
+function peBinaryImporting(...names) {
+  const buffer = Buffer.alloc(2048);
+  peBinary(0x8664).copy(buffer);
+  buffer.writeUInt16LE(1, 134); // One section
+  buffer.writeUInt16LE(240, 148); // Optional header size
+  buffer.writeUInt32LE(16, 152 + 108); // Data directories
+  buffer.writeUInt32LE(0x1000, 152 + 112 + 8); // Import table
+  const section = 152 + 240;
+  buffer.writeUInt32LE(0x1000, section + 12);
+  buffer.writeUInt32LE(1024, section + 16);
+  buffer.writeUInt32LE(1024, section + 20);
+  for (const [index, name] of names.entries()) {
+    const nameOffset = 512 + index * 64;
+    buffer.writeUInt32LE(0x1000 + nameOffset, 1024 + index * 20 + 12);
+    buffer.write(name, 1024 + nameOffset, "ascii");
+  }
+  return buffer;
+}
+
 function elfBinary(libcName, machine = 62) {
   const buffer = Buffer.alloc(256);
   Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1]).copy(buffer);
@@ -34,10 +54,16 @@ function elfBinary(libcName, machine = 62) {
   return buffer;
 }
 
-function machOBinary(machine) {
+function machOBinary(machine, minimumMacOS = 11) {
   const buffer = Buffer.alloc(256);
   Buffer.from([0xcf, 0xfa, 0xed, 0xfe]).copy(buffer);
   buffer.writeUInt32LE(machine, 4);
+  buffer.writeUInt32LE(2, 16); // Load commands
+  buffer.writeUInt32LE(0x1b, 32); // LC_UUID, which the reader skips
+  buffer.writeUInt32LE(24, 36);
+  buffer.writeUInt32LE(0x32, 56); // LC_BUILD_VERSION
+  buffer.writeUInt32LE(24, 60);
+  buffer.writeUInt32LE(minimumMacOS << 16, 68);
   return buffer;
 }
 
@@ -140,6 +166,18 @@ test("prebuild validator rejects a wrong-architecture addon", async (t) => {
   );
 });
 
+test("prebuild validator rejects a Windows addon that needs the Visual C++ runtime", async (t) => {
+  verifyBinaryRequirements(peBinaryImporting("KERNEL32.dll", "api-ms-win-crt-heap-l1-1-0.dll"));
+  const fixture = await archiveFixture(
+    t,
+    peBinaryImporting("KERNEL32.dll", "MSVCP140.dll", "VCRUNTIME140_1.dll"),
+  );
+  await assert.rejects(
+    validateArchiveFile({ ...fixture, platform: "win32", arch: "x64" }),
+    /needs the Visual C\+\+ runtime: MSVCP140\.dll, VCRUNTIME140_1\.dll/,
+  );
+});
+
 test("prebuild validator distinguishes glibc and musl binaries", async (t) => {
   const glibc = await archiveFixture(t, elfBinary("libc.so.6"));
   const glibcAddon = await validateArchiveFile({
@@ -223,6 +261,14 @@ test("prebuild validator accepts supported macOS architectures", async (t) => {
     arch: "arm64",
   });
   fs.rmSync(path.dirname(arm64Addon), { recursive: true, force: true });
+});
+
+test("prebuild validator rejects a macOS addon built for a newer system", async (t) => {
+  const fixture = await archiveFixture(t, machOBinary(0x0100000c, 15));
+  await assert.rejects(
+    validateArchiveFile({ ...fixture, platform: "darwin", arch: "arm64" }),
+    /needs macOS 15\.0, newer than 11\.0/,
+  );
 });
 
 test("failed validation does not replace an existing addon", async (t) => {

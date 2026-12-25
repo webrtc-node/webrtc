@@ -143,6 +143,8 @@ struct EventDispatcher : public std::enable_shared_from_this<EventDispatcher> {
 		std::lock_guard<std::mutex> lock(lifecycleMutex);
 		if (!active)
 			return;
+		queuedMessageCost += MessageCost(event);
+		UpdateReceivePauseLocked();
 		if (openBatch) {
 			openBatch->push_back(std::move(event));
 			return;
@@ -188,6 +190,20 @@ struct EventDispatcher : public std::enable_shared_from_this<EventDispatcher> {
 		tsfn.Unref(env);
 	}
 
+	// Installs the switch that stops the transport from reading further messages. It is
+	// only used while the dispatcher is active and must not call back into it.
+	void OnReceivePause(std::function<void(bool)> callback) {
+		std::lock_guard lock(lifecycleMutex);
+		receivePause = std::move(callback);
+	}
+
+	// JavaScript asks for a pause while its own message queues are full.
+	void SetConsumerPaused(bool paused) {
+		std::lock_guard lock(lifecycleMutex);
+		consumerPaused = paused;
+		UpdateReceivePauseLocked();
+	}
+
 	void Close() {
 		std::lock_guard<std::mutex> lock(lifecycleMutex);
 		openBatch.reset();
@@ -227,6 +243,9 @@ private:
 		// Message batches cross as (channel ids, payloads) so each message costs one
 		// element store rather than a five-property object built through Node-API.
 		const size_t count = events.size();
+		size_t batchCost = 0;
+		for (const auto &event : events)
+			batchCost += MessageCost(event);
 		Napi::ArrayBuffer idsBuffer = Napi::ArrayBuffer::New(env, count * sizeof(uint32_t));
 		auto *ids = static_cast<uint32_t *>(idsBuffer.Data());
 		Napi::Array payloads = Napi::Array::New(env, count);
@@ -235,6 +254,28 @@ private:
 			payloads.Set(i, MessagePayloadToValue(env, events[i]));
 		}
 		callback.Call({Napi::Uint32Array::New(env, count, idsBuffer, 0), payloads});
+
+		// JavaScript has counted these messages by now, and may have asked for a pause.
+		std::lock_guard<std::mutex> lock(lifecycleMutex);
+		queuedMessageCost -= batchCost;
+		UpdateReceivePauseLocked();
+	}
+
+	// Small messages occupy much more memory than their payload.
+	static size_t MessageCost(const NativeEvent &event) {
+		return sizeof(NativeEvent) + event.text.size() + event.bytes.size();
+	}
+
+	void UpdateReceivePauseLocked() {
+		if (queuedMessageCost >= MAX_QUEUED_MESSAGE_COST)
+			queuePaused = true;
+		else if (queuedMessageCost <= MAX_QUEUED_MESSAGE_COST / 2)
+			queuePaused = false;
+		const bool paused = queuePaused || consumerPaused;
+		if (!active || paused == receivePaused || !receivePause)
+			return;
+		receivePaused = paused;
+		receivePause(paused);
 	}
 
 	static void DispatchBatch(Napi::Env env, Napi::Function callback, QueuedBatch *queued) {
@@ -270,27 +311,41 @@ private:
 			return Napi::ArrayBuffer::New(env, 0);
 
 		// Copying small payloads is cheaper than a finalizer-tracked external buffer.
-		if (event.bytes.size() <= SMALL_PAYLOAD_COPY_BYTES) {
-			Napi::ArrayBuffer copy = Napi::ArrayBuffer::New(env, event.bytes.size());
-			std::memcpy(copy.Data(), event.bytes.data(), event.bytes.size());
-			return copy;
+		if (event.bytes.size() > SMALL_PAYLOAD_COPY_BYTES) {
+			auto bytes = std::make_unique<rtc::binary>(std::move(event.bytes));
+			napi_value buffer;
+			const napi_status status = napi_create_external_arraybuffer(
+			    env, bytes->data(), bytes->size(),
+			    [](napi_env, void *, void *hint) { delete static_cast<rtc::binary *>(hint); },
+			    bytes.get(), &buffer);
+			if (status == napi_ok) {
+				bytes.release();
+				return Napi::Value(env, buffer);
+			}
+			// Runtimes with a V8 memory cage, such as Electron, reject external buffers.
+			event.bytes = std::move(*bytes);
 		}
 
-		auto *bytes = new rtc::binary(std::move(event.bytes));
-		return Napi::ArrayBuffer::New(
-		    env, bytes->data(), bytes->size(),
-		    [](Napi::Env, void *, rtc::binary *finalizedBytes) { delete finalizedBytes; },
-		    bytes);
+		Napi::ArrayBuffer copy = Napi::ArrayBuffer::New(env, event.bytes.size());
+		std::memcpy(copy.Data(), event.bytes.data(), event.bytes.size());
+		return copy;
 	}
 
 	static Napi::Object EventToObject(Napi::Env env, NativeEvent &event);
 
 	static constexpr size_t SMALL_PAYLOAD_COPY_BYTES = 16 * 1024;
+	// Matches MAX_QUEUED_COST in src/channel/receive-window.ts.
+	static constexpr size_t MAX_QUEUED_MESSAGE_COST = 16 * 1024 * 1024;
 
 	bool active = true;
 	std::mutex lifecycleMutex;
 	std::shared_ptr<MessageBatch> openBatch; // guarded by lifecycleMutex; accepts messages
 	std::unordered_set<uint32_t> pendingChannels;
+	std::function<void(bool)> receivePause; // guarded by lifecycleMutex, like the rest
+	size_t queuedMessageCost = 0;           // messages waiting for the JavaScript thread
+	bool queuePaused = false;
+	bool consumerPaused = false;
+	bool receivePaused = false;
 	NativeDispatcher tsfn;
 };
 

@@ -432,6 +432,27 @@ test("Worker cleanup preserves peers and constructors in other environments", as
   assert.deepEqual(await runNodeScript(script, 15000), { code: 0, signal: null, output: "" });
 });
 
+test("the addon stays loaded after the only Worker using it exits", async () => {
+  const root = path.resolve(__dirname, "..");
+  const script = `
+    const { once } = require('node:events');
+    const { Worker } = require('node:worker_threads');
+    (async () => {
+      const worker = new Worker('require(' + ${JSON.stringify(JSON.stringify(root))} + ')', {
+        eval: true
+      });
+      await once(worker, 'exit');
+      const { sharedObjects } = process.report.getReport();
+      console.log(sharedObjects.some(file => file.endsWith('webrtc_node.node')));
+    })();
+  `;
+  assert.deepEqual(await runNodeScript(script, 15000), {
+    code: 0,
+    signal: null,
+    output: "true\n",
+  });
+});
+
 test("terminating a Worker with pending native callbacks leaves the main peer usable", async () => {
   const root = path.resolve(__dirname, "..");
   const workerScript = `
@@ -1578,11 +1599,15 @@ test("remote peer failure does not discard messages already received", async (t)
     peer._handleNativeEvent({ type: "iceconnectionstatechange", state: "closed" });
     peer._handleNativeEvent({ type: "connectionstatechange", state: "closed" });
     assert.equal(channel.readyState, "open");
-    assert.throws(() => channel.send("after failure"), { name: "InvalidStateError" });
+    // An open channel accepts data, which then stays buffered.
+    for (const data of ["four", new Uint8Array(4), new Blob(["four"])]) channel.send(data);
+    assert.equal(channel.bufferedAmount, 12);
     channel._handleNativeEvent({ type: "message", data: "late", binary: false });
     channel._queueMessageEvents([{ data: "late batch", binary: false }]);
     await closed;
     assert.deepEqual(events, ["last message", "sctp-failure", "close"]);
+    assert.equal(channel.bufferedAmount, 12);
+    assert.throws(() => channel.send("after close"), { name: "InvalidStateError" });
   }
 });
 

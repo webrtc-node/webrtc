@@ -58,10 +58,10 @@ Worker termination.
 
 Environment cleanup runs before Node's thread-safe function cleanup hooks, so
 native producers stop while their dispatcher handles are still valid. Peer close
-runs its blocking teardown on a worker thread: an idle worker takes it, and
-otherwise a new thread starts, so a slow teardown never delays another one.
-Workers wait briefly for further closes before exiting, so a burst of closes
-reuses a few threads instead of starting one per peer. Environment cleanup
+runs its teardown on at most four worker threads. A teardown mostly waits for
+its remote side, up to 5 seconds when that side has vanished, so it runs as
+short steps and holds no thread between them. Idle workers exit after 2 seconds.
+Environment cleanup starts the teardown of every open peer before it waits, then
 joins every worker, including thread-local destruction, before releasing the
 final libdatachannel environment.
 
@@ -74,7 +74,7 @@ channel's string and binary payloads in FIFO order, serves busy channels in
 turn, and never calls JavaScript directly. Environment
 cleanup cancels unstarted work and joins the worker before closing the remaining
 native peers. Explicit peer close disables callbacks and new sends immediately.
-The peer's teardown thread gives already admitted sends up to 50 ms from close
+The peer's teardown gives already admitted sends up to 50 ms from close
 to reach libdatachannel before continuing transport teardown. The shared worker
 keeps FIFO order and skips expired jobs. The peer's wait ends as soon as its
 own jobs finish or are discarded. GC and environment cleanup cancel unstarted
@@ -183,6 +183,14 @@ budget. Each callback dispatches one message, so next ticks and nested promises
 can replace handlers or close the peer before the next delivery. An immediate
 posted by a listener can run after other callbacks in that window. A paired
 receipt that needs a sender drain check resumes in a later turn.
+
+Received messages wait in the native batch and in the channel queues until their
+event is dispatched. When either holds 16 MiB for one peer, including a fixed
+charge per message, the binding pauses that peer's SCTP association and resumes
+it at half that size. Reliable messages are never dropped: they stay in the 1 MiB
+SCTP receive buffer and then at the sender, whose `bufferedAmount` stops falling.
+All channels of a peer share the association, so one slow handler holds back all
+of them. Other peers are unaffected.
 
 An incoming channel can produce callbacks before JavaScript receives its
 `datachannel` announcement. The dispatcher tracks incoming binding IDs from

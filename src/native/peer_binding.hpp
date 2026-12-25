@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "certificate.hpp"
 #include "channel_binding.hpp"
 #include "ice_udp_mux.hpp"
 #include "peer_teardown.hpp"
@@ -295,12 +296,6 @@ struct PeerBinding : public std::enable_shared_from_this<PeerBinding> {
 
 	void Destroy() { ScheduleShutdown(std::chrono::steady_clock::duration::zero()); }
 
-	void DestroySync() {
-		auto work = PrepareShutdown(std::chrono::steady_clock::duration::zero());
-		if (work)
-			RunPeerTeardown(std::move(*work));
-	}
-
 	std::shared_ptr<rtc::PeerConnection> peerConnection;
 	std::shared_ptr<EventDispatcher> dispatcher;
 
@@ -318,15 +313,11 @@ private:
 		dispatcher->Emit(std::move(event));
 	}
 
+	// The native callbacks stay installed until the transport closes. They reject
+	// channels that the remote side still opens, which nothing would read otherwise.
 	void DeactivateCallbacks() {
-		{
-			std::lock_guard<std::mutex> lock(callbacksMutex);
-			if (!callbacksActive)
-				return;
-			callbacksActive = false;
-		}
-		if (peerConnection)
-			peerConnection->resetCallbacks();
+		std::lock_guard<std::mutex> lock(callbacksMutex);
+		callbacksActive = false;
 	}
 
 	void RemoveChannel(uint32_t id, const ChannelBinding *expected) {
@@ -368,14 +359,20 @@ private:
 		if (!work)
 			return;
 
-		teardownTasks->Start([work = std::move(*work), handoff = handoff]() mutable {
-			handoff->WaitForHandoff();
-			RunPeerTeardown(std::move(work));
+		teardownTasks->Start([&](TeardownTasks::Wake wake) -> TeardownTasks::Step {
+			auto teardown =
+			    std::make_shared<PeerTeardown>(std::move(*work), handoff, std::move(wake));
+			return [teardown](auto now) { return teardown->Step(now); };
 		});
 	}
 
 	void AttachCallbacks() {
 		std::weak_ptr<PeerBinding> weak = shared_from_this();
+
+		dispatcher->OnReceivePause([weakPeer = std::weak_ptr(peerConnection)](bool paused) {
+			if (auto peer = weakPeer.lock())
+				peer->setReceivePaused(paused);
+		});
 
 		peerConnection->onLocalDescription([weak](rtc::Description description) {
 			if (auto self = weak.lock()) {
@@ -465,6 +462,8 @@ private:
 				event.channelId = channel->id;
 				event.channel = std::move(channel);
 				self->Emit(std::move(event));
+			} else {
+				CloseDataChannelForTeardown(dataChannel);
 			}
 		});
 	}
@@ -492,7 +491,7 @@ void CloseAllPeerBindings(EnvironmentState *state) {
 	state->peers.clear();
 	for (auto &entry : entries) {
 		if (auto binding = entry.lock())
-			binding->DestroySync();
+			binding->Destroy();
 	}
 }
 
@@ -515,6 +514,7 @@ public:
 		        InstanceMethod("remoteDescription", &NativePeerConnection::RemoteDescription),
 		        InstanceMethod("remoteFingerprint", &NativePeerConnection::RemoteFingerprint),
 		        InstanceMethod("selectedCandidatePair", &NativePeerConnection::SelectedCandidatePair),
+		        InstanceMethod("setReceivePaused", &NativePeerConnection::SetReceivePaused),
 		        InstanceMethod("close", &NativePeerConnection::Close),
 		        InstanceAccessor("connectionState", &NativePeerConnection::GetConnectionState, nullptr),
 		        InstanceAccessor("iceConnectionState", &NativePeerConnection::GetIceConnectionState,
@@ -537,6 +537,7 @@ public:
 			throw Napi::TypeError::New(env, "NativePeerConnection requires an event callback");
 		try {
 			auto dispatcher = EventDispatcher::Create(env, info[1].As<Napi::Function>());
+			webrtc_node::OpenSslErrorScope errorScope;
 			binding_ = PeerBinding::Create(ParseConfiguration(info), dispatcher,
 			                             env.GetInstanceData<EnvironmentState>()->sendQueue,
 			                             env.GetInstanceData<EnvironmentState>()->teardownTasks);
@@ -749,6 +750,11 @@ private:
 			Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
 			return env.Undefined();
 		}
+	}
+
+	Napi::Value SetReceivePaused(const Napi::CallbackInfo &info) {
+		binding_->dispatcher->SetConsumerPaused(info[0].ToBoolean().Value());
+		return info.Env().Undefined();
 	}
 
 	Napi::Value Close(const Napi::CallbackInfo &info) {

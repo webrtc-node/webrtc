@@ -28,6 +28,23 @@ export interface NormalizedConfiguration {
 
 type Dictionary = Record<string | symbol, unknown>;
 
+// The bundled ICE agent reaches STUN and TURN servers over UDP only.
+export function unsupportedIceServerReason(url: string): string | null {
+  if (/^stuns:/i.test(url)) return "STUN over TLS is not supported";
+  if (/^turns:/i.test(url)) return "TURN over TLS is not supported";
+  if (/^turn:.*\?transport=tcp$/i.test(url)) return "TURN over TCP is not supported";
+  return null;
+}
+
+export function supportedIceServers(iceServers: NormalizedIceServer[]): NormalizedIceServer[] {
+  return iceServers
+    .map((server) => ({
+      ...server,
+      urls: server.urls.filter((url) => unsupportedIceServerReason(url) === null),
+    }))
+    .filter((server) => server.urls.length > 0);
+}
+
 export function validateIceServerUrl(url: unknown): void {
   if (typeof url !== "string") throw new TypeError("RTCIceServer.urls must contain strings");
   const match = /^([a-z][a-z0-9+.-]*):(.*)$/i.exec(url);

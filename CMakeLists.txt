@@ -15,6 +15,12 @@ if(DEFINED ENV{VCPKG_INSTALLED_DIR} AND NOT DEFINED VCPKG_INSTALLED_DIR)
       "vcpkg installed package directory provided by the native build environment.")
 endif()
 
+# Without a target, the compiler requires the macOS version of the build machine.
+if(NOT CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET})
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING
+      "Oldest macOS version that the addon supports." FORCE)
+endif()
+
 project(webrtc_node LANGUAGES CXX)
 
 include(FetchContent)
@@ -23,6 +29,14 @@ include(src/native/verify-libdatachannel.cmake)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+if(MSVC)
+  # Node.js does not ship the Visual C++ runtime, so link it into the addon. The
+  # static OpenSSL packages already use it. Dependencies with an older minimum
+  # CMake version need the policy default to honor the setting.
+  set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 
 if(DEFINED napi_build_version)
   set(WEBRTC_NODE_NAPI_VERSION "${napi_build_version}")
@@ -38,7 +52,7 @@ if(NOT NODE_API_INCLUDE_DIR OR NOT NODE_ADDON_API_DIR)
 endif()
 
 # Temporary backports on libdatachannel v0.25.0. See docs/development.md.
-set(LIBDATACHANNEL_PINNED_COMMIT "c1f4e7ee09a92c656f8e40500af640e06adea696" CACHE STRING
+set(LIBDATACHANNEL_PINNED_COMMIT "f4f104d0799baeaa5b8636cb9a24e0a2e89591ed" CACHE STRING
     "Audited libdatachannel commit for this binding.")
 
 set(LIBDATACHANNEL_REPOSITORY "https://github.com/webrtc-node/libdatachannel.git" CACHE STRING
@@ -121,6 +135,7 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
 target_link_libraries(${PROJECT_NAME} PRIVATE
   LibDataChannel::LibDataChannelStatic
   webrtc_node_certificate
+  ${CMAKE_DL_LIBS}
 )
 
 if(UNIX AND NOT APPLE)
@@ -131,6 +146,11 @@ if(UNIX AND NOT APPLE)
   target_link_options(${PROJECT_NAME} PRIVATE
     "LINKER:--exclude-libs,ALL"
   )
+  if(WEBRTC_NODE_STATIC_OPENSSL)
+    # Alpine's static OpenSSL carries debug information that triples the addon
+    # size. Keep the symbol table for readable native stack traces.
+    target_link_options(${PROJECT_NAME} PRIVATE "LINKER:--strip-debug")
+  endif()
 endif()
 
 if(MSVC)

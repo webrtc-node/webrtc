@@ -17,9 +17,11 @@ RUN if [ "$DEBIAN_VERSION" = "bullseye" ]; then \
   apt-get install -y --no-install-recommends \
     build-essential \
     ca-certificates \
+    curl \
     git \
     libssl-dev \
     ninja-build \
+    perl \
     python3 && \
   if [ "$DEBIAN_VERSION" = "bullseye" ]; then \
       apt-get install -y --no-install-recommends -t bullseye-backports cmake; \
@@ -27,5 +29,24 @@ RUN if [ "$DEBIAN_VERSION" = "bullseye" ]; then \
       apt-get install -y --no-install-recommends cmake; \
     fi && \
   rm -rf /var/lib/apt/lists/*
+
+# Build a pinned, checksummed OpenSSL from source instead of using the distro
+# package: Debian bullseye only ships the end-of-life OpenSSL 1.1.1 series.
+# The static libraries land in /opt/openssl. Release builds select them with
+# OPENSSL_ROOT_DIR; other source builds still use the distro's OpenSSL. Keep
+# OPENSSL_VERSION in step with
+# scripts/check-openssl-version.js, build-containers/Dockerfile.alpine and the
+# macOS step in .github/workflows/release.yml.
+ARG OPENSSL_VERSION=3.5.10
+ARG OPENSSL_SHA256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+RUN cd /tmp && \
+  curl -fsSLO "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz" && \
+  echo "${OPENSSL_SHA256}  openssl-${OPENSSL_VERSION}.tar.gz" | sha256sum -c - && \
+  tar xzf "openssl-${OPENSSL_VERSION}.tar.gz" && \
+  cd "openssl-${OPENSSL_VERSION}" && \
+  ./Configure no-shared no-tests --prefix=/opt/openssl --libdir=lib --openssldir=/opt/openssl/ssl && \
+  make -j"$(nproc)" && \
+  make install_sw && \
+  cd /tmp && rm -rf "openssl-${OPENSSL_VERSION}" "openssl-${OPENSSL_VERSION}.tar.gz"
 
 WORKDIR /usr/app

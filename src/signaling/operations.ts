@@ -35,6 +35,10 @@ function finishPendingOperation(pc: RTCPeerConnection) {
     }
     pc._scheduleDeferredIceEventFlush();
     pc._scheduleIceCompletion();
+    if (pc._negotiationNeededOnIdle) {
+      pc._negotiationNeededOnIdle = false;
+      pc._updateNegotiationNeeded();
+    }
     const callbacks = pc._operationIdleCallbacks.splice(0);
     for (const callback of callbacks) setImmediate(callback);
   }

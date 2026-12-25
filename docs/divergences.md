@@ -29,6 +29,12 @@ Impact: WPT cases that mutate local SDP between `createOffer()` and
 `setLocalDescription()` are expected to fail until the binding grows a validated
 SDP-munging strategy or native support.
 
+## Provisional answers
+
+A `pranswer` changes the signaling state and descriptions but does not start the
+transport. The connection starts with the final answer. Browsers connect on the
+provisional one.
+
 ## Malformed offers during implicit rollback
 
 When a remote offer triggers implicit rollback, a later SDP syntax failure leaves
@@ -43,6 +49,17 @@ This package intentionally excludes media tracks, transceivers, RTP
 senders/receivers, stats, DTMF, capture devices, and `ontrack`. libdatachannel
 has RTP/SRTP track primitives, but they do not map directly to the exposed
 `RTCPeerConnection` plus `RTCDataChannel` scope.
+
+A remote offer can still contain audio or video sections, as a browser page that
+also uses media sends them. The answer rejects each of them and connects the
+data section. If the data section shares the ICE transport of the first bundled
+section, the answer accepts that section as `inactive` instead, because browsers
+with a `max-bundle` policy drop the whole bundle when it is rejected. No media
+is received or sent, and later offers keep all negotiated sections in order.
+
+`getStats()` does not exist, including for data channels and ICE candidate
+pairs. Use `getSelectedCandidatePair()` and `bufferedAmount` for basic
+monitoring.
 
 Impact: media-oriented WPT files are marked not applicable in
 `wpt-manifest.json`.
@@ -157,11 +174,20 @@ W3C reserves the `"closed"` connection and ICE connection states for
 remote peer ends DTLS/SCTP. The facade maps that report to the states Chrome
 reaches after its peer closes: `connectionState` becomes `"failed"`,
 `iceConnectionState` becomes `"disconnected"`, and `sctp.transport.state`
-becomes `"closed"`. The local `signalingState` is unchanged and the object
-remains usable until `close()` is called.
+becomes `"closed"`. The local `signalingState` is unchanged. The native
+transport is gone at that point, so `createOffer()` and
+`setLocalDescription()` reject with `InvalidStateError`, and a new
+`RTCPeerConnection` is needed to connect again.
 
 Impact: Chrome stays `"connected"` and moves to `"disconnected"` after about 5
 seconds and to `"failed"` after about 15 seconds, once ICE consent checks fail.
+When a peer disappears without closing, `iceConnectionState` and
+`connectionState` become `"disconnected"` after about 3 to 9 seconds. They
+return to `"connected"` when the peer responds again, or become `"failed"`
+about 30 seconds after its last response. Chrome gives up after about 15 seconds.
+RFC 7675 sends each consent check once. An unanswered check is repeated every
+second here, so that one lost packet is not reported as a lost peer. The
+repeats only go to a peer that has stopped answering.
 libdatachannel stops its transport at remote closure, so the facade reports
 the terminal states immediately instead of reproducing those timers. State
 change events fire only when the reported value changes, and `close()` fires no
@@ -281,11 +307,14 @@ media-transceiver connection setup remain outside the selected scope.
 ## ICE candidate errors
 
 `RTCPeerConnectionIceErrorEvent` and the `onicecandidateerror` handler
-attribute are exposed for WebRTC API shape compatibility. The current
-libdatachannel binding does not surface STUN/TURN candidate-gathering failures
-as browser `icecandidateerror` events.
+attribute are exposed. When gathering starts, the peer fires one
+`icecandidateerror` event for each configured `stuns:`, `turns:` or
+`turn:...?transport=tcp` URL, with `errorCode` 701, because this build cannot use
+them. libdatachannel does not report other failures, such as an unreachable
+server or rejected TURN credentials.
 
-Impact: constructor and handler-attribute behavior are covered locally, while
+Impact: constructor, handler-attribute and unsupported-URL behavior are covered
+locally, while
 `RTCPeerConnection-onicecandidateerror.https.html` remains outside the selected
 expected-pass WPT set until native ICE-server error events are available.
 
@@ -310,8 +339,11 @@ gathering timing from
 gathering is already complete, the JS facade replays browser-shaped
 `gathering`/`complete` events for the restart offer so WPT-visible task timing
 matches the WebRTC API, but this does not imply fresh native ICE credentials.
-Chrome E2E verifies that this fallback remains connected. Browser-initiated ICE
-restart is applied natively and uses fresh remote credentials. WPT cases that
+Chrome E2E verifies that this fallback remains connected. A restart that the
+remote peer starts is answered the same way: signaling completes, and the
+existing ICE generation stays in use on both sides. An ICE restart therefore
+cannot recover a connection after either peer changes network. Create a new
+`RTCPeerConnection` in that case. WPT cases that
 assert fresh local ICE credentials, media behavior, or detailed restart
 signaling remain outside the current expected-pass set.
 

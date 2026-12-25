@@ -121,6 +121,8 @@ export function pairDataChannelById(
   id: number | null,
 ) {
   if (pc._pairedPeer?._pairedPeer !== pc || id == null || channel.readyState === "closed") return;
+  // A closed stream can already carry a newer channel with the same id.
+  if (channel._native.isClosed) return;
   for (const peerChannel of pc._pairedPeer._channels.values()) {
     if (peerChannel.readyState === "closed" || peerChannel._native.isClosed) continue;
     if (peerChannel.id === id) {
