@@ -1364,10 +1364,12 @@ export class RTCPeerConnection extends SimpleEventTarget {
       this._associationFailed;
     const shouldConnect =
       !closed &&
-      this._native?.connectionState === "connected" &&
-      this._hasNegotiatedDataTransport() &&
-      !this._selfRemoteDescription &&
-      (this._operationsPending === 0 || this._sctpTransport.state === "connected");
+      // An association ends as closed. It never goes back to connecting.
+      (this._sctpTransport.state === "connected" ||
+        (this._native?.connectionState === "connected" &&
+          this._hasNegotiatedDataTransport() &&
+          !this._selfRemoteDescription &&
+          this._operationsPending === 0));
     let connected = shouldConnect;
     if (closed || !shouldConnect) this._sctpConnectedTransitionReady = false;
     if (
@@ -1389,7 +1391,15 @@ export class RTCPeerConnection extends SimpleEventTarget {
       maxMessageSize: this._currentSctpMaxMessageSize(),
       maxChannels,
     });
-    this._sctpTransport._setState(closed ? "closed" : connected ? "connected" : "connecting");
+    // SCTP runs on DTLS, so it connects after DTLS and closes before it.
+    const transport = this._sctpTransport;
+    if (!closed) {
+      transport.transport._carriesAssociation = connected;
+      transport.transport._dispatchStateChange();
+      if (this._closed) return;
+    }
+    transport._setState(closed ? "closed" : connected ? "connected" : "connecting");
+    transport.transport._dispatchStateChange();
     if (connected) {
       this._scheduleDataChannelOpenRepair();
     }
@@ -1404,6 +1414,13 @@ export class RTCPeerConnection extends SimpleEventTarget {
       this._sctpConnectedTransitionReady = true;
       this._updateSctpTransport();
     });
+  }
+
+  // Channels open after the state change of their transport.
+  _finishSctpConnectedTransition() {
+    if (!this._sctpConnectedTransitionScheduled || !this._sctpTransport) return;
+    this._sctpConnectedTransitionReady = true;
+    this._updateSctpTransport();
   }
 
   _hasNegotiatedDataTransport() {

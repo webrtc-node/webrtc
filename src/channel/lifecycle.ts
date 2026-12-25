@@ -223,6 +223,8 @@ export function dispatchOpenEvent(channel: RTCDataChannel) {
     );
     return;
   }
+  channel._pc._finishSctpConnectedTransition();
+  if (channel._openEventDispatched || channel._readyState !== "open") return;
   channel._openEventDispatched = true;
   channel.dispatchEvent(makeEvent("open"));
 }

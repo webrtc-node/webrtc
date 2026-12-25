@@ -182,6 +182,9 @@ export class RTCIceTransport extends SimpleEventTarget {
 export class RTCDtlsTransport extends SimpleEventTarget {
   _pc: RTCPeerConnection;
   iceTransport: RTCIceTransport;
+  // The association can be known before the connection state is reported.
+  _carriesAssociation = false;
+  #dispatchedState: RTCDtlsTransportState = "new";
   declare onstatechange: EventHandler;
   declare onerror: EventHandler;
 
@@ -195,11 +198,17 @@ export class RTCDtlsTransport extends SimpleEventTarget {
 
   get state(): RTCDtlsTransportState {
     if (this._pc._closed || this._pc._remoteTransportClosed) return "closed";
-    if (this._pc.connectionState === "connected" || this._pc._sctpTransport?._state === "connected")
-      return "connected";
+    if (this._pc.connectionState === "connected" || this._carriesAssociation) return "connected";
     if (this._pc.connectionState === "failed") return "failed";
     if (!this._pc.localDescription || !this._pc.remoteDescription) return "new";
     return "connecting";
+  }
+
+  _dispatchStateChange() {
+    const { state } = this;
+    if (this._pc._closed || state === this.#dispatchedState) return;
+    this.#dispatchedState = state;
+    this.dispatchEvent(makeEvent("statechange"));
   }
 
   getRemoteCertificates(): ArrayBuffer[] {
