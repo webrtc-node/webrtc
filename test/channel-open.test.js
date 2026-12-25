@@ -101,7 +101,7 @@ test("channels closed while SCTP connects do not stay open on the other side", a
   await Promise.all(Array.from({ length: 8 }, run));
 });
 
-test("channels without a stream close and the others open", async () => {
+test("channels without a stream report an error and close, and the others open", async () => {
   const offerer = new RTCPeerConnection();
   const answerer = new RTCPeerConnection();
   offerer.onicecandidate = ({ candidate }) => answerer.addIceCandidate(candidate);
@@ -109,6 +109,11 @@ test("channels without a stream close and the others open", async () => {
   try {
     // Each peer can open half of the 1024 streams.
     const channels = Array.from({ length: 520 }, () => offerer.createDataChannel("channel"));
+    const events = [];
+    for (const channel of channels) {
+      channel.onerror = ({ error }) => events.push(error.errorDetail);
+      channel.onclose = () => events.push("close");
+    }
     await offerer.setLocalDescription();
     await answerer.setRemoteDescription(offerer.localDescription);
     await answerer.setLocalDescription();
@@ -117,6 +122,7 @@ test("channels without a stream close and the others open", async () => {
     const deadline = Date.now() + 10_000;
     while (count("connecting") && Date.now() < deadline) await delay(20);
     assert.deepEqual([count("open"), count("closed")], [512, 8]);
+    assert.deepEqual(events, Array(8).fill(["data-channel-failure", "close"]).flat());
     assert.throws(() => offerer.createDataChannel("late"), { name: "OperationError" });
 
     // A closed channel gives its stream back.

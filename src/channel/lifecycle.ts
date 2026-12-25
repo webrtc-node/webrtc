@@ -101,6 +101,14 @@ function handleNativeCloseEvent(channel: RTCDataChannel) {
     channel._readyState = "closing";
     channel.dispatchEvent(makeEvent("closing"));
     setImmediate(() => channel._finishRemoteClose());
+  } else if (
+    channel._readyState === "connecting" &&
+    channel._createdLocally &&
+    channel._native.id === null &&
+    !channel._pc._associationEnded
+  ) {
+    // Native closes the channels that got no stream when SCTP connected.
+    handleClose(channel, noStreamError());
   } else {
     channel._handleClose();
   }
@@ -154,14 +162,15 @@ export function failChannelCreation(channel: RTCDataChannel) {
   setImmediate(() => {
     if (channel._readyState !== "connecting") return;
     channel._native.close();
-    handleClose(
-      channel,
-      new RTCError(
-        { errorDetail: "data-channel-failure" },
-        "No SCTP stream is available for this data channel",
-      ),
-    );
+    handleClose(channel, noStreamError());
   });
+}
+
+function noStreamError() {
+  return new RTCError(
+    { errorDetail: "data-channel-failure" },
+    "No SCTP stream is available for this data channel",
+  );
 }
 
 export function handleClose(channel: RTCDataChannel, error?: RTCError) {
