@@ -308,33 +308,16 @@ private:
 			return Napi::String::New(env, *text);
 
 		auto &payload = std::get<rtc::binary>(data);
-		if (payload.empty())
-			return Napi::ArrayBuffer::New(env, 0);
-
-		// Copying small payloads is cheaper than a finalizer-tracked external buffer.
-		if (payload.size() > SMALL_PAYLOAD_COPY_BYTES) {
-			auto bytes = std::make_unique<rtc::binary>(std::move(payload));
-			napi_value buffer;
-			const napi_status status = napi_create_external_arraybuffer(
-			    env, bytes->data(), bytes->size(),
-			    [](napi_env, void *, void *hint) { delete static_cast<rtc::binary *>(hint); },
-			    bytes.get(), &buffer);
-			if (status == napi_ok) {
-				bytes.release();
-				return Napi::Value(env, buffer);
-			}
-			// Runtimes with a V8 memory cage, such as Electron, reject external buffers.
-			payload = std::move(*bytes);
-		}
-
+		// Always copy. When V8 frees an external buffer while Node.js shuts down, Node.js
+		// can signal a closed libuv handle, which aborts the process on Windows.
 		Napi::ArrayBuffer copy = Napi::ArrayBuffer::New(env, payload.size());
-		std::memcpy(copy.Data(), payload.data(), payload.size());
+		if (!payload.empty())
+			std::memcpy(copy.Data(), payload.data(), payload.size());
 		return copy;
 	}
 
 	static Napi::Object EventToObject(Napi::Env env, NativeEvent &event);
 
-	static constexpr size_t SMALL_PAYLOAD_COPY_BYTES = 16 * 1024;
 	// Matches MESSAGE_OVERHEAD in src/channel/receive-window.ts.
 	static constexpr size_t MESSAGE_OVERHEAD = 256;
 	// Matches MAX_QUEUED_COST in src/channel/receive-window.ts.

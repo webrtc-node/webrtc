@@ -56,6 +56,8 @@ shows what to change in your code.
 - Connect after the first offer was rolled back.
 - Correct offers that follow an exchange without data channels.
 - Accept a new `iceTransportPolicy` until gathering starts.
+- On Windows, Node.js could abort while it exited after receiving binary messages
+  above 16 KB.
 
 ### Native dependencies
 
