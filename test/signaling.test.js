@@ -645,13 +645,13 @@ test("either side can renegotiate after a remote ICE restart that native cannot 
   const [page, node] = peers(t);
   nonstandard.configurePeerConnection(node, { enableIceUdpMux: true });
   const channel = page.createDataChannel("restart");
-  const opened = waitFor(channel, "open");
+  const opened = Promise.all([waitFor(channel, "open"), waitFor(node, "datachannel")]);
   trickle(page, node);
   await page.setLocalDescription();
   await node.setRemoteDescription(page.localDescription);
   await node.setLocalDescription();
   await page.setRemoteDescription(node.localDescription);
-  await opened;
+  const [, { channel: remoteChannel }] = await opened;
 
   // A browser answers and offers with new credentials from here on.
   const restarted = (type) => ({
@@ -671,7 +671,7 @@ test("either side can renegotiate after a remote ICE restart that native cannot 
     assert.equal(node.signalingState, "stable");
   }
   const message = waitFor(channel, "message");
-  node._channels.values().next().value.send("still connected");
+  remoteChannel.send("still connected");
   assert.equal((await message).data, "still connected");
 
   function trickle(...pair) {

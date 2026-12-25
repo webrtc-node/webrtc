@@ -22,6 +22,7 @@ async function createChannelsDuringClose() {
     await opened;
     const errors = [];
     channel.onerror = ({ error }) => errors.push(error.errorDetail);
+    local.onicecandidate = null; // A closed peer rejects candidates.
     remote.close();
     for (let created = 0; created < 4000 && local.connectionState === "connected"; created++) {
       local.createDataChannel("late");

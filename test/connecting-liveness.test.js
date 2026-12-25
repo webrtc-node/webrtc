@@ -70,7 +70,10 @@ test("an idle open connection keeps the process alive until each side closes", a
 
 test("closing one side releases the other when its connection fails", async () => {
   const script = `${connect}
-    a.createDataChannel("remote-close").onopen = () => a.close();
+    a.createDataChannel("remote-close").onopen = () => {
+      b.onicecandidate = null; // A closed peer rejects candidates.
+      a.close();
+    };
     b.onconnectionstatechange = () => console.log(b.connectionState);
     negotiate();`;
   assert.match(await run(["-e", script]), /connected\nfailed$/);
@@ -98,7 +101,10 @@ test("a remote peer that disappears releases the event loop", { timeout: 60000 }
       const child = fork(process.argv[1], { env: { ...process.env, ANSWERER: "1" } });
       receive(child);
       signal(child);
-      peer.createDataChannel("abandoned").onopen = () => child.kill("SIGKILL");
+      peer.createDataChannel("abandoned").onopen = () => {
+        peer.onicecandidate = null; // Nobody receives them any more.
+        child.kill("SIGKILL");
+      };
       peer.onconnectionstatechange = () => console.log(peer.connectionState);
       peer.setLocalDescription()
         .then(() => child.send({ description: peer.localDescription.toJSON() }));

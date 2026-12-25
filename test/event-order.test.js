@@ -94,6 +94,7 @@ test("a peer close ends every channel before the connection reports a failure", 
       resolve();
     };
   });
+  peer.onicecandidate = null; // A closed peer rejects candidates.
   remote.close();
   await failed;
   assert.equal(events.pop(), "failed");
