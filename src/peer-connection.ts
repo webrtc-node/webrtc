@@ -573,7 +573,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
       ) {
         return new UnsupportedNativeDataChannel(label, { ...options, id: options.id });
       }
-      throw error;
+      throw mapNativeError(error);
     }
   }
 
