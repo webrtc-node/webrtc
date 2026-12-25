@@ -143,6 +143,7 @@ void ConfigureSctp() {
 	settings.maxRetransmitAttempts = 10;
 	// The default of 1 MiB limits a connection to 1 MiB per round trip
 	settings.recvBufferSize = 4 * 1024 * 1024;
+	settings.congestionControlModule = 4; // CUBIC, as TCP uses on most systems
 	rtc::SetSctpSettings(std::move(settings));
 }
 
