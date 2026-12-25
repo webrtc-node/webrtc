@@ -267,3 +267,34 @@ for (const restart of ["createOffer({ iceRestart: true })", "restartIce()"]) {
     await ping(remote, channel, "from b");
   });
 }
+
+test("candidates of a restart offer wait for the local answer", async (t) => {
+  const offerer = new RTCPeerConnection();
+  const answerer = new RTCPeerConnection();
+  t.after(() => {
+    offerer.close();
+    answerer.close();
+  });
+  const channel = offerer.createDataChannel("restart");
+  const opened = once(channel, "open");
+  offerer.onicecandidate = ({ candidate }) => answerer.addIceCandidate(candidate);
+  answerer.onicecandidate = ({ candidate }) => offerer.addIceCandidate(candidate);
+  await offerer.setLocalDescription();
+  await answerer.setRemoteDescription(offerer.localDescription);
+  await answerer.setLocalDescription();
+  await offerer.setRemoteDescription(answerer.localDescription);
+  await opened;
+
+  const candidates = [];
+  offerer.onicecandidate = ({ candidate }) => candidate?.candidate && candidates.push(candidate);
+  offerer.restartIce();
+  await offerer.setLocalDescription();
+  while (offerer.iceGatheringState !== "complete") await once(offerer, "icegatheringstatechange");
+  await answerer.setRemoteDescription(offerer.localDescription);
+  assert.ok(candidates.length > 0);
+  for (const candidate of candidates) await answerer.addIceCandidate(candidate);
+  await answerer.setLocalDescription();
+  await offerer.setRemoteDescription(answerer.localDescription);
+  assert.equal(answerer.signalingState, "stable");
+  assert.equal(channel.readyState, "open");
+});

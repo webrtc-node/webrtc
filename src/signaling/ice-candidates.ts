@@ -118,6 +118,8 @@ function nativeUsesRemoteGeneration(
   pc: RTCPeerConnection,
   description: SessionDescriptionType | null,
 ) {
+  // Candidates for a restart wait until native starts the new generation, too.
+  if (pc._previousIceGeneration) return false;
   if (
     !hasDataMediaSection(pc._currentLocalDescription) ||
     !hasDataMediaSection(pc._currentRemoteDescription)
