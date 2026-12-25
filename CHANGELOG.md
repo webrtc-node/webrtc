@@ -4,6 +4,61 @@ Notable changes to `@webrtc-node/webrtc`. Each release links to its GitHub
 release notes, which include the validation evidence for that version. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.0.0-rc.1] - 2026-12-25
+
+The first release candidate of 1.0. Install it with
+`npm install @webrtc-node/webrtc@next`. The [upgrade page](docs/upgrading.md)
+shows what to change in your code.
+
+### Breaking changes
+
+- An open connection keeps Node.js running until `close()` or failure.
+- `new RTCCertificate()` throws a `TypeError`. Use
+  `RTCPeerConnection.generateCertificate()`.
+- `Event`, `EventTarget` and `MessageEvent` are no longer exported. Peers and
+  channels accept events made with the Node.js globals.
+- `nonstandard.native` is removed.
+- A `WEBRTC_NODE_NATIVE_PATH` that does not exist is an error.
+- `close()` keeps the last `iceGatheringState`.
+
+### Added
+
+- ICE restart moves a connection to a new network path while its channels stay
+  open, also when it is requested before the first answer.
+- `RTCPeerConnection.getStats()` for connections and data channels, so libraries
+  such as simple-peer work. The [library guide](docs/libraries.md) lists the
+  tested ones.
+- The legacy callback forms of the signaling methods.
+- `iceUdpMuxPort` in `nonstandard.configurePeerConnection()`, for servers with
+  several `IceUdpMuxListener` objects. A listener opened on port 0 reports its port.
+
+### Changed
+
+- When the other side closes the connection, data channels close before
+  `connectionState` becomes `failed`.
+- `createDataChannel()` and `send()` no longer throw while the other side is
+  closing the connection.
+
+### Performance
+
+- Received packets no longer wake a second thread: lower latency and CPU use, and
+  higher throughput for large messages.
+- Idle connections use far less CPU on Linux servers with many peers, and each
+  connection uses less memory.
+- Connections open faster when packets are lost during setup.
+- The package loads faster.
+
+### Fixed
+
+- Connect after the first offer was rolled back.
+- Correct offers that follow an exchange without data channels.
+- Accept a new `iceTransportPolicy` until gathering starts.
+
+### Native dependencies
+
+- Update the pinned libdatachannel revision to `7b43664`, libjuice to `bc1adce`
+  and usrsctp to `cedf922`.
+
 ## [0.4.1] - 2026-12-25
 
 This release fixes stalls, crashes and lost messages that also affect earlier
@@ -444,6 +499,7 @@ for (const candidate of pendingCandidates) {
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[1.0.0-rc.1]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.0-rc.1
 [0.4.1]: https://github.com/webrtc-node/webrtc/releases/tag/v0.4.1
 [0.4.0]: https://github.com/webrtc-node/webrtc/releases/tag/v0.4.0
 [0.3.7]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.7
