@@ -16,6 +16,10 @@ async function offerWithCandidates(t, line) {
   return sdp;
 }
 
+function threadCount() {
+  return Number(/Threads:\s+(\d+)/.exec(fs.readFileSync("/proc/self/status", "utf8"))[1]);
+}
+
 test("a remote offer with many address candidates stays within the limit", async (t) => {
   const sdp = await offerWithCandidates(
     t,
@@ -41,8 +45,6 @@ test("a remote offer with many hostname candidates stays within the limit", asyn
     t.skip("thread count is read from /proc on Linux only");
     return;
   }
-  const threadCount = () =>
-    Number(/Threads:\s+(\d+)/.exec(fs.readFileSync("/proc/self/status", "utf8"))[1]);
   const sdp = await offerWithCandidates(
     t,
     (i) => `a=candidate:${i} 1 UDP ${2000 + i} host-${i}.invalid 9 typ host\r\n`,
@@ -56,4 +58,42 @@ test("a remote offer with many hostname candidates stays within the limit", asyn
   const grew = threadCount() - before;
 
   assert.ok(grew < 1000, `thread count grew by ${grew}`);
+});
+
+test("a remote answer with many hostname candidates stays within the limit", async (t) => {
+  if (process.platform !== "linux") {
+    t.skip("thread count is read from /proc on Linux only");
+    return;
+  }
+  const offerer = new RTCPeerConnection();
+  const answerer = new RTCPeerConnection();
+  t.after(() => {
+    offerer.close();
+    answerer.close();
+  });
+  const channel = offerer.createDataChannel("limit");
+  const opened = new Promise((resolve) => {
+    channel.onopen = resolve;
+  });
+  await offerer.setLocalDescription();
+  await answerer.setRemoteDescription(offerer.localDescription);
+  await answerer.setLocalDescription();
+  // The usable candidates come first, so the peers still connect.
+  await new Promise((resolve) => {
+    if (answerer.iceGatheringState === "complete") resolve();
+    answerer.onicegatheringstatechange = () => {
+      if (answerer.iceGatheringState === "complete") resolve();
+    };
+  });
+  let sdp = answerer.localDescription.sdp;
+  for (let i = 0; i < 6000; i += 1) {
+    sdp += `a=candidate:${i} 1 UDP ${2000 + i} host-${i}.invalid 9 typ host\r\n`;
+  }
+
+  const before = threadCount();
+  await offerer.setRemoteDescription({ type: "answer", sdp });
+  const grew = threadCount() - before;
+
+  assert.ok(grew < 1000, `thread count grew by ${grew}`);
+  await opened;
 });

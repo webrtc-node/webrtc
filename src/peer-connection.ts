@@ -40,6 +40,7 @@ import {
   DEFAULT_SCTP_MAX_MESSAGE_SIZE,
   INITIAL_SCTP_MAX_MESSAGE_SIZE,
   LIBDATACHANNEL_SCTP_MAX_CHANNELS,
+  MAX_REMOTE_ICE_CANDIDATES,
 } from "./constants";
 import type { ChannelEvent, NormalizedDataChannelInit } from "./data-channel";
 import {
@@ -90,6 +91,7 @@ import {
   hasDifferentIceCredentials,
   hasTrickleIceOption,
   isDataTransportCandidate,
+  limitIceCandidateLinesInDescription,
   markJsOnlyIceRestart,
   maxMessageSizeFromSdp,
   normalizeAddIceCandidateInput,
@@ -1123,8 +1125,17 @@ export class RTCPeerConnection extends SimpleEventTarget {
         (candidate) => isDataTransportCandidate(parsedDescription, candidate),
       );
       const deferredCandidatesForNative = normalized.type === "offer" ? suppliedCandidates : [];
+      let candidatesForwarded = 0;
       if (deferredCandidatesForNative.length > 0) {
         nativeRemoteDescription = stripIceCandidateLinesFromDescription(remoteDescription);
+      } else if (suppliedCandidates.length > 0) {
+        // An answer keeps its candidates, so that native rejects an invalid one
+        // together with the description.
+        nativeRemoteDescription = limitIceCandidateLinesInDescription(
+          remoteDescription,
+          MAX_REMOTE_ICE_CANDIDATES,
+        );
+        candidatesForwarded = Math.min(suppliedCandidates.length, MAX_REMOTE_ICE_CANDIDATES);
       }
       this._setNativeRemoteDescription(nativeRemoteDescription);
       if (
@@ -1136,6 +1147,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         this._remoteIceCandidates = [];
         this._pairedPeer = null;
       }
+      this._remoteCandidatesForwardedToNative += candidatesForwarded;
       for (const candidate of suppliedCandidates) rememberRemoteIceCandidate(this, candidate);
       queuePendingRemoteCandidatesForNative(this, deferredCandidatesForNative);
       this._canTrickleIceCandidates = hasTrickleIceOption(remoteDescription);

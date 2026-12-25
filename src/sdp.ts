@@ -677,17 +677,41 @@ export function isIceCandidateLine(line: string): boolean {
 export function stripIceCandidateLinesFromDescription<D extends MaybeDescription>(
   description: D,
 ): D | RTCSessionDescription {
+  return filterDescriptionLines(description, (line) => !isIceCandidateLine(line));
+}
+
+// Keeps the first candidates of each media section.
+export function limitIceCandidateLinesInDescription<D extends MaybeDescription>(
+  description: D,
+  limit: number,
+): D | RTCSessionDescription {
+  let section: SdpMediaSection | null = null;
+  let count = 0;
+  return filterDescriptionLines(description, (line, current) => {
+    if (current !== section) {
+      section = current;
+      count = 0;
+    }
+    if (!line.startsWith("a=candidate:")) return true;
+    count += 1;
+    return count <= limit;
+  });
+}
+
+function filterDescriptionLines<D extends MaybeDescription>(
+  description: D,
+  keep: (line: string, section: SdpMediaSection) => boolean,
+): D | RTCSessionDescription {
   if (!description?.sdp || isNoMediaSdp(description)) return description;
   const parsed = parseSdpMediaSections(description.sdp);
-  let stripped = false;
+  let changed = false;
   for (const section of parsed.mediaSections) {
-    section.lines = section.lines.filter((line) => {
-      if (!isIceCandidateLine(line)) return true;
-      stripped = true;
-      return false;
-    });
+    const lines = section.lines.filter((line) => keep(line, section));
+    if (lines.length === section.lines.length) continue;
+    section.lines = lines;
+    changed = true;
   }
-  if (!stripped) return description;
+  if (!changed) return description;
   const result = new RTCSessionDescription({
     type: description.type,
     sdp: serializeSdp(parsed.sessionLines, parsed.mediaSections),
