@@ -4,6 +4,25 @@ Notable changes to `@webrtc-node/webrtc`. Each release links to its GitHub
 release notes, which include the validation evidence for that version. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- Messages that arrived in the moment a channel opened could be lost.
+- A connection could stop sending after packet loss.
+- Connections could become very slow after packet loss during setup, and rarely
+  freeze with a TURN server.
+- Data channels that wait for their event now count towards the receive limit.
+- Remote ICE candidates past the limit no longer slow down `addIceCandidate()`.
+- Memory of closed data channels is released sooner.
+- Child processes no longer inherit the sockets of a peer connection.
+- A rare crash when the process exits while connecting.
+
+### Native dependencies
+
+- Update the pinned libdatachannel revision to `f19a9ae`, libjuice to `d63db76` and
+  usrsctp to `9bde3ad`.
+
 ## [1.0.0-rc.1] - 2026-12-25
 
 The first release candidate of 1.0. Install it with
