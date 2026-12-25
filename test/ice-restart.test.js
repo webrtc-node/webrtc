@@ -289,9 +289,13 @@ test("candidates of a restart offer wait for the local answer", async (t) => {
   offerer.onicecandidate = ({ candidate }) => candidate?.candidate && candidates.push(candidate);
   offerer.restartIce();
   await offerer.setLocalDescription();
-  while (offerer.iceGatheringState !== "complete") await once(offerer, "icegatheringstatechange");
+  // iceGatheringState is still "complete" from the first generation at this point.
+  await until(
+    offerer,
+    "icegatheringstatechange",
+    () => candidates.length > 0 && offerer.iceGatheringState === "complete",
+  );
   await answerer.setRemoteDescription(offerer.localDescription);
-  assert.ok(candidates.length > 0);
   for (const candidate of candidates) await answerer.addIceCandidate(candidate);
   await answerer.setLocalDescription();
   await offerer.setRemoteDescription(answerer.localDescription);
