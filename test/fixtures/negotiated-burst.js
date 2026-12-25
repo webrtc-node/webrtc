@@ -42,10 +42,25 @@ async function run() {
   const remote = fork(__filename, ["remote"], { windowsHide: true });
   let received = 0;
   await new Promise((resolve) => {
-    const countMessage = () => {
-      if (++received === PEER_COUNT * MESSAGE_COUNT) resolve();
-    };
-    const peers = Array.from({ length: PEER_COUNT }, () => createPeer(() => {}, countMessage));
+    const counts = new Array(PEER_COUNT).fill(0);
+    const peers = Array.from({ length: PEER_COUNT }, (_, index) =>
+      createPeer(
+        () => {},
+        () => {
+          counts[index]++;
+          if (++received === PEER_COUNT * MESSAGE_COUNT) resolve();
+        },
+      ),
+    );
+    // Shows which peers are late before the test gives up.
+    setTimeout(() => {
+      for (const [index, peer] of peers.entries()) {
+        if (counts[index] === MESSAGE_COUNT) continue;
+        const { connectionState, iceConnectionState, iceGatheringState, signalingState } = peer;
+        const states = [connectionState, iceConnectionState, iceGatheringState, signalingState];
+        console.error(`Peer ${index}: ${counts[index]} messages, ${states.join(", ")}`);
+      }
+    }, 30000).unref();
     remote.once("message", (answers) => {
       for (const [index, peer] of peers.entries()) peer.setRemoteDescription(answers[index]);
     });
