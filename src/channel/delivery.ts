@@ -16,9 +16,9 @@ export function queueMessageEvents(channel: RTCDataChannel, events: MessagePaylo
   queueCountedMessageEvents(channel, events);
 }
 
-// For messages that the receive window already counts.
+// For messages that the receive window already counts. They can have been held
+// since before the peer failed, so they are still delivered.
 export function queueCountedMessageEvents(channel: RTCDataChannel, events: MessagePayload[]): void {
-  if (channel._peerFailureClosePending) return;
   for (const event of events) channel._queuedMessageEvents.push(event);
   channel._scheduleMessageEventFlush();
 }

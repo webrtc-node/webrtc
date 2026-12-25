@@ -45,8 +45,15 @@ export function queueNativeCloseEvent(channel: RTCDataChannel, peerFailure = fal
   if (peerFailure) {
     channel._peerFailureClosePending = true;
     // Preserve preceding receive tasks. A local close still takes effect immediately.
-    if (channel._readyState === "open" && !channel._queuedMessageEvents.length)
+    // A channel also stays open for its datachannel event and for held messages.
+    if (
+      channel._readyState === "open" &&
+      !channel._announcementPending &&
+      !channel._nativeEventDrainActive &&
+      !channel._queuedMessageEvents.length
+    ) {
       channel._readyState = "closing";
+    }
   }
   if (channel._nativeCloseEventQueued) return;
   channel._nativeCloseEventQueued = true;
@@ -67,6 +74,7 @@ function deferRemoteCloseUntilMessagesFlushed(channel: RTCDataChannel, callback:
     if (channel._readyState === "closed") return;
     if (
       Date.now() < notBefore ||
+      isAnnouncementDue(channel) ||
       channel._messageEventGateActive ||
       channel._messageEventFlushScheduled ||
       channel._queuedMessageEvents.length > 0
@@ -77,6 +85,15 @@ function deferRemoteCloseUntilMessagesFlushed(channel: RTCDataChannel, callback:
     callback();
   };
   setTimeout(closeAfterMessages, 0);
+}
+
+// The datachannel event and the messages behind it come before the close.
+// Without a listener for that event there is nothing to wait for.
+function isAnnouncementDue(channel: RTCDataChannel) {
+  return (
+    channel._nativeEventDrainActive ||
+    (channel._announcementPending && channel._pc._hasEventConsumer("datachannel"))
+  );
 }
 
 function handleNativeCloseEvent(channel: RTCDataChannel) {

@@ -32,6 +32,25 @@ test("traffic on another channel does not make a new channel lose its first mess
   assert.deepEqual(received, ["greeting 1", "greeting 2", "greeting 3", "greeting 4"]);
 });
 
+test("a peer close does not overtake a new channel and its message", async (t) => {
+  const { peer, remote } = await connect(t);
+  const events = [];
+  const closed = new Promise((resolve) => {
+    peer.ondatachannel = ({ channel }) => {
+      events.push(`datachannel ${channel.readyState}`);
+      channel.onopen = () => events.push("open");
+      channel.onmessage = ({ data }) => events.push(`${data} ${channel.readyState}`);
+      channel.onclose = () => {
+        events.push("close");
+        resolve();
+      };
+    };
+  });
+  remote.blockDuring("openSendAndClose");
+  await closed;
+  assert.deepEqual(events, ["datachannel open", "open", "only open", "close"]);
+});
+
 test("a peer close does not overtake a message received during another delivery", async (t) => {
   const { busy, remote } = await connect(t);
   const received = [];
