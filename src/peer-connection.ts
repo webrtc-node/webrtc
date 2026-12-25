@@ -720,9 +720,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
           );
         }
         const previousState = this._signalingState;
-        const rollingBackInitialOffer = !this._currentLocalDescription;
+        const rollingBackInitialOffer = !hasDataMediaSection(this._currentLocalDescription);
         const nativeBackedRollback =
-          !this._jsOnlyIceRestartOfferPending && hasDataMediaSection(this._localDescription);
+          !this._jsOnlyIceRestartOfferPending &&
+          (hasDataMediaSection(this._localDescription) ||
+            this._native?.signalingState === "have-local-offer");
         if (nativeBackedRollback) {
           this._suppressNextNativeSignalingState = "stable";
           try {
@@ -2083,6 +2085,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   }
 
   async _applyNoMediaLocalDescription(description: SessionDescriptionType | null) {
+    const previousState = this._signalingState;
     const localDescription = new RTCSessionDescription(description);
     if (localDescription.type === "offer") {
       setPendingLocalDescription(this, localDescription);
@@ -2097,7 +2100,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
       (description as SessionDescriptionType).type === "offer" ? "have-local-offer" : "stable";
     this._refreshIceRole();
     this._updateSctpTransport();
-    this._dispatchSignalingStateChange();
+    if (previousState !== this._signalingState) this._dispatchSignalingStateChange();
     await nextTask();
   }
 

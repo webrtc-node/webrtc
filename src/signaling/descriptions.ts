@@ -109,9 +109,11 @@ export function rollbackRemoteDescription(pc: RTCPeerConnection) {
 
 export async function implicitRollbackLocalDescription(pc: RTCPeerConnection) {
   const previousState = pc._signalingState;
-  const rollingBackInitialOffer = !pc._currentLocalDescription;
+  const rollingBackInitialOffer = !hasDataMediaSection(pc._currentLocalDescription);
   const nativeBackedRollback =
-    !pc._jsOnlyIceRestartOfferPending && hasDataMediaSection(pc._localDescription);
+    !pc._jsOnlyIceRestartOfferPending &&
+    (hasDataMediaSection(pc._localDescription) ||
+      pc._native?.signalingState === "have-local-offer");
   if (nativeBackedRollback) {
     pc._suppressNextNativeSignalingState = "stable";
     try {
