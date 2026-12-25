@@ -89,6 +89,8 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 
 	// Payloads wait in a per-channel backlog; the shared send worker drains busy
 	// channels in bounded turns instead of running one queued job per message.
+	// A small message that has nothing to wait for skips the worker, because waking
+	// that thread can take longer than sending the message.
 	template <typename Producer> bool Send(size_t size, Producer produce) {
 		if (closeRequested.load() || sendsCancelled.load() || !handoff->Accepting() ||
 		    !dataChannel->isOpen())
@@ -101,15 +103,10 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 		}
 		// Only this channel's JavaScript thread admits payloads, so capacity cannot shrink here.
 		auto data = produce();
-		bool schedule = false;
-		{
-			std::lock_guard lock(sendMutex);
-			backlog.Push({std::move(data), size});
-			pendingSendBytes.fetch_add(size);
-			schedule = BeginDrainLocked();
-		}
-		if (schedule)
-			ScheduleDrain();
+		if (CanSendDirectly(size))
+			HandOff(std::move(data));
+		else
+			Queue({std::move(data), size});
 		return true;
 	}
 
@@ -164,6 +161,9 @@ private:
 
 	using Backlog = webrtc_node::ChannelBacklog<PendingSend>;
 
+	// Larger messages take more than one packet, which would hold up JavaScript.
+	static constexpr size_t MAX_DIRECT_SEND = 1024;
+
 	// A busy channel holds one peer handoff token until its backlog is handed
 	// to SCTP, so peer teardown still waits for every accepted send.
 	bool BeginDrainLocked() {
@@ -172,6 +172,46 @@ private:
 		drainQueued = true;
 		handoffPending.emplace(*handoff);
 		return true;
+	}
+
+	bool CanSendDirectly(size_t size) {
+		// Another channel of this peer can keep the transport busy for longer.
+		if (size <= MAX_DIRECT_SEND && !handoff->HasPending())
+			return sendQueue->IsQuiet();
+		sendQueue->NoteBurst();
+		return false;
+	}
+
+	void Queue(PendingSend pending) {
+		bool schedule = false;
+		{
+			std::lock_guard lock(sendMutex);
+			const size_t size = pending.size;
+			backlog.Push(std::move(pending));
+			pendingSendBytes.fetch_add(size);
+			schedule = BeginDrainLocked();
+		}
+		if (schedule)
+			ScheduleDrain();
+	}
+
+	void HandOff(rtc::message_variant data) {
+		if (sendsCancelled.load() || !handoff->CanHandoff())
+			return;
+		try {
+			// A false result means SCTP buffered the accepted message; never resend it.
+			dataChannel->send(std::move(data));
+		} catch (const std::exception &error) {
+			// A message that loses the race against a close is not a channel error.
+			if (dataChannel->isClosed())
+				return;
+			NativeEvent event;
+			event.target = "datachannel";
+			event.type = "error";
+			event.channelId = id;
+			event.error = error.what();
+			Emit(std::move(event));
+		}
 	}
 
 	// Releases queued work that can no longer run; the caller must not hold sendMutex.
@@ -231,22 +271,7 @@ private:
 
 		size_t sentBytes = 0;
 		for (auto &pending : batch.messages) {
-			if (!sendsCancelled.load() && handoff->CanHandoff()) {
-				try {
-					// A false result means SCTP buffered the accepted message; never resend it.
-					dataChannel->send(std::move(pending.data));
-				} catch (const std::exception &error) {
-					// A message that loses the race against a close is not a channel error.
-					if (!dataChannel->isClosed()) {
-						NativeEvent event;
-						event.target = "datachannel";
-						event.type = "error";
-						event.channelId = id;
-						event.error = error.what();
-						Emit(std::move(event));
-					}
-				}
-			}
+			HandOff(std::move(pending.data));
 			// Decrease after the SCTP handoff so bufferedAmount never reports a false zero.
 			pendingSendBytes.fetch_sub(pending.size);
 			sentBytes += pending.size;
