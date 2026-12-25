@@ -37,6 +37,8 @@ from 0.3.7, read the changes of both versions.
   connection.
 - Report an `error` before `close` on every channel when the peer closes the
   connection, also over a slow network.
+- A browser notices reliably that the connection was closed. Its channels often
+  stayed open. Closing is also fast while the other side sends a lot of data.
 - A process that had closed many busy connections could stay alive forever at exit.
 - `send()` no longer throws while `readyState` is still `open` when the peer has
   just failed or closed the channel.
@@ -73,8 +75,8 @@ from 0.3.7, read the changes of both versions.
 
 ### Native dependencies
 
-- Update the pinned libdatachannel revision to `56cafaa`, libjuice to `20a036b`
-  and usrsctp to `660b0c3`.
+- Update the pinned libdatachannel revision to `f4f104d`, libjuice to `20a036b`
+  and usrsctp to `c7ea7fb`.
 
 ## [0.4.0] - 2026-12-25
 
