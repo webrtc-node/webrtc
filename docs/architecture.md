@@ -218,4 +218,4 @@ in separate Node environments.
 
 The public scope is `RTCPeerConnection` plus `RTCDataChannel` for the WebRTC
 data-channel profile. Media tracks, transceivers, RTP sender/receiver APIs,
-stats, DTMF, and capture devices are not implemented.
+media stats, DTMF, and capture devices are not implemented.

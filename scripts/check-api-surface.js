@@ -103,6 +103,7 @@ async function main() {
       RTCDtlsTransport: dtlsTransport,
       RTCIceTransport: iceTransport,
       RTCSctpTransport: sctpTransport,
+      RTCStatsReport: await peerConnection.getStats(),
       RTCPeerConnection: peerConnection,
     });
   } finally {

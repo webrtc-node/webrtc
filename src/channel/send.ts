@@ -75,8 +75,14 @@ function discardAfterPeerFailure(channel: RTCDataChannel, size: number): boolean
 }
 
 export function increaseBufferedAmount(channel: RTCDataChannel, size: number): void {
+  countSent(channel, size);
   channel._bufferedAmount += size;
   queueBufferedAmountDecrease(channel, size);
+}
+
+function countSent(channel: RTCDataChannel, size: number): void {
+  channel._messagesSent++;
+  channel._bytesSent += size;
 }
 
 function queueBufferedAmountDecrease(channel: RTCDataChannel, size: number): void {
@@ -202,6 +208,7 @@ function enqueueSend(
   channel._deferredSendCost += cost;
   channel._pendingSendCount += 1;
   if (channel._pendingSendCount === 1) channel._refreshEventInterest?.();
+  countSent(channel, size);
   channel._bufferedAmount += size;
   const run = async () => {
     try {

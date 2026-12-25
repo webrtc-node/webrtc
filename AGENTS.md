@@ -9,8 +9,8 @@ browser-compatible JavaScript semantics over libdatachannel-specific behavior,
 and document intentional divergences in `docs/divergences.md`.
 
 The exposed project scope is peer connections and data channels. Do not add
-media tracks, transceivers, RTP sender/receiver APIs, stats, DTMF, or browser
-device APIs.
+media tracks, transceivers, RTP sender/receiver APIs, media stats, DTMF, or
+browser device APIs. `getStats()` covers peer connections and data channels only.
 
 Reproduce transport defects in the owning dependency and follow its contribution
 rules. Prefer an upstream fix and a verified dependency update. Keep WebIDL,

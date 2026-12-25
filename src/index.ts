@@ -15,6 +15,7 @@ import {
 } from "./nonstandard";
 import { RTCPeerConnection } from "./peer-connection";
 import { RTCIceCandidate, RTCIceCandidatePair, RTCSessionDescription } from "./sdp";
+import { RTCStatsReport } from "./stats";
 import { RTCDtlsTransport, RTCIceTransport, RTCSctpTransport } from "./transports";
 
 export {
@@ -32,6 +33,7 @@ export {
   RTCPeerConnectionIceEvent,
   RTCSctpTransport,
   RTCSessionDescription,
+  RTCStatsReport,
 };
 
 // Web IDL interfaces name themselves in Object.prototype.toString().
@@ -49,6 +51,7 @@ for (const [name, type] of Object.entries({
   RTCPeerConnectionIceEvent,
   RTCSctpTransport,
   RTCSessionDescription,
+  RTCStatsReport,
 })) {
   Object.defineProperty(type.prototype, Symbol.toStringTag, {
     value: name,

@@ -122,11 +122,17 @@ export class RTCDataChannel extends SimpleEventTarget {
   }
 
   set _readyState(state: RTCDataChannelState) {
+    if (state === "open" && this._state !== "open") this._pc._dataChannelsOpened++;
+    if (state !== "open" && this._state === "open") this._pc._dataChannelsClosed++;
     this._state = state;
     this._refreshEventInterest?.();
   }
   _binaryType: BinaryType;
   _bufferedAmount: number;
+  _messagesSent = 0;
+  _bytesSent = 0;
+  _messagesReceived = 0;
+  _bytesReceived = 0;
   _bufferedAmountLowThreshold: number;
   _pendingBufferedAmountDecrease: number;
   _emptySendPending = false;
@@ -205,6 +211,7 @@ export class RTCDataChannel extends SimpleEventTarget {
     this._state =
       initialReadyState ||
       (nativeChannel.isOpen ? "open" : nativeChannel.isClosed ? "closed" : "connecting");
+    if (this._state === "open") peerConnection._dataChannelsOpened++;
     this._binaryType = "arraybuffer";
     this._bufferedAmount = 0;
     this._bufferedAmountLowThreshold = 0;

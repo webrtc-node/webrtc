@@ -127,6 +127,8 @@ import {
 } from "./signaling/ice-candidates";
 import { withLegacyCallbacks } from "./signaling/legacy-callbacks";
 import { afterOperationsIdle, chainOperation, closeOperations } from "./signaling/operations";
+import type { RTCStatsReport } from "./stats";
+import { collectStats } from "./stats";
 import type { EventLoopHold } from "./timing";
 import { holdEventLoop, nextTask } from "./timing";
 import { RTCSctpTransport } from "./transports";
@@ -271,6 +273,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _pendingNativeDataChannelEvents: Map<number, ChannelEvent[]>;
   _usedDataChannelIds: Map<number, RTCDataChannel>;
   _localDataChannelCount: number;
+  _dataChannelsOpened = 0;
+  _dataChannelsClosed = 0;
   _dataChannelFlushScheduled: boolean;
   _dataChannelOpenRepairScheduled: boolean;
   _dataChannelOpenRepairDeadline: number;
@@ -382,6 +386,12 @@ export class RTCPeerConnection extends SimpleEventTarget {
 
   getConfiguration() {
     return cloneConfiguration(this._configuration);
+  }
+
+  // Without media there is no track to select, so only null is valid.
+  async getStats(selector: unknown = null): Promise<RTCStatsReport> {
+    if (selector !== null) throw new TypeError("getStats() selector must be null");
+    return collectStats(this);
   }
 
   _ensureNativePeerConnection() {

@@ -27,7 +27,12 @@ export type Checks = [
   Conforms<InstanceType<typeof Impl.RTCDtlsTransport>, Declared.RTCDtlsTransport>,
   Conforms<InstanceType<typeof Impl.RTCIceTransport>, Declared.RTCIceTransport>,
   Conforms<InstanceType<typeof Impl.RTCSctpTransport>, Declared.RTCSctpTransport>,
-  Conforms<InstanceType<typeof Impl.RTCPeerConnection>, Declared.RTCPeerConnection>,
+  // Entries are assembled dynamically; test/stats.test.js checks their members.
+  Conforms<keyof Declared.RTCStatsReport, keyof InstanceType<typeof Impl.RTCStatsReport>>,
+  Conforms<
+    InstanceType<typeof Impl.RTCPeerConnection>,
+    Omit<Declared.RTCPeerConnection, "getStats">
+  >,
   Conforms<
     typeof Impl.RTCPeerConnection.generateCertificate,
     typeof Declared.RTCPeerConnection.generateCertificate

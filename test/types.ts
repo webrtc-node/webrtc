@@ -126,6 +126,13 @@ pc.setRemoteDescription(signaled);
 void domChannel;
 void domCandidate;
 void domDescription;
+pc.getStats().then((report) => {
+  const domReport: globalThis.RTCStatsReport = report;
+  void domReport;
+  for (const stats of report.values()) {
+    if (stats.type === "data-channel") stats.bytesSent.toFixed();
+  }
+});
 const peerState: RTCPeerConnectionState = pc.connectionState;
 const signalingState: RTCSignalingState = pc.signalingState;
 const candidateProtocol: RTCIceProtocol | null = candidate.protocol;

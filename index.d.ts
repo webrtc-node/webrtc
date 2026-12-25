@@ -355,6 +355,97 @@ export class RTCSctpTransport extends EventTarget<RTCSctpTransportEventMap> {
   onstatechange: ((event: Event) => void) | null;
 }
 
+export interface RTCStats {
+  readonly id: string;
+  readonly timestamp: number;
+}
+
+export interface RTCPeerConnectionStats extends RTCStats {
+  readonly type: "peer-connection";
+  readonly dataChannelsOpened: number;
+  readonly dataChannelsClosed: number;
+}
+
+export interface RTCTransportStats extends RTCStats {
+  readonly type: "transport";
+  readonly dtlsState: RTCDtlsTransportState;
+  readonly iceState: RTCIceTransportState;
+  readonly iceRole: RTCIceRole;
+  readonly iceLocalUsernameFragment?: string;
+  readonly selectedCandidatePairId?: string;
+  readonly localCertificateId?: string;
+}
+
+export interface RTCIceCandidatePairStats extends RTCStats {
+  readonly type: "candidate-pair";
+  readonly transportId: string;
+  readonly localCandidateId: string;
+  readonly remoteCandidateId: string;
+  readonly state: "succeeded" | "failed";
+  readonly nominated?: boolean;
+}
+
+export interface RTCIceCandidateStats extends RTCStats {
+  readonly type: "local-candidate" | "remote-candidate";
+  readonly transportId: string;
+  readonly address?: string;
+  readonly port?: number;
+  readonly protocol?: RTCIceProtocol;
+  readonly candidateType?: RTCIceCandidateType;
+  readonly priority?: number;
+  readonly foundation?: string;
+  readonly relatedAddress?: string;
+  readonly relatedPort?: number;
+  readonly usernameFragment?: string;
+  readonly tcpType?: RTCIceTcpCandidateType;
+}
+
+export interface RTCDataChannelStats extends RTCStats {
+  readonly type: "data-channel";
+  readonly label: string;
+  readonly protocol: string;
+  readonly dataChannelIdentifier?: number;
+  readonly state: RTCDataChannelState;
+  readonly messagesSent: number;
+  readonly bytesSent: number;
+  readonly messagesReceived: number;
+  readonly bytesReceived: number;
+}
+
+export interface RTCCertificateStats extends RTCStats {
+  readonly type: "certificate";
+  readonly fingerprint: string;
+  readonly fingerprintAlgorithm: string;
+  readonly base64Certificate: string;
+}
+
+export type RTCStatsReportEntry =
+  | RTCPeerConnectionStats
+  | RTCTransportStats
+  | RTCIceCandidatePairStats
+  | RTCIceCandidateStats
+  | RTCDataChannelStats
+  | RTCCertificateStats;
+
+export class RTCStatsReport implements ReadonlyMap<string, RTCStatsReportEntry> {
+  private constructor();
+  readonly size: number;
+  get(id: string): RTCStatsReportEntry | undefined;
+  has(id: string): boolean;
+  keys(): IterableIterator<string>;
+  values(): IterableIterator<RTCStatsReportEntry>;
+  entries(): IterableIterator<[string, RTCStatsReportEntry]>;
+  [Symbol.iterator](): IterableIterator<[string, RTCStatsReportEntry]>;
+  forEach(
+    callback: (
+      stats: RTCStatsReportEntry,
+      id: string,
+      report: ReadonlyMap<string, RTCStatsReportEntry>,
+    ) => void,
+    thisArg?: unknown,
+  ): void;
+}
+
 export interface RTCPeerConnectionEventMap {
   connectionstatechange: Event;
   datachannel: RTCDataChannelEvent;
@@ -426,6 +517,7 @@ export class RTCPeerConnection extends EventTarget<RTCPeerConnectionEventMap> {
   addIceCandidate(candidate?: RTCIceCandidateInit | RTCIceCandidate | null): Promise<void>;
   getConfiguration(): RTCConfiguration;
   setConfiguration(configuration?: RTCConfigurationInput): void;
+  getStats(selector?: null): Promise<RTCStatsReport>;
   restartIce(): void;
   close(): void;
 }

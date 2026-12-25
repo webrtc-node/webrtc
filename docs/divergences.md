@@ -57,7 +57,7 @@ edge case remains outside the selected expected-pass set.
 ## Media APIs
 
 This package intentionally excludes media tracks, transceivers, RTP
-senders/receivers, stats, DTMF, capture devices, and `ontrack`. libdatachannel
+senders/receivers, media stats, DTMF, capture devices, and `ontrack`. libdatachannel
 has RTP/SRTP track primitives, but they do not map directly to the exposed
 `RTCPeerConnection` plus `RTCDataChannel` scope.
 
@@ -68,9 +68,21 @@ section, the answer accepts that section as `inactive` instead, because browsers
 with a `max-bundle` policy drop the whole bundle when it is rejected. No media
 is received or sent, and later offers keep all negotiated sections in order.
 
-`getStats()` does not exist, including for data channels and ICE candidate
-pairs. Use `getSelectedCandidatePair()` and `bufferedAmount` for basic
-monitoring.
+`getStats()` reports `peer-connection`, `transport`, `candidate-pair`,
+`local-candidate`, `remote-candidate`, `data-channel` and `certificate` entries.
+Its limits are:
+
+- A member is absent when its value is not known. Round-trip times, packet
+  counts and transport byte counts are never reported. Each data channel counts
+  its own messages and bytes.
+- Only the selected candidate pair is listed, and `nominated` is present only
+  once ICE is `completed`.
+- The remote certificate is not listed. A peer-reflexive remote candidate has no
+  address unless the remote side also signaled that address.
+- A closed channel no longer has an entry. It still counts in
+  `dataChannelsOpened` and `dataChannelsClosed`.
+- A selector other than `null` is rejected with a `TypeError`, because there are
+  no media tracks to select.
 
 Impact: media-oriented WPT files are marked not applicable in
 `wpt-manifest.json`.
