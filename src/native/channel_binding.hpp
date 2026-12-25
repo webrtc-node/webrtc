@@ -427,10 +427,19 @@ public:
 		if (!info[0].IsExternal())
 			throw Napi::TypeError::New(info.Env(), "NativeDataChannel requires a native binding");
 		binding_ = *info[0].As<Napi::External<std::shared_ptr<ChannelBinding>>>().Data();
+		// V8 only sees this small object, so tell it what a collection would release.
+		externalMemory = static_cast<int64_t>(binding_->MemoryCost());
+		Napi::MemoryManagement::AdjustExternalMemory(info.Env(), externalMemory);
+	}
+
+	~NativeDataChannel() {
+		if (externalMemory > 0)
+			Napi::MemoryManagement::AdjustExternalMemory(Env(), -externalMemory);
 	}
 
 private:
 	std::shared_ptr<ChannelBinding> binding_;
+	int64_t externalMemory = 0;
 
 	Napi::Value SendString(const Napi::CallbackInfo &info) {
 		Napi::Env env = info.Env();

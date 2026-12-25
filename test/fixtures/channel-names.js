@@ -5,7 +5,9 @@ const { parentPort, workerData } = require("node:worker_threads");
 const { once } = require("node:events");
 const { RTCPeerConnection } = require("../..");
 
-const { size, count, opened } = workerData;
+// Runs in a worker, or in a child process that must not share its memory.
+const { size, count, opened } = workerData ?? { size: 60000, count: 3000 };
+const send = (message) => (parentPort ? parentPort.postMessage(message) : process.send(message));
 const name = "n".repeat(size);
 const peer = new RTCPeerConnection();
 const control = peer.createDataChannel("control");
@@ -18,14 +20,14 @@ async function run() {
     await Promise.all(channels.map((channel) => once(channel, "open")));
     for (const channel of channels) channel.close();
     await Promise.all(channels.map((channel) => once(channel, "close")));
-    Atomics.add(opened, 0, 50);
+    if (opened) Atomics.add(opened, 0, 50);
   }
-  parentPort.postMessage({ done: true });
+  send({ done: true });
 }
 
 control.onopen = run;
 peer.onicegatheringstatechange = () => {
-  if (peer.iceGatheringState === "complete") parentPort.postMessage(peer.localDescription.toJSON());
+  if (peer.iceGatheringState === "complete") send(peer.localDescription.toJSON());
 };
-parentPort.on("message", (answer) => peer.setRemoteDescription(answer));
+(parentPort ?? process).on("message", (answer) => peer.setRemoteDescription(answer));
 peer.setLocalDescription();
