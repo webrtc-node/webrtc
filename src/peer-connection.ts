@@ -2054,10 +2054,14 @@ export class RTCPeerConnection extends SimpleEventTarget {
     );
   }
 
-  // Before the first answer there is no connection to restart, and native keeps
-  // the credentials that it gathers with.
+  // Only a negotiated ICE generation can restart. Once gathering has started,
+  // the native credentials of the initial offer stay in use.
   _discardIceRestartBeforeConnection() {
-    if (!this._currentLocalDescription && hasDataMediaSection(this._pendingLocalDescription)) {
+    if (this._canApplyNativeIceCredentials()) return;
+    if (
+      !hasDataMediaSection(this._currentLocalDescription) ||
+      !hasDataMediaSection(this._currentRemoteDescription)
+    ) {
       this._clearIceRestartRequest();
     }
   }
