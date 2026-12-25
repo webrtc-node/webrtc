@@ -6,7 +6,10 @@ const { once } = require("node:events");
 const { RTCPeerConnection } = require("../..");
 
 // Runs in a worker, or in a child process that must not share its memory.
-const { size, count, opened } = workerData ?? { size: 60000, count: 3000 };
+const { size, count, opened } = workerData ?? {
+  size: 60000,
+  count: Number(process.argv[2] ?? 3000),
+};
 const send = (message) => (parentPort ? parentPort.postMessage(message) : process.send(message));
 const name = "n".repeat(size);
 const peer = new RTCPeerConnection();
