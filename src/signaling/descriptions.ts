@@ -2,7 +2,6 @@ import {
   registerLocalDescriptionForPairing,
   unregisterLocalDescriptionsForPairing,
 } from "../compatibility/local-peers";
-import { makeEvent } from "../events";
 import type { RTCPeerConnection } from "../peer-connection";
 import type { RTCSessionDescription as SessionDescriptionType } from "../sdp";
 import { hasDataMediaSection } from "../sdp";
@@ -110,7 +109,6 @@ export function rollbackRemoteDescription(pc: RTCPeerConnection) {
 
 export async function implicitRollbackLocalDescription(pc: RTCPeerConnection) {
   const previousState = pc._signalingState;
-  const previousGatheringState = pc._iceGatheringState;
   const rollingBackInitialOffer = !pc._currentLocalDescription;
   const nativeBackedRollback =
     !pc._jsOnlyIceRestartOfferPending && hasDataMediaSection(pc._localDescription);
@@ -131,10 +129,7 @@ export async function implicitRollbackLocalDescription(pc: RTCPeerConnection) {
   if (rollingBackInitialOffer) rollbackCandidateGathering(pc, nativeBackedRollback);
   pc._refreshIceRole();
   pc._updateSctpTransport();
-  if (previousGatheringState !== pc._iceGatheringState) {
-    pc.dispatchEvent(makeEvent("icegatheringstatechange"));
-    pc._iceTransport()?.dispatchEvent(makeEvent("gatheringstatechange"));
-  }
+  pc._dispatchIceGatheringStateChange();
   if (previousState !== pc._signalingState) pc._dispatchSignalingStateChange();
   await nextTask();
   if (pc._suppressNextNativeSignalingState === "stable")

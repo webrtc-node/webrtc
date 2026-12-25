@@ -214,6 +214,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _signalingState: RTCSignalingState;
   _lastDispatchedConnectionState: RTCPeerConnectionState;
   _lastDispatchedIceConnectionState: RTCIceConnectionState;
+  _lastDispatchedIceGatheringState: RTCIceGatheringState;
   _lastDispatchedSignalingState: RTCSignalingState;
   _suppressNextNativeSignalingState: string | null;
   _canTrickleIceCandidates: boolean | null;
@@ -239,6 +240,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   // restart is rolled back or the remote peer does not follow it.
   _previousIceGeneration: {
     localCandidates: RTCIceCandidate[];
+    gatheringState: RTCIceGatheringState;
     remoteCredentials: IceCredentials | null;
   } | null;
   // Queued candidates of the replaced generation precede this native event.
@@ -362,6 +364,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._iceConnectionState = "new";
     this._lastDispatchedConnectionState = "new";
     this._lastDispatchedIceConnectionState = "new";
+    this._lastDispatchedIceGatheringState = "new";
     this._remoteTransportClosed = false;
     this._iceGatheringState = "new";
     this._signalingState = "stable";
@@ -717,7 +720,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
           );
         }
         const previousState = this._signalingState;
-        const previousGatheringState = this._iceGatheringState;
         const rollingBackInitialOffer = !this._currentLocalDescription;
         const nativeBackedRollback =
           !this._jsOnlyIceRestartOfferPending && hasDataMediaSection(this._localDescription);
@@ -738,10 +740,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         if (rollingBackInitialOffer) rollbackCandidateGathering(this, nativeBackedRollback);
         this._refreshIceRole();
         this._updateSctpTransport();
-        if (previousGatheringState !== this._iceGatheringState) {
-          this.dispatchEvent(makeEvent("icegatheringstatechange"));
-          this._iceTransport()?.dispatchEvent(makeEvent("gatheringstatechange"));
-        }
+        this._dispatchIceGatheringStateChange();
         // Rollback starts outside "stable", so this always holds; the guard is kept.
         if ((previousState as RTCSignalingState) !== this._signalingState) {
           this._dispatchSignalingStateChange();
@@ -1603,6 +1602,14 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this.dispatchEvent(makeEvent("connectionstatechange"));
   }
 
+  // A restart can begin while the previous generation is still gathering.
+  _dispatchIceGatheringStateChange() {
+    if (this._iceGatheringState === this._lastDispatchedIceGatheringState) return;
+    this._lastDispatchedIceGatheringState = this._iceGatheringState;
+    this._iceTransport()?.dispatchEvent(makeEvent("gatheringstatechange"));
+    this.dispatchEvent(makeEvent("icegatheringstatechange"));
+  }
+
   _dispatchIceConnectionStateChange() {
     if (this._iceConnectionState === this._lastDispatchedIceConnectionState) return;
     this._lastDispatchedIceConnectionState = this._iceConnectionState;
@@ -1820,12 +1827,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
       if (restarting) this._previousIceGeneration = null;
       else {
         // The remote peer did not follow the restart, so native canceled it.
-        const previousState = this._iceGatheringState;
         this._restoreIceGeneration();
-        if (this._iceGatheringState !== previousState) {
-          this._iceTransport()?.dispatchEvent(makeEvent("gatheringstatechange"));
-          this.dispatchEvent(makeEvent("icegatheringstatechange"));
-        }
+        this._dispatchIceGatheringStateChange();
       }
     }
   }
@@ -1843,6 +1846,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _keepIceGeneration() {
     this._previousIceGeneration = {
       localCandidates: this._localIceCandidates,
+      gatheringState: this._iceGatheringState,
       remoteCredentials: this._nativeRemoteIceCredentials,
     };
   }
@@ -1855,8 +1859,30 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._localIceCandidates = previous.localCandidates;
     this._nativeRemoteIceCredentials = previous.remoteCredentials;
     this._ignoreStaleIceEvents("stable");
-    const state = this._native.iceGatheringState;
-    if (this._iceGatheringState !== "new") this._iceGatheringState = state;
+    this._iceGatheringState = previous.gatheringState;
+    if (previous.gatheringState !== "complete") this._replayIceGathering(this._native);
+  }
+
+  // The events of a generation that a restart interrupted were dropped.
+  _replayIceGathering(native: NativePeerConnection) {
+    const state = native.iceGatheringState;
+    if (state === "new") return;
+    const target = "peerconnection";
+    this._deferredIceEvents.push({ target, type: "icegatheringstatechange", state: "gathering" });
+    for (const { candidate, sdpMid } of extractIceCandidatesFromDescription(
+      native.localDescription(),
+    )) {
+      if (this._localIceCandidates.some((known) => known.candidate === candidate)) continue;
+      this._deferredIceEvents.push({
+        target,
+        type: "localcandidate",
+        candidate: { candidate, sdpMid: sdpMid ?? "0" },
+      });
+    }
+    if (state === "complete") {
+      this._deferredIceEvents.push({ target, type: "icegatheringstatechange", state });
+    }
+    this._scheduleDeferredIceEventFlush();
   }
 
   _ignoreStaleIceEvents(nativeSignalingState: string) {
@@ -2143,7 +2169,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
       }
       return;
     }
-    if (this._staleIceEventsUntil !== null) {
+    if (this._staleIceEventsUntil !== null && !this._processingDeferredIceEvent) {
       if (event.type === "localcandidate" || event.type === "icegatheringstatechange") return;
       if (event.type === "signalingstatechange" && event.state === this._staleIceEventsUntil)
         this._staleIceEventsUntil = null;
@@ -2227,8 +2253,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
           break;
         }
         this._iceGatheringState = event.state;
-        this._iceTransport()?.dispatchEvent(makeEvent("gatheringstatechange"));
-        this.dispatchEvent(makeEvent("icegatheringstatechange"));
+        this._dispatchIceGatheringStateChange();
         if (event.state === "gathering") this._reportUnsupportedIceServers();
         if (event.state === "complete") {
           this.dispatchEvent(new RTCPeerConnectionIceEvent("icecandidate", { candidate: null }));
