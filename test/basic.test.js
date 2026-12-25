@@ -1599,11 +1599,15 @@ test("remote peer failure does not discard messages already received", async (t)
     peer._handleNativeEvent({ type: "iceconnectionstatechange", state: "closed" });
     peer._handleNativeEvent({ type: "connectionstatechange", state: "closed" });
     assert.equal(channel.readyState, "open");
-    assert.throws(() => channel.send("after failure"), { name: "InvalidStateError" });
+    // An open channel accepts data, which then stays buffered.
+    for (const data of ["four", new Uint8Array(4), new Blob(["four"])]) channel.send(data);
+    assert.equal(channel.bufferedAmount, 12);
     channel._handleNativeEvent({ type: "message", data: "late", binary: false });
     channel._queueMessageEvents([{ data: "late batch", binary: false }]);
     await closed;
     assert.deepEqual(events, ["last message", "sctp-failure", "close"]);
+    assert.equal(channel.bufferedAmount, 12);
+    assert.throws(() => channel.send("after close"), { name: "InvalidStateError" });
   }
 });
 
