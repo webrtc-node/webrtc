@@ -8,25 +8,26 @@ Expect different values on other hardware, and measure your own workload.
 
 | Resource                              | Measured                                                    |
 | ------------------------------------- | ----------------------------------------------------------- |
-| Memory for each peer                  | About 350 KB with one channel, of which 24 KB is JavaScript |
-| Memory for each channel               | 12 to 23 KB more                                            |
+| Memory for each peer                  | About 280 KB with one channel, of which 15 KB is JavaScript |
+| Memory for each channel               | 9 to 18 KB more                                             |
 | File descriptors                      | One UDP socket for each peer with one network interface     |
 | Threads                               | About 20 for the whole process, whatever the peer count     |
-| New connections                       | 300 to 500 per second                                       |
-| CPU, 1,000 idle peers                 | 17 to 26% of one core                                       |
-| CPU, 3,000 idle peers                 | About 80% of one core                                       |
-| CPU, 1,000 peers, 5,000 msg/s echoed  | 65 to 80% of one core                                       |
-| CPU, 1,000 peers, 20,000 msg/s echoed | 160 to 180% of one core                                     |
+| New connections                       | 500 to 570 per second                                       |
+| CPU, 1,000 idle peers                 | About 2% of one core                                        |
+| CPU, 3,000 idle peers                 | About 8% of one core                                        |
+| CPU, 1,000 peers, 5,000 msg/s echoed  | 41 to 44% of one core                                       |
+| CPU, 1,000 peers, 20,000 msg/s echoed | 142 to 149% of one core                                     |
 
-One thread polls the sockets of all peers, and its work grows with the number of
-peers. Run several processes when you need more than about 2,000 peers.
+Idle peers cost little, so traffic decides how many peers one process can serve.
+JavaScript runs on one thread, and one other thread reads the sockets of all
+peers. Run several processes before either of them reaches a full core.
 
 Raise the file descriptor limit (`ulimit -n`, or `LimitNOFILE` in systemd) above
 the number of peers you expect.
 
 After connections close, glibc can keep freed memory, so resident memory settles
 at a higher level instead of returning to its start. In 10,000 connect and
-disconnect cycles it levelled off at about 155 MB. Set `MALLOC_ARENA_MAX=2` in the
+disconnect cycles it levelled off at about 145 MB. Set `MALLOC_ARENA_MAX=2` in the
 environment to lower that level.
 
 ## Backpressure
@@ -49,7 +50,7 @@ side uses half of the 1,024 streams. Closed channels free their stream.
 
 ## Network loss and outages
 
-A single connection reached 60 to 90 MB/s without loss on one machine. SCTP slows
+A single connection reached 70 to 100 MB/s without loss on one machine. SCTP slows
 down sharply when packets are lost. With 50 ms round trip time on a 100 Mbit/s
 link, one connection reached:
 
