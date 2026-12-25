@@ -220,6 +220,53 @@ test("IceUdpMuxListener reports occupied ports as JavaScript exceptions", async 
   );
 });
 
+test("IceUdpMuxListener opens and reports a free port for port 0", async (t) => {
+  const listeners = [0, 0].map((port) => new nonstandard.IceUdpMuxListener(port, "127.0.0.1"));
+  const sender = dgram.createSocket("udp4");
+  t.after(() => {
+    closeAll(...listeners);
+    sender.close();
+  });
+  const requests = [[], []];
+  for (const [index, listener] of listeners.entries()) {
+    assert.ok(listener.port() > 0);
+    listener.onUnhandledStunRequest((request) => requests[index].push(request.localUfrag));
+  }
+  assert.notEqual(listeners[0].port(), listeners[1].port());
+
+  await sendUntil(
+    sender,
+    stunBindingRequest("first:remote"),
+    listeners[0].port(),
+    () => requests[0].length > 0,
+  );
+  // Closing one listener must not unregister the other one.
+  listeners[0].close();
+  await sendUntil(
+    sender,
+    stunBindingRequest("second:remote"),
+    listeners[1].port(),
+    () => requests[1].length > 0,
+  );
+  assert.equal(new Set(requests[0]).size, 1);
+  assert.equal(requests[0][0], "first");
+  assert.equal(new Set(requests[1]).size, 1);
+  assert.equal(requests[1][0], "second");
+});
+
+test("IceUdpMuxListener does not write to the output of the process", () => {
+  const script = `
+    const { nonstandard } = require(${JSON.stringify(path.resolve(__dirname, ".."))});
+    new nonstandard.IceUdpMuxListener(0).close();
+  `;
+  const { status, stdout, stderr } = spawnSync(process.execPath, ["-e", script], {
+    encoding: "utf8",
+    timeout: 15000,
+    windowsHide: true,
+  });
+  assert.deepEqual({ status, stdout, stderr }, { status: 0, stdout: "", stderr: "" });
+});
+
 test("nonstandard peer configuration is pre-construction and secure by default", () => {
   const peerConnection = new RTCPeerConnection();
   assert.equal(peerConnection._nonstandardConfiguration.disableFingerprintVerification, false);

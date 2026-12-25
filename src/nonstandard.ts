@@ -46,6 +46,7 @@ export class IceUdpMuxListener {
       },
       this._address,
     );
+    this._port = this._native.port();
     iceUdpMuxListenerFinalizer.register(this, new WeakRef(this._native), this);
   }
 

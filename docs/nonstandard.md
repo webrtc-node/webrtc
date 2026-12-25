@@ -31,6 +31,8 @@ listener.onUnhandledStunRequest(({ ufrag, localUfrag, host, port }) => {
 listener.close(); // stop() is an equivalent, idempotent alias
 ```
 
+With port 0, the listener opens a free port, and `port()` returns it.
+
 Callbacks are delivered on the Node event loop. Closing or garbage-collecting
 the listener unregisters the native callback, and queued callbacks are
 discarded after close.
