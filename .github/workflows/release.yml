@@ -114,6 +114,30 @@ jobs:
 
       - uses: ./.github/actions/setup-native-build
 
+      # Homebrew builds its OpenSSL for the runner's macOS version. Keep the version
+      # and checksum in step with build-containers/Dockerfile.debian.
+      - name: Build OpenSSL for the oldest supported macOS
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+          OPENSSL_VERSION: 3.5.10
+          OPENSSL_SHA256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+          OPENSSL_TARGET: ${{ matrix.arch == 'arm64' && 'darwin64-arm64-cc' || 'darwin64-x86_64-cc' }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz"
+          echo "${OPENSSL_SHA256}  openssl-${OPENSSL_VERSION}.tar.gz" | shasum -a 256 -c -
+          tar xzf "openssl-${OPENSSL_VERSION}.tar.gz"
+          cd "openssl-${OPENSSL_VERSION}"
+          prefix="$RUNNER_TEMP/openssl"
+          ./Configure "$OPENSSL_TARGET" no-shared no-tests --prefix="$prefix" --libdir=lib --openssldir="$prefix/ssl"
+          make -j"$(sysctl -n hw.ncpu)"
+          make install_sw
+          versions="$(otool -l "$prefix/lib/libssl.a" "$prefix/lib/libcrypto.a" | awk '$1 == "minos" { print $2 }' | sort -u)"
+          test "$versions" = "$MACOSX_DEPLOYMENT_TARGET"
+          echo "OPENSSL_ROOT_DIR=$prefix" >> "$GITHUB_ENV"
+
       - run: npm ci --ignore-scripts
 
       - run: npm run build -- --arch=${{ matrix.arch }} --CDWEBRTC_NODE_STATIC_OPENSSL=ON
@@ -121,17 +145,15 @@ jobs:
       - name: Verify static OpenSSL selection
         shell: bash
         run: |
-          test "$(grep -Ec 'OPENSSL_(CRYPTO|SSL)_LIBRARY:FILEPATH=.*\.(a|lib)$' build/CMakeCache.txt)" = 2
+          test "$(grep -Ec "OPENSSL_(CRYPTO|SSL)_LIBRARY:FILEPATH=$RUNNER_TEMP/openssl/lib/.*\.a$" build/CMakeCache.txt)" = 2
 
       - name: Inspect macOS addon linkage
         run: |
           otool -L build/Release/webrtc_node.node | tee /tmp/addon-dependencies
           ! grep -Ei '/(libssl|libcrypto)[^/]*\.dylib' /tmp/addon-dependencies
 
-      # Homebrew's openssl@3 is not pinned to an exact patch, so enforce only
-      # the security floor here (no --expected).
       - name: Verify OpenSSL version
-        run: node scripts/check-openssl-version.js build/Release/webrtc_node.node
+        run: node scripts/check-openssl-version.js build/Release/webrtc_node.node --expected 3.5.10
 
       - run: npm run native:check
       - run: npm test

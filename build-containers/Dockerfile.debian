@@ -35,7 +35,8 @@ RUN if [ "$DEBIAN_VERSION" = "bullseye" ]; then \
 # The static libraries land in /opt/openssl. Release builds select them with
 # OPENSSL_ROOT_DIR; other source builds still use the distro's OpenSSL. Keep
 # OPENSSL_VERSION in step with
-# scripts/check-openssl-version.js and build-containers/Dockerfile.alpine.
+# scripts/check-openssl-version.js, build-containers/Dockerfile.alpine and the
+# macOS step in .github/workflows/release.yml.
 ARG OPENSSL_VERSION=3.5.10
 ARG OPENSSL_SHA256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
 RUN cd /tmp && \
