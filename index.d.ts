@@ -143,6 +143,9 @@ export interface RTCSessionDescriptionInit {
 
 export type RTCLocalSessionDescriptionInit = Partial<RTCSessionDescriptionInit>;
 
+export type RTCSessionDescriptionCallback = (description: RTCSessionDescriptionInit) => void;
+export type RTCPeerConnectionErrorCallback = (error: DOMException) => void;
+
 export interface RTCOfferOptions {
   iceRestart?: boolean;
 }
@@ -387,10 +390,39 @@ export class RTCPeerConnection extends EventTarget<RTCPeerConnectionEventMap> {
   onsignalingstatechange: ((event: Event) => void) | null;
   onnegotiationneeded: ((event: Event) => void) | null;
   createDataChannel(label: string, init?: RTCDataChannelInit | null): RTCDataChannel;
+  /** @deprecated Use the promise form. */
+  createOffer(
+    successCallback: RTCSessionDescriptionCallback,
+    failureCallback: RTCPeerConnectionErrorCallback,
+    options?: RTCOfferOptions,
+  ): Promise<void>;
   createOffer(options?: RTCOfferOptions): Promise<RTCSessionDescriptionInit>;
+  /** @deprecated Use the promise form. */
+  createAnswer(
+    successCallback: RTCSessionDescriptionCallback,
+    failureCallback: RTCPeerConnectionErrorCallback,
+  ): Promise<void>;
   createAnswer(): Promise<RTCSessionDescriptionInit>;
+  /** @deprecated Use the promise form. */
+  setLocalDescription(
+    description: RTCLocalSessionDescriptionInit | null | undefined,
+    successCallback: () => void,
+    failureCallback: RTCPeerConnectionErrorCallback,
+  ): Promise<void>;
   setLocalDescription(description?: RTCLocalSessionDescriptionInit | null): Promise<void>;
+  /** @deprecated Use the promise form. */
+  setRemoteDescription(
+    description: RTCSessionDescriptionInit,
+    successCallback: () => void,
+    failureCallback: RTCPeerConnectionErrorCallback,
+  ): Promise<void>;
   setRemoteDescription(description: RTCSessionDescriptionInit): Promise<void>;
+  /** @deprecated Use the promise form. */
+  addIceCandidate(
+    candidate: RTCIceCandidateInit | RTCIceCandidate | null | undefined,
+    successCallback: () => void,
+    failureCallback: RTCPeerConnectionErrorCallback,
+  ): Promise<void>;
   addIceCandidate(candidate?: RTCIceCandidateInit | RTCIceCandidate | null): Promise<void>;
   getConfiguration(): RTCConfiguration;
   setConfiguration(configuration?: RTCConfigurationInput): void;

@@ -84,6 +84,17 @@ const iterableConfiguration = {
   iceServers: new Set([{ urls: new Set(["stun:example.org"]) }]),
   certificates: new Set<RTCCertificate>(),
 };
+const legacyOffer: Promise<void> = pc.createOffer(
+  (description) => description.sdp,
+  (error) => error.name,
+  { iceRestart: true },
+);
+const legacyCandidate: Promise<void> = pc.addIceCandidate(
+  null,
+  () => {},
+  (error) => error.name,
+);
+void [legacyOffer, legacyCandidate];
 const iterablePeer = new RTCPeerConnection(iterableConfiguration);
 iterablePeer.setConfiguration(iterableConfiguration);
 const returnedServers: import("..").RTCIceServer[] | undefined =

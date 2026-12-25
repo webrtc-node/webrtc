@@ -29,6 +29,17 @@ Impact: WPT cases that mutate local SDP between `createOffer()` and
 `setLocalDescription()` are expected to fail until the binding grows a validated
 SDP-munging strategy or native support.
 
+## Legacy callback methods
+
+`createOffer()`, `createAnswer()`, `setLocalDescription()`,
+`setRemoteDescription()` and `addIceCandidate()` also accept the success and
+failure callbacks of the WebRTC legacy interface extensions. Prefer the promise
+forms.
+
+Impact: `setLocalDescription()`, `setRemoteDescription()` and
+`addIceCandidate()` need both callbacks. With only one, they ignore it and return
+the promise. Browsers reject such a call with a `TypeError`.
+
 ## Provisional answers
 
 A `pranswer` changes the signaling state and descriptions but does not start the
@@ -136,7 +147,8 @@ strategy.
 `sctp.transport`. The facade is created only when SDP contains an
 `m=application` data section. It tracks `connecting`, `connected`, and `closed`
 from peer/data-channel state, exposes same-process remote certificates through
-`getRemoteCertificates()` after connection, and exposes negotiated
+`getRemoteCertificates()` after connection (an empty array when the remote peer
+is in another process), and exposes negotiated
 `maxMessageSize` and post-connect `maxChannels` where the current native
 binding can support them.
 As in browsers, these transport facade objects are exposed from

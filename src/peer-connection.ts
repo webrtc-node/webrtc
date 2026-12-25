@@ -125,6 +125,7 @@ import {
   rememberLocalIceCandidate,
   rememberRemoteIceCandidate,
 } from "./signaling/ice-candidates";
+import { withLegacyCallbacks } from "./signaling/legacy-callbacks";
 import { afterOperationsIdle, chainOperation, closeOperations } from "./signaling/operations";
 import type { EventLoopHold } from "./timing";
 import { holdEventLoop, nextTask } from "./timing";
@@ -566,12 +567,18 @@ export class RTCPeerConnection extends SimpleEventTarget {
     }
   }
 
-  async createOffer(options: unknown = undefined) {
-    this._assertNotClosed();
+  createOffer(onSuccess: unknown, onFailure: unknown, options?: unknown): Promise<void>;
+  createOffer(options?: unknown): Promise<SessionDescriptionType>;
+  async createOffer(...args: unknown[]): Promise<unknown> {
+    const callbacks = args.length < 2 ? [] : args.slice(0, 2);
+    const options = args[callbacks.length];
     const optionsObject: { iceRestart?: unknown } =
       options !== null && typeof options === "object" ? options : {};
     const iceRestartRequested = optionsObject.iceRestart === true;
-    return this._chainOperation(() => this._createOffer(iceRestartRequested));
+    return withLegacyCallbacks(callbacks, async () => {
+      this._assertNotClosed();
+      return this._chainOperation(() => this._createOffer(iceRestartRequested));
+    });
   }
 
   async _createOffer(iceRestartRequested: boolean) {
@@ -618,9 +625,13 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._updateNegotiationNeeded();
   }
 
-  async createAnswer() {
-    this._assertNotClosed();
-    return this._chainOperation(() => this._createAnswer());
+  createAnswer(onSuccess: unknown, onFailure: unknown): Promise<void>;
+  createAnswer(): Promise<SessionDescriptionType>;
+  async createAnswer(...callbacks: unknown[]): Promise<unknown> {
+    return withLegacyCallbacks(callbacks, async () => {
+      this._assertNotClosed();
+      return this._chainOperation(() => this._createAnswer());
+    });
   }
 
   async _createAnswer() {
@@ -654,14 +665,16 @@ export class RTCPeerConnection extends SimpleEventTarget {
     }
   }
 
-  async setLocalDescription(description: unknown = undefined) {
+  async setLocalDescription(description: unknown = undefined, ...callbacks: unknown[]) {
     const init = normalizeLocalDescriptionInit(description);
-    this._assertNotClosed();
     const marked = description as DescriptionInput | null | undefined;
     const jsOnlyIceRestartDescription = Boolean(marked?._webrtcNodeJsOnlyIceRestart);
-    return this._chainOperation(async () => {
-      await this._setLocalDescription(init, jsOnlyIceRestartDescription);
-      this._recheckNegotiationNeededWhenStable();
+    return withLegacyCallbacks(callbacks, async () => {
+      this._assertNotClosed();
+      return this._chainOperation(async () => {
+        await this._setLocalDescription(init, jsOnlyIceRestartDescription);
+        this._recheckNegotiationNeededWhenStable();
+      });
     });
   }
 
@@ -911,15 +924,17 @@ export class RTCPeerConnection extends SimpleEventTarget {
     }
   }
 
-  async setRemoteDescription(description: unknown) {
-    this._assertNotClosed();
+  async setRemoteDescription(description: unknown, ...callbacks: unknown[]) {
     const jsOnlyIceRestartDescription = Boolean(
       (description as DescriptionInput | undefined)?._webrtcNodeJsOnlyIceRestart,
     );
     const normalized = normalizeDescription(description);
-    return this._chainOperation(async () => {
-      await this._setRemoteDescription(normalized, jsOnlyIceRestartDescription);
-      this._recheckNegotiationNeededWhenStable();
+    return withLegacyCallbacks(callbacks, async () => {
+      this._assertNotClosed();
+      return this._chainOperation(async () => {
+        await this._setRemoteDescription(normalized, jsOnlyIceRestartDescription);
+        this._recheckNegotiationNeededWhenStable();
+      });
     });
   }
 
@@ -1220,10 +1235,12 @@ export class RTCPeerConnection extends SimpleEventTarget {
     }
   }
 
-  async addIceCandidate(candidate: unknown = null) {
-    this._assertNotClosed();
+  async addIceCandidate(candidate: unknown = null, ...callbacks: unknown[]) {
     const normalized = normalizeAddIceCandidateInput(candidate);
-    return this._chainOperation(() => addIceCandidate(this, normalized));
+    return withLegacyCallbacks(callbacks, async () => {
+      this._assertNotClosed();
+      return this._chainOperation(() => addIceCandidate(this, normalized));
+    });
   }
 
   close() {
