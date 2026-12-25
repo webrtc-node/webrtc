@@ -52,10 +52,24 @@ function ensureCleanCheckout() {
   }
 }
 
+// A stalled connection ends after 30 seconds without progress and is tried again.
+function fetchPinnedCommit(attempts = 3) {
+  const stall = ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30"];
+  const fetch = [...stall, "fetch", "--depth", "1", "origin", wptCommit];
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return runGit(fetch, { cwd: wptDir, stdio: "inherit" });
+    } catch (error) {
+      if (attempt === attempts) throw error;
+      console.warn(`${error.message}; trying again`);
+    }
+  }
+}
+
 function checkoutPinnedCommit() {
   runGit(["sparse-checkout", "init", "--cone"], { cwd: wptDir });
   runGit(["sparse-checkout", "set", ...sparsePaths], { cwd: wptDir });
-  runGit(["fetch", "--depth", "1", "origin", wptCommit], { cwd: wptDir, stdio: "inherit" });
+  fetchPinnedCommit();
   runGit(["checkout", "--detach", "FETCH_HEAD"], { cwd: wptDir, stdio: "inherit" });
 }
 
