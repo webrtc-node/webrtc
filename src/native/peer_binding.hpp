@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "certificate.hpp"
 #include "channel_binding.hpp"
 #include "ice_udp_mux.hpp"
 #include "peer_teardown.hpp"
@@ -536,6 +537,7 @@ public:
 			throw Napi::TypeError::New(env, "NativePeerConnection requires an event callback");
 		try {
 			auto dispatcher = EventDispatcher::Create(env, info[1].As<Napi::Function>());
+			webrtc_node::OpenSslErrorScope errorScope;
 			binding_ = PeerBinding::Create(ParseConfiguration(info), dispatcher,
 			                             env.GetInstanceData<EnvironmentState>()->sendQueue,
 			                             env.GetInstanceData<EnvironmentState>()->teardownTasks);

@@ -159,8 +159,13 @@ EvpPkeyPtr ReadPrivateKey(const std::string &keyPem) {
 
 } // namespace
 
+OpenSslErrorScope::OpenSslErrorScope() { ERR_set_mark(); }
+
+OpenSslErrorScope::~OpenSslErrorScope() { ERR_pop_to_mark(); }
+
 CertificateMaterial GenerateCertificateMaterial(const std::string &algorithm, uint32_t modulusLength,
                                                 double expiresMs) {
+	OpenSslErrorScope errorScope;
 	EvpPkeyPtr key = algorithm == "RSASSA-PKCS1-v1_5" ? GenerateRsaKey(modulusLength)
 	                                                   : GenerateEcKey();
 	X509Ptr certificate(X509_new(), X509_free);
@@ -201,6 +206,7 @@ CertificateMaterial GenerateCertificateMaterial(const std::string &algorithm, ui
 
 CertificateMaterial ImportCertificateMaterial(const std::string &certificatePem,
                                               const std::string &keyPem) {
+	OpenSslErrorScope errorScope;
 	auto certificate = ReadCertificate(certificatePem);
 	auto key = ReadPrivateKey(keyPem);
 
