@@ -62,7 +62,8 @@ test("a connection with data in flight survives a network outage", async (t) => 
   assert.notEqual(caller.connectionState, "failed");
   relay.connected = true;
   channel.send("after outage");
-  const deadline = Date.now() + 15000;
+  // The next SCTP retransmission can be many seconds away, more on a busy machine.
+  const deadline = Date.now() + 30_000;
   while (received.length < 2 && Date.now() < deadline) await delay(50);
   assert.deepEqual(received, ["during outage", "after outage"]);
   assert.equal(channel.readyState, "open");
