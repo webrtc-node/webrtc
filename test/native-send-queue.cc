@@ -515,8 +515,16 @@ int main() {
 		    PeerCloseWaitsOnlyForItsOwnSends,
 		    PeerCloseExpiresWhileSendIsQueued,
 		};
-		for (auto run : cases)
+		// If the test program is stopped at its time limit, this shows where it was.
+		size_t number = 0;
+		for (auto run : cases) {
+			std::cerr << "case " << ++number << std::flush;
+			const auto started = std::chrono::steady_clock::now();
 			run();
+			const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+			    std::chrono::steady_clock::now() - started);
+			std::cerr << ": " << elapsed.count() << " ms\n";
+		}
 		std::cout << "Native send queue and teardown: " << std::size(cases) << " cases passed\n";
 		return 0;
 	} catch (const std::exception &error) {

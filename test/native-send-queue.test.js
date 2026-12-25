@@ -28,8 +28,9 @@ test("native send queue enforces admission, preserves close order, and joins dur
     path.join(root, "build", name),
   ].find((candidate) => fs.existsSync(candidate));
   assert.ok(executable, "Native send queue test executable is missing");
-  const run = spawnSync(executable, [], { encoding: "utf8", timeout: 10000, windowsHide: true });
-  assert.equal(run.error, undefined);
+  // Hundreds of short sleeps each take a whole scheduler turn on a busy Windows machine.
+  const run = spawnSync(executable, [], { encoding: "utf8", timeout: 30000, windowsHide: true });
+  assert.equal(run.error, undefined, `${run.error}\n${run.stderr}`);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /14 cases passed/);
 });
