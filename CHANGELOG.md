@@ -4,7 +4,80 @@ Notable changes to `@webrtc-node/webrtc`. Each release links to its GitHub
 release notes, which include the validation evidence for that version. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.1] - 2026-12-25
+
+This release fixes stalls, crashes and lost messages that also affect earlier
+versions. Updating is recommended for every application. It also contains
+everything listed under 0.4.0, which was never published to npm. When updating
+from 0.3.7, read the changes of both versions.
+
+### Changed
+
+- `connectionState` and `iceConnectionState` become `disconnected` about 3 to 9
+  seconds after a peer stops responding and recover when it returns. They used
+  to stay `connected` until the connection failed. Channels stay open meanwhile.
+- A receiver that can't keep up now slows down the sender. A limited amount of
+  messages waits for each peer (16 MiB in each of two queues), and none are
+  dropped. The sender sees a higher `bufferedAmount`. Messages for a channel
+  that no `datachannel` listener has handled count as well.
+- ICE servers with an unsupported transport (TURN over TCP or TLS, STUN over TLS)
+  are reported with `icecandidateerror` instead of being ignored.
+
+### Fixed
+
+- Use remote ICE candidates that arrive after the end-of-candidates signal, or
+  with a second offer or answer.
+- Fire a channel's `open` event after the ICE and connection states that led to
+  it, also when the channel was created while the connection was coming up.
+- Deliver messages that the peer sent right before it closed, and messages that
+  arrive while a slow receiver holds back the sender.
+- Deliver messages on a channel that reuses the stream of one just closed, between
+  two peers in the same process.
+- Deliver the messages of a channel that the peer opened right before it closed the
+  connection.
+- A process that had closed many busy connections could stay alive forever at exit.
+- `send()` no longer throws while `readyState` is still `open` when the peer has
+  just failed or closed the channel.
+- Handle remote ICE candidates with host names reliably, and limit how many
+  remote candidates are used per generation.
+- Keep all other connections running while one closes under load.
+- Closing many peers whose remote side had disappeared, or exiting with such
+  peers open, took 5 seconds and a thread for each one.
+- Connections with data in flight failed after about 12 seconds without
+  network. They now last as long as idle ones.
+- Receive binary messages over 16 KB in Electron.
+- Connect data channels to pages that also offer audio or video.
+- Renegotiate after the remote peer has restarted ICE.
+- Fire `negotiationneeded` after a rollback, for channels created during an
+  exchange, and for every pending `restartIce()`.
+- Report ICE gathering again after the first offer was rolled back.
+- Keep `iceConnectionState` at `failed` after a peer was lost.
+- Creating a connection while a WebCrypto job runs no longer aborts the process in
+  Linux builds from source that share OpenSSL with Node.js.
+- Keep the addon loaded after the last Worker using it has exited.
+- Limit the STUN requests that wait in an `IceUdpMuxListener`.
+- Objects report their interface name in `Object.prototype.toString()`, and event
+  handler attributes store `null` for values that are not objects.
+- TypeScript: data channels, candidates and descriptions satisfy the DOM types,
+  and the enum types are exported.
+- The error for a missing native addon names the likely cause.
+
+### Prebuilt binaries
+
+- Link OpenSSL 3.5.10 on Linux and Windows. The release checks the linked version.
+- Windows no longer needs the Visual C++ redistributable.
+- The macOS binaries are built for macOS 11 and newer instead of macOS 15.
+- The Linux binaries no longer contain debug information.
+
+### Native dependencies
+
+- Update the pinned libdatachannel revision to `56cafaa`, libjuice to `20a036b`
+  and usrsctp to `660b0c3`.
+
 ## [0.4.0] - 2026-12-25
+
+This version was tagged but not published to npm. Use 0.4.1, which contains all of
+its changes.
 
 ### Changed
 
@@ -367,6 +440,7 @@ for (const candidate of pendingCandidates) {
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[0.4.1]: https://github.com/webrtc-node/webrtc/releases/tag/v0.4.1
 [0.4.0]: https://github.com/webrtc-node/webrtc/releases/tag/v0.4.0
 [0.3.7]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.7
 [0.3.6]: https://github.com/webrtc-node/webrtc/releases/tag/v0.3.6
