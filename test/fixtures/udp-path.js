@@ -1,10 +1,11 @@
 "use strict";
 const dgram = require("node:dgram");
 
-// A network path between two peers that can be cut. Each peer only learns the
-// address of its own side of the path, so no packet can take another route.
+// A network path between two peers that can be cut, or lose the datagrams that
+// lose() picks. Each peer only learns the address of its own side of the path,
+// so no packet can take another route.
 async function udpPath(t) {
-  const path = { cut: false };
+  const path = { cut: false, lose: () => false };
   const sides = [];
   for (let index = 0; index < 2; index += 1) {
     const socket = dgram.createSocket("udp4");
@@ -16,7 +17,8 @@ async function udpPath(t) {
   sides.forEach((side, index) => {
     const other = sides[1 - index];
     side.socket.on("message", (data) => {
-      if (!path.cut && side.port) other.socket.send(data, side.port, "127.0.0.1");
+      if (path.cut || !side.port || path.lose(data, 1 - index)) return;
+      other.socket.send(data, side.port, "127.0.0.1");
     });
   });
   // Replaces the candidates of a peer with the address of its side of the path.
