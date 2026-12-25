@@ -10,6 +10,7 @@
 #include <string>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "environment.hpp"
@@ -104,9 +105,12 @@ struct NativeEvent {
 	std::string candidate;
 	std::string mid;
 	std::string error;
-	bool binary = false;
-	std::string text;
-	rtc::binary bytes;
+};
+
+// Every received message crosses threads, so keep it much smaller than NativeEvent.
+struct ReceivedMessage {
+	uint32_t channelId;
+	rtc::message_variant data;
 };
 
 struct EventDispatcher : public std::enable_shared_from_this<EventDispatcher> {
@@ -134,24 +138,19 @@ struct EventDispatcher : public std::enable_shared_from_this<EventDispatcher> {
 		pendingChannels.erase(id);
 	}
 
-	void Emit(NativeEvent event) {
-		if (event.target != "datachannel" || event.type != "message") {
-			EmitDirect(std::move(event));
-			return;
-		}
-
+	void EmitMessage(ReceivedMessage message) {
 		std::lock_guard<std::mutex> lock(lifecycleMutex);
 		if (!active)
 			return;
-		queuedMessageCost += MessageCost(event);
+		queuedMessageCost += MessageCost(message);
 		UpdateReceivePauseLocked();
 		if (openBatch) {
-			openBatch->push_back(std::move(event));
+			openBatch->push_back(std::move(message));
 			return;
 		}
 
 		auto batch = std::make_shared<MessageBatch>();
-		batch->push_back(std::move(event));
+		batch->push_back(std::move(message));
 		auto *queued = new QueuedBatch{shared_from_this(), batch};
 		if (tsfn.NonBlockingCall(queued, DispatchBatch) == napi_ok)
 			openBatch = std::move(batch);
@@ -159,7 +158,7 @@ struct EventDispatcher : public std::enable_shared_from_this<EventDispatcher> {
 			delete queued;
 	}
 
-	void EmitDirect(NativeEvent event) {
+	void Emit(NativeEvent event) {
 		event.dispatcher = shared_from_this();
 		auto *queued = new NativeEvent(std::move(event));
 		std::lock_guard<std::mutex> lock(lifecycleMutex);
@@ -215,7 +214,7 @@ struct EventDispatcher : public std::enable_shared_from_this<EventDispatcher> {
 	}
 
 private:
-	using MessageBatch = std::vector<NativeEvent>;
+	using MessageBatch = std::vector<ReceivedMessage>;
 
 	// Each batch holds its own place in the thread-safe function queue.
 	struct QueuedBatch {
@@ -239,19 +238,19 @@ private:
 		}
 
 		// No producer can reach the batch once it is no longer open.
-		auto &events = *batch;
+		auto &messages = *batch;
 		// Message batches cross as (channel ids, payloads) so each message costs one
 		// element store rather than a five-property object built through Node-API.
-		const size_t count = events.size();
+		const size_t count = messages.size();
 		size_t batchCost = 0;
-		for (const auto &event : events)
-			batchCost += MessageCost(event);
+		for (const auto &message : messages)
+			batchCost += MessageCost(message);
 		Napi::ArrayBuffer idsBuffer = Napi::ArrayBuffer::New(env, count * sizeof(uint32_t));
 		auto *ids = static_cast<uint32_t *>(idsBuffer.Data());
 		Napi::Array payloads = Napi::Array::New(env, count);
 		for (uint32_t i = 0; i < count; ++i) {
-			ids[i] = events[i].channelId;
-			payloads.Set(i, MessagePayloadToValue(env, events[i]));
+			ids[i] = messages[i].channelId;
+			payloads.Set(i, MessagePayloadToValue(env, messages[i].data));
 		}
 		callback.Call({Napi::Uint32Array::New(env, count, idsBuffer, 0), payloads});
 
@@ -262,8 +261,9 @@ private:
 	}
 
 	// Small messages occupy much more memory than their payload.
-	static size_t MessageCost(const NativeEvent &event) {
-		return sizeof(NativeEvent) + event.text.size() + event.bytes.size();
+	static size_t MessageCost(const ReceivedMessage &message) {
+		return MESSAGE_OVERHEAD +
+		       std::visit([](const auto &payload) { return payload.size(); }, message.data);
 	}
 
 	void UpdateReceivePauseLocked() {
@@ -303,16 +303,17 @@ private:
 		callback.Call({EventToObject(env, *scoped)});
 	}
 
-	static Napi::Value MessagePayloadToValue(Napi::Env env, NativeEvent &event) {
-		if (!event.binary)
-			return Napi::String::New(env, event.text);
+	static Napi::Value MessagePayloadToValue(Napi::Env env, rtc::message_variant &data) {
+		if (const auto *text = std::get_if<std::string>(&data))
+			return Napi::String::New(env, *text);
 
-		if (event.bytes.empty())
+		auto &payload = std::get<rtc::binary>(data);
+		if (payload.empty())
 			return Napi::ArrayBuffer::New(env, 0);
 
 		// Copying small payloads is cheaper than a finalizer-tracked external buffer.
-		if (event.bytes.size() > SMALL_PAYLOAD_COPY_BYTES) {
-			auto bytes = std::make_unique<rtc::binary>(std::move(event.bytes));
+		if (payload.size() > SMALL_PAYLOAD_COPY_BYTES) {
+			auto bytes = std::make_unique<rtc::binary>(std::move(payload));
 			napi_value buffer;
 			const napi_status status = napi_create_external_arraybuffer(
 			    env, bytes->data(), bytes->size(),
@@ -323,17 +324,19 @@ private:
 				return Napi::Value(env, buffer);
 			}
 			// Runtimes with a V8 memory cage, such as Electron, reject external buffers.
-			event.bytes = std::move(*bytes);
+			payload = std::move(*bytes);
 		}
 
-		Napi::ArrayBuffer copy = Napi::ArrayBuffer::New(env, event.bytes.size());
-		std::memcpy(copy.Data(), event.bytes.data(), event.bytes.size());
+		Napi::ArrayBuffer copy = Napi::ArrayBuffer::New(env, payload.size());
+		std::memcpy(copy.Data(), payload.data(), payload.size());
 		return copy;
 	}
 
 	static Napi::Object EventToObject(Napi::Env env, NativeEvent &event);
 
 	static constexpr size_t SMALL_PAYLOAD_COPY_BYTES = 16 * 1024;
+	// Matches MESSAGE_OVERHEAD in src/channel/receive-window.ts.
+	static constexpr size_t MESSAGE_OVERHEAD = 256;
 	// Matches MAX_QUEUED_COST in src/channel/receive-window.ts.
 	static constexpr size_t MAX_QUEUED_MESSAGE_COST = 16 * 1024 * 1024;
 

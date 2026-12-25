@@ -291,6 +291,12 @@ private:
 		dispatcher->Emit(std::move(event));
 	}
 
+	void EmitMessage(rtc::message_variant data) {
+		std::lock_guard<std::mutex> lock(callbacksMutex);
+		if (callbacksActive)
+			dispatcher->EmitMessage({id, std::move(data)});
+	}
+
 	void EmitSendDrain() {
 		NativeEvent event;
 		event.target = "datachannel";
@@ -347,20 +353,8 @@ private:
 		});
 
 		dataChannel->onMessage([weak](rtc::message_variant data) {
-			if (auto self = weak.lock()) {
-				NativeEvent event;
-				event.target = "datachannel";
-				event.type = "message";
-				event.channelId = self->id;
-				if (std::holds_alternative<std::string>(data)) {
-					event.binary = false;
-					event.text = std::get<std::string>(std::move(data));
-				} else {
-					event.binary = true;
-					event.bytes = std::move(std::get<rtc::binary>(data));
-				}
-				self->Emit(std::move(event));
-			}
+			if (auto self = weak.lock())
+				self->EmitMessage(std::move(data));
 		});
 	}
 
@@ -591,10 +585,6 @@ Napi::Object EventDispatcher::EventToObject(Napi::Env env, NativeEvent &event) {
 	}
 	if (!event.error.empty())
 		object.Set("error", event.error);
-	if (event.type == "message") {
-		object.Set("binary", event.binary);
-		object.Set("data", MessagePayloadToValue(env, event));
-	}
 	if (event.channel) {
 		object.Set("channel", NativeDataChannel::NewInstance(env, event.channel));
 		object.Set("channelId", event.channel->id);
