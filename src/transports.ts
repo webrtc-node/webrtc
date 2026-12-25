@@ -41,17 +41,14 @@ export class RTCIceTransport extends SimpleEventTarget {
     key: string;
   } | null = null;
   #signaled = new Map<string, Set<string>>();
-  onstatechange: EventHandler;
-  ongatheringstatechange: EventHandler;
-  onselectedcandidatepairchange: EventHandler;
+  declare onstatechange: EventHandler;
+  declare ongatheringstatechange: EventHandler;
+  declare onselectedcandidatepairchange: EventHandler;
 
   constructor(token: unknown, peerConnection: RTCPeerConnection) {
     if (token !== kInternalConstruct) throw new TypeError("Illegal constructor");
     super();
     this._pc = peerConnection;
-    this.onstatechange = null;
-    this.ongatheringstatechange = null;
-    this.onselectedcandidatepairchange = null;
     watchTransportEvents(this, [
       "statechange",
       "gatheringstatechange",
@@ -181,16 +178,14 @@ export class RTCIceTransport extends SimpleEventTarget {
 export class RTCDtlsTransport extends SimpleEventTarget {
   _pc: RTCPeerConnection;
   iceTransport: RTCIceTransport;
-  onstatechange: EventHandler;
-  onerror: EventHandler;
+  declare onstatechange: EventHandler;
+  declare onerror: EventHandler;
 
   constructor(token: unknown, peerConnection: RTCPeerConnection) {
     if (token !== kInternalConstruct) throw new TypeError("Illegal constructor");
     super();
     this._pc = peerConnection;
     this.iceTransport = new RTCIceTransport(kInternalConstruct, peerConnection);
-    this.onstatechange = null;
-    this.onerror = null;
     watchTransportEvents(this, ["statechange", "error"]);
   }
 
@@ -222,7 +217,7 @@ export class RTCSctpTransport extends SimpleEventTarget {
   _state: RTCSctpTransportState;
   _maxMessageSize: number;
   _maxChannels: number | null;
-  onstatechange: EventHandler;
+  declare onstatechange: EventHandler;
 
   constructor(token: unknown, peerConnection: RTCPeerConnection) {
     if (token !== kInternalConstruct) throw new TypeError("Illegal constructor");
@@ -232,7 +227,6 @@ export class RTCSctpTransport extends SimpleEventTarget {
     this._state = "connecting";
     this._maxMessageSize = INITIAL_SCTP_MAX_MESSAGE_SIZE;
     this._maxChannels = null;
-    this.onstatechange = null;
     watchTransportEvents(this, ["statechange"]);
   }
 

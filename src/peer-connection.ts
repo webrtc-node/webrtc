@@ -157,6 +157,8 @@ const peerEvents = [
   "negotiationneeded",
   "signalingstatechange",
 ];
+// ondatachannel has its own accessor.
+const peerHandlerAttributes = peerEvents.filter((type) => type !== "datachannel");
 
 // The native dispatcher roots this callback until shutdown. Keep its closure
 // separate from the peer constructor and retain only targets with live work.
@@ -276,13 +278,13 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _eventLoopHoldReason: "connecting" | "open" | null = null;
   // Backing field for the ondatachannel accessor, which must stay an accessor.
   _ondatachannel: EventHandler;
-  onconnectionstatechange: EventHandler;
-  onicecandidate: EventHandler;
-  onicecandidateerror: EventHandler;
-  oniceconnectionstatechange: EventHandler;
-  onicegatheringstatechange: EventHandler;
-  onnegotiationneeded: EventHandler;
-  onsignalingstatechange: EventHandler;
+  declare onconnectionstatechange: EventHandler;
+  declare onicecandidate: EventHandler;
+  declare onicecandidateerror: EventHandler;
+  declare oniceconnectionstatechange: EventHandler;
+  declare onicegatheringstatechange: EventHandler;
+  declare onnegotiationneeded: EventHandler;
+  declare onsignalingstatechange: EventHandler;
 
   static generateCertificate(algorithm: unknown) {
     return generateCertificate(algorithm);
@@ -354,13 +356,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._pendingDataChannelEvents = [];
     this._pendingNativeDataChannelEvents = new Map();
     this._dataChannelFlushScheduled = false;
-    this.onicecandidate = null;
-    this.onicecandidateerror = null;
-    this.onicegatheringstatechange = null;
-    this.oniceconnectionstatechange = null;
-    this.onconnectionstatechange = null;
-    this.onsignalingstatechange = null;
-    this.onnegotiationneeded = null;
     this._connectionState = "new";
     this._iceConnectionState = "new";
     this._lastDispatchedConnectionState = "new";
@@ -371,7 +366,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._lastDispatchedSignalingState = "stable";
     this._native = null;
     this._nativeCertificates = null;
-    this._watchEventHandlers(peerEvents, () => {
+    this._watchEventHandlers(peerHandlerAttributes, () => {
       this._nativeEvents.retain(
         this,
         !this._closed &&

@@ -4,6 +4,8 @@ const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 const test = require("node:test");
+const v8 = require("node:v8");
+const vm = require("node:vm");
 const webrtc = require("..");
 const { SimpleEventTarget: EventTarget } = require("../dist/events");
 
@@ -242,5 +244,42 @@ test("event handler attributes ignore values that are not objects", (t) => {
       target[name] = value;
       assert.equal(target[name], null);
     }
+  }
+});
+
+test("event handler attributes belong to one object and keep it in fast mode", (t) => {
+  v8.setFlagsFromString("--allow-natives-syntax");
+  const hasFastProperties = vm.runInThisContext("(object) => %HasFastProperties(object)");
+  const peers = [new webrtc.RTCPeerConnection(), new webrtc.RTCPeerConnection()];
+  t.after(() => {
+    for (const peer of peers) peer.close();
+  });
+  const channels = peers.map((peer) => peer.createDataChannel("handlers"));
+  for (const [first, second, names] of [
+    [
+      ...peers,
+      [
+        "onconnectionstatechange",
+        "ondatachannel",
+        "onicecandidate",
+        "onicecandidateerror",
+        "oniceconnectionstatechange",
+        "onicegatheringstatechange",
+        "onnegotiationneeded",
+        "onsignalingstatechange",
+      ],
+    ],
+    [...channels, ["onclose", "onclosing", "onerror", "onmessage", "onopen"]],
+  ]) {
+    for (const name of names) {
+      const handler = () => {};
+      assert.equal(first[name], null, name);
+      first[name] = handler;
+      assert.equal(first[name], handler, name);
+      assert.equal(second[name], null, name);
+      first[name] = null;
+    }
+    assert.equal(hasFastProperties(first), true);
+    assert.equal(hasFastProperties(second), true);
   }
 });

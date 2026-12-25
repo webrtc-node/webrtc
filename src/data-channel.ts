@@ -164,10 +164,10 @@ export class RTCDataChannel extends SimpleEventTarget {
   _createdLocally: boolean;
   // Backing field for the onmessage accessor, which must stay an accessor.
   _onmessage: EventHandler;
-  onopen: EventHandler;
-  onclose: EventHandler;
-  onerror: EventHandler;
-  onclosing: EventHandler;
+  declare onopen: EventHandler;
+  declare onclose: EventHandler;
+  declare onerror: EventHandler;
+  declare onclosing: EventHandler;
   onbufferedamountlow: EventHandler;
 
   static _fromNative(
@@ -235,13 +235,9 @@ export class RTCDataChannel extends SimpleEventTarget {
     this._assignedId = assignedId;
     this._pairedChannel = null;
     this._createdLocally = false;
-    this.onopen = null;
     this._onmessage = null;
-    this.onclose = null;
-    this.onerror = null;
-    this.onclosing = null;
     this.onbufferedamountlow = null;
-    this._watchEventHandlers(["open", "message", "closing", "error", "close"], () => {
+    this._watchEventHandlers(["open", "closing", "error", "close"], () => {
       const state = this._readyState;
       const observable =
         this._hasPendingSends() ||
