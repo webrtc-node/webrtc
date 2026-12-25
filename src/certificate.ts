@@ -1,4 +1,4 @@
-import crypto = require("node:crypto");
+import type * as Crypto from "node:crypto";
 
 import { kInternalConstruct, makeDOMException } from "./errors";
 import type { NativeCertificateMaterial } from "./native/binding";
@@ -183,6 +183,8 @@ export function createDefaultNativeCertificate(): RTCCertificate {
 }
 
 export function certificatePemToArrayBuffer(pem: string): ArrayBuffer {
+  // Loading node:crypto is slow, and most connections never need it.
+  const crypto = require("node:crypto") as typeof Crypto;
   const raw = new crypto.X509Certificate(pem).raw;
   return raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer;
 }

@@ -163,3 +163,19 @@ test("a platform without a prebuilt binary is told to build one", (t) => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /No prebuilt binary is published for \S*s390x/);
 });
+
+test("loading the package does not load node:crypto", () => {
+  // It adds milliseconds to every start, and most connections never need it.
+  const file = path.join(fs.mkdtempSync(path.join(root, "build", "load-test-")), "load.js");
+  fs.writeFileSync(
+    file,
+    `require(process.argv[2]);
+    process.exitCode = process.moduleLoadList.includes("NativeModule crypto") ? 1 : 0;`,
+  );
+  try {
+    const { status, stderr } = spawnSync(process.execPath, [file, root], { encoding: "utf8" });
+    assert.equal(status, 0, stderr);
+  } finally {
+    fs.rmSync(path.dirname(file), { recursive: true, force: true });
+  }
+});
