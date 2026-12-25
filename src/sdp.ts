@@ -658,7 +658,11 @@ export function appendRemoteCandidateToDescription<D extends MaybeDescription>(
 
   const line = candidateLine === "" ? "a=end-of-candidates" : `a=${candidateLine}`;
   for (const section of targets) {
-    if (!section.lines.includes(line)) section.lines.push(line);
+    if (section.lines.includes(line)) continue;
+    // Signaling can deliver a candidate after the marker, as in browsers.
+    const marker = section.lines.indexOf("a=end-of-candidates");
+    if (marker === -1) section.lines.push(line);
+    else section.lines.splice(marker, 0, line);
   }
   return new RTCSessionDescription({
     type: description.type,

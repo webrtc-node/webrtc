@@ -10,7 +10,6 @@ import {
   RTCIceCandidate,
   resolveCandidateMid,
   sameCandidate,
-  selectCandidateSections,
 } from "../sdp";
 import { nextTask } from "../timing";
 import { refreshCurrentOrPendingRemoteDescription } from "./descriptions";
@@ -27,8 +26,6 @@ export async function addIceCandidate(pc: RTCPeerConnection, normalized: Normali
       refreshCurrentOrPendingRemoteDescription(pc, remoteDescription);
       return;
     }
-    const { targets } = selectCandidateSections(pc._remoteDescription, normalized);
-    if (targets.some((section) => section.lines.includes("a=end-of-candidates"))) return;
     const nativeCandidate = normalized.toJSON();
     if (nativeCandidate.sdpMid === null) {
       nativeCandidate.sdpMid = resolveCandidateMid(pc._remoteDescription, normalized);

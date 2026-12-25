@@ -110,18 +110,85 @@ test("native nomination waits for remote end-of-candidates before ICE completion
   );
 });
 
-test("end-of-candidates applies to the addressed generation", async (t) => {
+test("candidates that arrive after end-of-candidates are still used", async (t) => {
   const pc = peer(t);
   const first = await offer(t);
   await pc.setRemoteDescription(first.initial);
   await pc.addIceCandidate(null);
-  const finished = pc.remoteDescription.sdp;
   await pc.addIceCandidate(first.events[0]);
-  assert.equal(pc.remoteDescription.sdp, finished);
-  assert.deepEqual(pc.sctp.transport.iceTransport.getRemoteCandidates(), []);
-  assert.equal(pc._pendingRemoteCandidatesForNative.length, 0);
+  const lines = pc.remoteDescription.sdp.trimEnd().split("\r\n");
+  assert.deepEqual(lines.slice(-2), [`a=${first.events[0].candidate}`, "a=end-of-candidates"]);
+  assert.equal(pc.sctp.transport.iceTransport.getRemoteCandidates().length, 1);
+  assert.equal(pc._pendingRemoteCandidatesForNative.length, 1);
   const next = await offer(t);
   await pc.setRemoteDescription(next.initial);
+  await pc.addIceCandidate(next.events[0]);
+  assert.equal(pc._pendingRemoteCandidatesForNative.length, 1);
+});
+
+for (const marker of ["empty candidate", "null", "description"]) {
+  test(`peers connect when candidates follow end-of-candidates (${marker})`, async (t) => {
+    const answerer = peer(t);
+    const { pc: offerer, channel, events, initial } = await offer(t);
+    const answererEvents = [];
+    answerer.onicecandidate = ({ candidate }) => answererEvents.push(candidate);
+    const finish = ({ type, sdp }) =>
+      marker === "description" ? { type, sdp: `${sdp}a=end-of-candidates\r\n` } : { type, sdp };
+    const addLate = async (pc, candidates) => {
+      if (marker === "null") await pc.addIceCandidate(null);
+      if (marker === "empty candidate") await pc.addIceCandidate({ candidate: "", sdpMid: "0" });
+      for (const candidate of candidates.filter((entry) => entry?.candidate))
+        await pc.addIceCandidate(candidate);
+      assert.match(pc.remoteDescription.sdp, /a=candidate:.*\r\na=end-of-candidates\r\n$/);
+    };
+
+    await answerer.setRemoteDescription(finish(initial));
+    // These candidates wait for the local answer.
+    await addLate(answerer, events);
+    const answer = await answerer.createAnswer();
+    await answerer.setLocalDescription(answer);
+    while (answerer.iceGatheringState !== "complete")
+      await waitFor(answerer, "icegatheringstatechange");
+    await offerer.setRemoteDescription(finish(answer));
+    await addLate(offerer, answererEvents);
+    if (channel.readyState !== "open") await waitFor(channel, "open");
+    for (const pc of [offerer, answerer]) {
+      while (pc.iceConnectionState !== "completed") await waitFor(pc, "iceconnectionstatechange");
+    }
+  });
+}
+
+test("late candidates alone let a peer connect", async (t) => {
+  for (const late of ["offerer", "answerer"]) {
+    const answerer = peer(t);
+    const { pc: offerer, channel, events, initial } = await offer(t);
+    const answererEvents = [];
+    answerer.onicecandidate = ({ candidate }) => answererEvents.push(candidate);
+    await answerer.setRemoteDescription(initial);
+    const answer = await answerer.createAnswer();
+    await answerer.setLocalDescription(answer);
+    while (answerer.iceGatheringState !== "complete")
+      await waitFor(answerer, "icegatheringstatechange");
+    await offerer.setRemoteDescription(answer);
+    // Only one side learns a candidate, long after both markers.
+    await offerer.addIceCandidate(null);
+    await answerer.addIceCandidate(null);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.notEqual(offerer.iceConnectionState, "failed");
+    if (late === "offerer") await offerer.addIceCandidate(answererEvents[0]);
+    else await answerer.addIceCandidate(events[0]);
+    if (channel.readyState !== "open") await waitFor(channel, "open");
+  }
+});
+
+test("a marker for an older generation does not end the current one", async (t) => {
+  const pc = peer(t);
+  const first = await offer(t);
+  const next = await offer(t);
+  await pc.setRemoteDescription(first.initial);
+  await pc.setRemoteDescription(next.initial);
+  await assert.rejects(pc.addIceCandidate(first.events.at(-2)), { name: "OperationError" });
+  assert.doesNotMatch(pc.remoteDescription.sdp, /a=end-of-candidates/);
   await pc.addIceCandidate(next.events[0]);
   assert.equal(pc._pendingRemoteCandidatesForNative.length, 1);
 });
