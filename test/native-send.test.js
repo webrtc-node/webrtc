@@ -319,6 +319,37 @@ test("binary sends accept cross-realm buffers and use intrinsic view boundaries"
   ]);
 });
 
+test("a send that meets a remote close is dropped instead of throwing", async (t) => {
+  const remote = await connectRemotePeer({ record: true });
+  t.after(() => remote.close());
+  const { channel } = remote;
+  const native = channel._native;
+  // The channel closes between the check that it is ready and the send.
+  let isClosed = false;
+  const refuse = () => {
+    isClosed = true;
+    throw new Error("DataChannel is not open");
+  };
+  channel._native = {
+    bindingId: native.bindingId,
+    bufferedAmount: 0,
+    get isClosed() {
+      return isClosed;
+    },
+    get isOpen() {
+      return !isClosed;
+    },
+    close: () => native.close(),
+    sendBinary: refuse,
+    sendString: refuse,
+  };
+  assert.equal(channel.readyState, "open");
+  channel.send("text");
+  isClosed = false;
+  channel.send(new Uint8Array(3));
+  assert.equal(channel.bufferedAmount, 7);
+});
+
 test("detached buffers and views send empty binary messages", async (t) => {
   const remote = await connectRemotePeer({ record: true });
   t.after(() => remote.close());

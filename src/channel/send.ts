@@ -285,6 +285,8 @@ async function sendDeferred(
   }
 }
 
+// The remote peer can close the channel before its closing events reach
+// JavaScript. Such a send is not handed over, and the close drops it.
 function sendNativeString(channel: RTCDataChannel, data: string): boolean {
   try {
     let sent = channel._native.sendString(data);
@@ -296,6 +298,7 @@ function sendNativeString(channel: RTCDataChannel, data: string): boolean {
     if (sent && channel._pairedChannel) channel._pendingPairedDeliveryBytes += byteLength(data);
     return sent;
   } catch (error) {
+    if (channel._native.isClosed) return false;
     throw mapNativeError(error, "OperationError");
   }
 }
@@ -314,6 +317,7 @@ export function sendNativeBinary(channel: RTCDataChannel, data: unknown): boolea
     }
     return sent;
   } catch (error) {
+    if (channel._native.isClosed) return false;
     throw mapNativeError(error, "OperationError");
   }
 }
