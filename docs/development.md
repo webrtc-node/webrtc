@@ -38,7 +38,7 @@ Node tests separately exercise payload conversion and real transport delivery.
 ### Native dependency pins
 
 CMake and `wpt-manifest.json` pin the same repository and full commit.
-The [libdatachannel build](https://github.com/webrtc-node/libdatachannel/commit/ee0d18d493f46d9009bc1b0de22dc30a82837278)
+The [libdatachannel build](https://github.com/webrtc-node/libdatachannel/commit/7b436649cb13bec729dc35446b9bdee5088d4ec3)
 starts at [v0.25.0](https://github.com/paullouisageneau/libdatachannel/releases/tag/v0.25.0).
 Its `deps/libjuice` submodule starts at [v1.7.6](https://github.com/paullouisageneau/libjuice/releases/tag/v1.7.6).
 The only changes on top of those releases are listed below.
@@ -55,7 +55,8 @@ The only changes on top of those releases are listed below.
 The current ICE changes also include the following patches.
 
 - [libjuice changes](https://github.com/webrtc-node/libjuice/compare/2b70fb6d16ae6430226478bd6f8de0fbfa5dec61...bc1adcea9e9797214eef07881b2430a2b5861cd9) include Jasmin Sehic's [relay policy patch](https://github.com/paullouisageneau/libjuice/pull/363) at `356ee79`. The remaining commits handle server updates before gathering, checklist pacing, early checks, selected pair notifications and reports of an unresponsive peer. Retire each change when a release provides equivalent behavior and passes relay, TURN, nomination and candidate exchange tests.
-- [libdatachannel changes](https://github.com/webrtc-node/libdatachannel/compare/04cb44035381344fa80fc7a85214baa75f4f2bb7...ee0d18d493f46d9009bc1b0de22dc30a82837278) carry the libjuice pin, configuration updates, candidate metadata, selection snapshots, initial answer handling, ordered ICE agent setup, unresponsive peer reports and receive flow control. Retire these overrides when upstream exposes equivalent transport events and configuration controls, passes full SDP and trickle tests and pins a suitable libjuice release.
+- [usrsctp changes](https://github.com/webrtc-node/usrsctp/compare/6a768c4618ca2442cfda21064075f84ff94c1863...cedf92276c1b4e105536732050ce424f2adaf5d3) keep the references of a timer that restarts and stops before its handler runs, and make a tick visit only the timers that are due. Retire them when libdatachannel pins a usrsctp with equivalent changes.
+- [libdatachannel changes](https://github.com/webrtc-node/libdatachannel/compare/04cb44035381344fa80fc7a85214baa75f4f2bb7...7b436649cb13bec729dc35446b9bdee5088d4ec3) carry the libjuice pin, configuration updates, candidate metadata, selection snapshots, initial answer handling, ordered ICE agent setup, unresponsive peer reports and receive flow control. Retire these overrides when upstream exposes equivalent transport events and configuration controls, passes full SDP and trickle tests and pins a suitable libjuice release.
 
 During a dependency update, fast-forward the fork's default branch from upstream
 and fetch the release tags. In each fork, run
