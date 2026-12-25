@@ -343,6 +343,8 @@ Impact:
 - Peers with `enableIceUdpMux` cannot run two generations on their port. They
   complete the signaling, but keep the credentials and the path in use. A
   restart cannot recover their connection.
+- Before the first answer, `createOffer({ iceRestart: true })` returns an offer
+  with the same credentials and candidates. Browsers create new ones.
 
 WPT cases that need media remain outside the current expected-pass set.
 

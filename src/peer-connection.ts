@@ -584,7 +584,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
       if (iceRestartRequested && !this._nonstandardLocalIceCredentials) {
         this._iceRestartPending = true;
       }
-      this._discardIceRestartAfterRollback();
+      this._discardIceRestartBeforeConnection();
       let offer =
         this._prepareNonstandardLocalDescription("offer") || this._createNativeOffer().toJSON();
       const nativeIceRestart = this._iceRestartPending && this._supportsNativeIceRestart();
@@ -847,7 +847,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         this._syncStatesFromNative();
         this._scheduleNativeCandidateGathering();
       } else {
-        this._discardIceRestartAfterRollback();
+        this._discardIceRestartBeforeConnection();
         const hadIceRestartRequest =
           (this._iceRestartPending ||
             (jsOnlyIceRestartDescription && !this._candidateGatheringRolledBack)) &&
@@ -1981,8 +1981,15 @@ export class RTCPeerConnection extends SimpleEventTarget {
 
   // Nothing was negotiated before a rolled-back initial offer, so there is no
   // ICE generation to restart. Its native credentials stay in use.
-  _discardIceRestartAfterRollback() {
-    if (this._candidateGatheringRolledBack) this._clearIceRestartRequest();
+  // Before the first answer there is no connection to restart, and native keeps
+  // the credentials that it gathers with.
+  _discardIceRestartBeforeConnection() {
+    if (
+      this._candidateGatheringRolledBack ||
+      (!this._currentLocalDescription && hasDataMediaSection(this._pendingLocalDescription))
+    ) {
+      this._clearIceRestartRequest();
+    }
   }
 
   _clearIceRestartRequest() {

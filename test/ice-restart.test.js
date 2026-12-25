@@ -251,3 +251,19 @@ test("a peer that does not follow an ICE restart stays connected", {
   await ping(channel, remote, "still here");
   await ping(remote, channel, "me too");
 });
+
+for (const restart of ["createOffer({ iceRestart: true })", "restartIce()"]) {
+  test(`${restart} before the first answer still connects`, { timeout: 30_000 }, async (t) => {
+    const { a, b, channel, remote } = pair(t);
+    await a.setLocalDescription();
+    await gathered(a);
+    if (restart === "restartIce()") a.restartIce();
+    await a.setLocalDescription(await a.createOffer({ iceRestart: restart !== "restartIce()" }));
+    await b.setRemoteDescription(await gathered(a));
+    await b.setLocalDescription();
+    await a.setRemoteDescription(await gathered(b));
+    await opened(channel, remote);
+    await ping(channel, remote, "from a");
+    await ping(remote, channel, "from b");
+  });
+}
