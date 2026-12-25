@@ -2184,7 +2184,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     const channel = this._channels.get(channelId);
     if (channel) {
       if (channel._announcementPending || channel._nativeEventDrainActive) {
-        for (const event of messages) channel._queuedNativeEvents.push(event);
+        channel._holdNativeEvents(messages);
         return;
       }
       if (channel._dispatchNativeMessageBatch(messages)) return;

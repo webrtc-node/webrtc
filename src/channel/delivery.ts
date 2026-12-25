@@ -12,8 +12,14 @@ export function queueMessageEvent(channel: RTCDataChannel, event: MessagePayload
 
 export function queueMessageEvents(channel: RTCDataChannel, events: MessagePayload[]): void {
   if (channel._peerFailureClosePending) return;
-  for (const event of events) channel._queuedMessageEvents.push(event);
   channel._pc._receiveWindow.add(channel, events);
+  queueCountedMessageEvents(channel, events);
+}
+
+// For messages that the receive window already counts.
+export function queueCountedMessageEvents(channel: RTCDataChannel, events: MessagePayload[]): void {
+  if (channel._peerFailureClosePending) return;
+  for (const event of events) channel._queuedMessageEvents.push(event);
   channel._scheduleMessageEventFlush();
 }
 

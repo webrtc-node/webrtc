@@ -40,7 +40,7 @@ export function flushPendingNativeDataChannelEvents(
   pc._pendingNativeDataChannelEvents.delete(channelId);
   for (const event of events) {
     if (channel._announcementPending || channel._nativeEventDrainActive) {
-      channel._queuedNativeEvents.push(event);
+      channel._holdNativeEvents([event]);
     } else {
       channel._handleNativeEvent(event, true);
     }

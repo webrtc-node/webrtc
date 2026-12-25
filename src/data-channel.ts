@@ -3,6 +3,7 @@ import {
   flushQueuedMessageEvents,
   gateMessageEventsAfterAnnouncement,
   gateMessageEventsUntilConsumer,
+  queueCountedMessageEvents,
   queueMessageEvent,
   queueMessageEvents,
   releaseMessageConsumerGate,
@@ -374,7 +375,7 @@ export class RTCDataChannel extends SimpleEventTarget {
         this._readyState = "open";
         this._openEventPending = true;
       } else {
-        this._queuedNativeEvents.push(event);
+        this._holdNativeEvents([event]);
       }
       return;
     }
@@ -446,6 +447,17 @@ export class RTCDataChannel extends SimpleEventTarget {
     return repairMissedOpenEvent(this);
   }
 
+  // Keeps events until the datachannel event has been dispatched. No listener may
+  // ever ask for it, so the messages count towards the receive window.
+  _holdNativeEvents(events: ChannelEvent[]) {
+    const messages: MessagePayload[] = [];
+    for (const event of events) {
+      this._queuedNativeEvents.push(event);
+      if (event.type === "message") messages.push(event);
+    }
+    this._pc._receiveWindow.add(this, messages);
+  }
+
   _flushQueuedNativeEventsAfterAnnouncement() {
     if (this._queuedNativeEvents.length) this._drainQueuedNativeEvents();
   }
@@ -458,7 +470,7 @@ export class RTCDataChannel extends SimpleEventTarget {
       while (queue[messageCount]?.type === "message") messageCount++;
       if (messageCount > 0) {
         // Hand over the whole run. The message queue still delivers one per task.
-        this._queueMessageEvents(queue.splice(0, messageCount) as MessagePayload[]);
+        queueCountedMessageEvents(this, queue.splice(0, messageCount) as MessagePayload[]);
       } else {
         const event = queue.shift();
         if (event) this._handleNativeEvent(event, true);

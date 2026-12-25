@@ -45,7 +45,7 @@ function connect(t) {
       }
     });
   });
-  return { channel, control, sent };
+  return { peer, channel, control, sent };
 }
 
 function checkOrder(channel) {
@@ -80,6 +80,22 @@ test("a slow message handler holds back the sender without losing messages", asy
   assert.ok(state.received > 0);
   assert.ok(ahead < 32 * 1024 * 1024, `The sender is ${ahead} bytes ahead`);
   slow = false;
+  await waitForAll(state);
+});
+
+test("messages for a channel without a listener are limited and kept", async (t) => {
+  const { peer, channel: connected, sent } = connect(t);
+  const announce = peer.ondatachannel;
+  peer.ondatachannel = null;
+  await delay(1500);
+  assert.ok(sent.messages > 0);
+  const ahead = sent.messages * MESSAGE_SIZE;
+  assert.ok(ahead < 32 * 1024 * 1024, `The sender is ${ahead} bytes ahead`);
+
+  peer.ondatachannel = announce;
+  const channel = await connected;
+  const state = checkOrder(channel);
+  channel.onmessage = state.check;
   await waitForAll(state);
 });
 
