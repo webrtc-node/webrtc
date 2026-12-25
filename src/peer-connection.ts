@@ -1397,6 +1397,10 @@ export class RTCPeerConnection extends SimpleEventTarget {
     );
   }
 
+  _isIceConnecting() {
+    return this._iceConnectionState === "new" || this._iceConnectionState === "checking";
+  }
+
   _afterDeferredIceEventsFlushed(callback: () => void) {
     if (this._closed || !this._hasPendingDeferredIceEvents()) {
       setImmediate(callback);
@@ -2262,6 +2266,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
     setTimeout(() => {
       this._dataChannelFlushScheduled = false;
       if (this._closed || !this._hasEventConsumer("datachannel")) return;
+      if (this._hasPendingDeferredIceEvents()) {
+        // An announced channel is open, so the states that led here come first.
+        this._afterDeferredIceEventsFlushed(() => this._scheduleDataChannelFlush());
+        return;
+      }
       const events = this._pendingDataChannelEvents.splice(0);
       for (const event of events) {
         if (this._closed) return;

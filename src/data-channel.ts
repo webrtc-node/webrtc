@@ -378,6 +378,14 @@ export class RTCDataChannel extends SimpleEventTarget {
       }
       return;
     }
+    if (event.type === "open" && !fromQueue && this._pc._hasPendingDeferredIceEvents()) {
+      // The ICE and connection states that led here still wait behind a signaling
+      // operation. Hold this channel's events so it cannot open before them.
+      this._nativeEventDrainActive = true;
+      this._queuedNativeEvents.push(event);
+      this._pc._afterDeferredIceEventsFlushed(() => this._drainQueuedNativeEvents());
+      return;
+    }
 
     switch (event.type) {
       case "open":
@@ -439,7 +447,10 @@ export class RTCDataChannel extends SimpleEventTarget {
   }
 
   _flushQueuedNativeEventsAfterAnnouncement() {
-    if (!this._queuedNativeEvents.length) return;
+    if (this._queuedNativeEvents.length) this._drainQueuedNativeEvents();
+  }
+
+  _drainQueuedNativeEvents() {
     this._nativeEventDrainActive = true;
     const dispatchNext = () => {
       const queue = this._queuedNativeEvents;

@@ -228,6 +228,8 @@ export function repairMissedOpenEvent(channel: RTCDataChannel) {
   if (channel._readyState !== "connecting" || channel._native.isClosed || !channel._native.isOpen)
     return false;
   if (channel._createdLocally && exceedsStreamLimit(channel)) return false;
+  // Native can be ahead of the ICE states that still have to reach JavaScript.
+  if (channel._pc._hasPendingDeferredIceEvents() || channel._pc._isIceConnecting()) return false;
   channel._readyState = "open";
   channel._pc._registerDataChannelId(channel);
   if (channel._announcementPending) {
