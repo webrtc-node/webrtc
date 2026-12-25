@@ -10,12 +10,10 @@ not work, because this package has no media support.
 | y-webrtc                  | 10.3.0         | `wrtc` in `peerOpts`       |
 | PeerJS                    | 1.5.5          | Global `RTCPeerConnection` |
 | Trystero                  | 0.27.0         | `rtcPolyfill` option       |
-| WebTorrent                | 3.0.21         | npm `overrides`            |
 | libp2p (`@libp2p/webrtc`) | 8.0.5          | No option                  |
 
-simple-peer, y-webrtc and WebTorrent need `getStats()`, which versions up to
-0.4 do not have. Without it, simple-peer throws a `TypeError` when a channel
-opens.
+simple-peer and y-webrtc need `getStats()`, which versions up to 0.4 do not
+have. Without it, simple-peer throws a `TypeError` when a channel opens.
 
 ## simple-peer
 
@@ -69,19 +67,6 @@ import { joinRoom } from "trystero";
 import { RTCPeerConnection } from "@webrtc-node/webrtc";
 
 const room = joinRoom({ appId: "example", rtcPolyfill: RTCPeerConnection }, "room");
-```
-
-## WebTorrent
-
-WebTorrent imports `webrtc-polyfill` directly. Replace that package in the
-`package.json` of the application, with the version to use:
-
-```json
-{
-  "overrides": {
-    "webrtc-polyfill": "npm:@webrtc-node/webrtc@<version>"
-  }
-}
 ```
 
 ## libp2p
