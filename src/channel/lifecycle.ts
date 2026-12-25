@@ -100,7 +100,7 @@ function handleNativeCloseEvent(channel: RTCDataChannel) {
   if (channel._readyState === "open") {
     channel._readyState = "closing";
     channel.dispatchEvent(makeEvent("closing"));
-    setTimeout(() => channel._finishRemoteClose(), 0);
+    setImmediate(() => channel._finishRemoteClose());
   } else {
     channel._handleClose();
   }
@@ -189,9 +189,9 @@ export function handleClose(channel: RTCDataChannel, error?: RTCError) {
 export function announceOpenAfterDataChannelEvent(channel: RTCDataChannel) {
   if (!channel._openEventPending) return;
   channel._openEventPending = false;
-  setTimeout(() => {
+  setImmediate(() => {
     if (channel._readyState === "open") dispatchOpenEvent(channel);
-  }, 0);
+  });
 }
 
 export function dispatchOpenEvent(channel: RTCDataChannel) {

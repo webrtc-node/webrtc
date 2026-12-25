@@ -117,12 +117,12 @@ export function dispatchNativeMessageBatch(
 export function gateMessageEventsAfterAnnouncement(channel: RTCDataChannel) {
   if (channel._messageEventGateActive) return;
   channel._messageEventGateActive = true;
-  setTimeout(() => {
-    setTimeout(() => {
+  setImmediate(() => {
+    setImmediate(() => {
       channel._messageEventGateActive = false;
       channel._scheduleMessageEventFlush();
-    }, 0);
-  }, 0);
+    });
+  });
 }
 
 export function gateMessageEventsUntilConsumer(channel: RTCDataChannel) {

@@ -38,6 +38,8 @@ shows what to change in your code.
   `connectionState` becomes `failed`.
 - `createDataChannel()` and `send()` no longer throw while the other side is
   closing the connection.
+- Add the `open` listener of a received channel directly in the `datachannel`
+  handler. After a timer it can be too late, as in browsers.
 
 ### Performance
 
@@ -45,6 +47,7 @@ shows what to change in your code.
   higher throughput for large messages.
 - Idle connections use far less CPU on Linux servers with many peers, and each
   connection uses less memory.
+- Data channels open and deliver their first message several milliseconds sooner.
 - Connections open faster when packets are lost during setup.
 - The package loads faster.
 

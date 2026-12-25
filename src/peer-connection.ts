@@ -1568,13 +1568,13 @@ export class RTCPeerConnection extends SimpleEventTarget {
         !this._hasEventConsumer("datachannel") ||
         Date.now() >= deadline
       ) {
-        setTimeout(() => callback(settled), 0);
+        setImmediate(() => callback(settled));
         return;
       }
       this._scheduleDataChannelFlush();
       setTimeout(poll, DATA_CHANNEL_ANNOUNCEMENT_WAIT_INTERVAL_MS);
     };
-    setTimeout(poll, 0);
+    setImmediate(poll);
   }
 
   _currentSctpMaxMessageSize() {
@@ -2540,7 +2540,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _scheduleDataChannelFlush() {
     if (this._dataChannelFlushScheduled || !this._pendingDataChannelEvents.length) return;
     this._dataChannelFlushScheduled = true;
-    setTimeout(() => {
+    setImmediate(() => {
       this._dataChannelFlushScheduled = false;
       if (this._closed || !this._hasEventConsumer("datachannel")) return;
       if (this._hasPendingDeferredIceEvents()) {
@@ -2560,6 +2560,6 @@ export class RTCPeerConnection extends SimpleEventTarget {
         event.channel._flushQueuedNativeEventsAfterAnnouncement();
       }
       if (this._pendingDataChannelEvents.length) this._scheduleDataChannelFlush();
-    }, 0);
+    });
   }
 }
