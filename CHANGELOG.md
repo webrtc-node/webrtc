@@ -6,7 +6,20 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Breaking changes
+
+- `setRemoteDescription()` rejects invalid ICE credentials, fingerprints and
+  answers that do not match the offer with `InvalidAccessError`. Some of these
+  were accepted before, others gave `InvalidStateError`.
+- A provisional answer starts the connection, and the final answer has to come
+  from the same peer.
+- The fields of `RTCIceCandidate` are read-only, as in browsers. Create a new
+  candidate to change one.
+
 ### Fixed
+
+- `RTCDtlsTransport` fires `statechange`, and the SCTP transport stays closed
+  after the other peer closes.
 
 - Messages that arrived in the moment a channel opened could be lost.
 - A connection could stop sending after packet loss.
@@ -25,12 +38,13 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Remote ICE candidates past the limit no longer slow down `addIceCandidate()`.
 - Memory of closed data channels is released sooner.
 - Child processes no longer inherit the sockets of a peer connection.
-- A rare crash when the process exits while connecting.
+- Rare crashes when the process exits while connecting, and when several
+  connections close at the same time.
 
 ### Native dependencies
 
-- Update the pinned libdatachannel revision to `58699c8`, libjuice to `d63db76` and
-  usrsctp to `331d54e`.
+- Update the pinned libdatachannel revision to `41b5ade`, libjuice to `d63db76` and
+  usrsctp to `08ff54c`.
 
 ## [1.0.0-rc.1] - 2026-12-25
 

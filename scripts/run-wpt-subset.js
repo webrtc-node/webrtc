@@ -64,6 +64,11 @@ const perTestIsolatedFiles = new Set([
 const defaultSpecs = [
   { file: "webrtc/protocol/candidate-exchange.https.html", search: "?rest" },
   { file: "webrtc/protocol/candidate-exchange.https.html", search: "?interop-2026" },
+  { file: "webrtc/protocol/dtls-certificates.html" },
+  { file: "webrtc/protocol/dtls-close.html" },
+  { file: "webrtc/protocol/dtls-fingerprint-validation.html" },
+  { file: "webrtc/protocol/ice-ufragpwd.html" },
+  { file: "webrtc/protocol/sctp-format.html" },
   { file: "webrtc/RTCPeerConnection-constructor.html" },
   { file: "webrtc/RTCError.html", search: "?interop-2026" },
   { file: "webrtc/RTCError.html", search: "?rest" },
