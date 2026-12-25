@@ -50,6 +50,46 @@ async function closedWithin(channel, milliseconds) {
   return channel.readyState === "closed";
 }
 
+// The peer learns of the close while it still misses the first message, which
+// is sent again later.
+async function closeDuringLoss(relay, closing, other) {
+  const lost = loseOnce(relay, isMessage);
+  other.send(message("1"));
+  await delay(5);
+  other.send(message("2"));
+  closing.close();
+  await delay(50);
+  assert.equal(lost.length, 0);
+}
+
+test("a close is noticed while another channel recovers a lost message", async (t) => {
+  const { relay, channels } = await connect(t, [{}, {}]);
+  const [[closing, remote], [other, otherRemote]] = channels;
+  const received = [];
+  otherRemote.onmessage = ({ data }) => received.push(data);
+
+  await closeDuringLoss(relay, closing, other);
+
+  assert.ok(await closedWithin(remote, 10_000), "the other side stayed open");
+  assert.deepEqual(received, [message("1"), message("2")]);
+});
+
+test("unordered messages behind such a close arrive", async (t) => {
+  const { relay, channels } = await connect(t, [{}, { ordered: false }]);
+  const [[closing], [other, otherRemote]] = channels;
+  const received = [];
+  otherRemote.onmessage = ({ data }) => received.push(data);
+
+  await closeDuringLoss(relay, closing, other);
+  const behind = ["a", "b", "c"];
+  for (const data of behind) other.send(data);
+
+  const deadline = Date.now() + 10_000;
+  while (received.length < 5 && Date.now() < deadline) await delay(20);
+  assert.deepEqual(received.toSorted(), [message("1"), message("2"), ...behind]);
+  assert.equal(other.readyState, "open");
+});
+
 // Peers in one process recognize each other's unchanged descriptions.
 async function connectUnchanged(t, configuration) {
   const relay = await createRelay(t);
@@ -82,6 +122,18 @@ test("a partially reliable channel closes without its lost messages", async (t) 
 
   assert.ok(await closedWithin(closing, 10_000), "the closing side waited for the message");
   assert.ok(await closedWithin(remote, 10_000), "the other side stayed open");
+  assert.equal(lost.length, 0);
+});
+
+test("skipping a partly sent message survives packet loss", async (t) => {
+  const { relay, channels } = await connect(t, [{ maxRetransmits: 0 }]);
+  const [[closing, remote]] = channels;
+  // The first fragment, then the short packet that tells the peer to skip it.
+  const lost = loseOnce(relay, isMessage, (data) => !isMessage(data));
+  closing.send(new Uint8Array(200_000));
+  closing.close();
+
+  assert.ok(await closedWithin(remote, 15_000), "the other side stayed open");
   assert.equal(lost.length, 0);
 });
 
