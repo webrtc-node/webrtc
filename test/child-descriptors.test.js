@@ -1,10 +1,12 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawn } = require("node:child_process");
+const dgram = require("node:dgram");
 const { once } = require("node:events");
 const fs = require("node:fs");
 const test = require("node:test");
+const { setTimeout: delay } = require("node:timers/promises");
 const { RTCPeerConnection } = require("..");
 
 function descriptorsOfChild() {
@@ -51,4 +53,52 @@ test("child processes do not inherit the sockets of a peer", async (t) => {
     (link) => isIdentified(link) && added.includes(link),
   );
   assert.deepEqual(inherited, []);
+});
+
+async function isPortFree(port) {
+  for (const type of ["udp4", "udp6"]) {
+    const socket = dgram.createSocket({ type, ipv6Only: type === "udp6" });
+    try {
+      socket.bind({ port, exclusive: true });
+      await once(socket, "listening");
+    } catch (error) {
+      if (error.code === "EADDRINUSE") return false;
+      // The system has no IPv6.
+      if (!["EAFNOSUPPORT", "EADDRNOTAVAIL"].includes(error.code)) throw error;
+    } finally {
+      socket.close();
+    }
+  }
+  return true;
+}
+
+test("a child process does not keep the port of a closed peer in use", async (t) => {
+  const peer = new RTCPeerConnection();
+  t.after(() => peer.close());
+  peer.createDataChannel("port");
+  await peer.setLocalDescription();
+  while (peer.iceGatheringState !== "complete") await once(peer, "icegatheringstatechange");
+  const port = Number(
+    /^a=candidate:\S+ 1 UDP \d+ \S+ (\d+) typ host/im.exec(peer.localDescription.sdp)[1],
+  );
+  assert.equal(await isPortFree(port), false);
+
+  const child = spawn(
+    process.execPath,
+    ["-e", "console.log('ready'); setInterval(() => {}, 1000)"],
+    {
+      stdio: ["ignore", "pipe", "inherit"],
+      windowsHide: true,
+    },
+  );
+  t.after(() => child.kill());
+  await once(child.stdout, "data");
+  peer.close();
+  const deadline = Date.now() + 10000;
+  let free = await isPortFree(port);
+  while (!free && Date.now() < deadline) {
+    await delay(50);
+    free = await isPortFree(port);
+  }
+  assert.ok(free, "the child process keeps the port in use");
 });
