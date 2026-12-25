@@ -120,6 +120,7 @@ import {
 } from "./signaling/descriptions";
 import {
   addIceCandidate,
+  addRenegotiatedRemoteCandidates,
   flushPendingRemoteCandidatesForNative,
   queuePendingRemoteCandidatesForNative,
   rememberLocalIceCandidate,
@@ -1054,6 +1055,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
       }
       if (normalized.type === "offer" && this._shouldApplyDataOnlyRemoteOffer(normalized)) {
         const previousState = this._signalingState;
+        addRenegotiatedRemoteCandidates(this, normalized);
         setPendingRemoteDescription(this, normalized);
         pairWithRemoteDescription(this, this._remoteDescription);
         this._canTrickleIceCandidates = hasTrickleIceOption(normalized);
@@ -1066,6 +1068,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
       }
       if (normalized.type === "answer" && this._shouldApplyDataOnlyRemoteAnswer(normalized)) {
         const previousState = this._signalingState;
+        addRenegotiatedRemoteCandidates(this, normalized);
         const remoteDescription = normalized;
         setPendingRemoteDescription(this, remoteDescription);
         commitLocalDescription(this);
@@ -1108,6 +1111,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         this._signalingState === "have-remote-offer" &&
         hasDataMediaSection(this._currentRemoteDescription)
       ) {
+        addRenegotiatedRemoteCandidates(this, normalized);
         setPendingRemoteDescription(this, normalized);
         pairWithRemoteDescription(this, this._remoteDescription);
         this._canTrickleIceCandidates = hasTrickleIceOption(normalized);
@@ -1881,6 +1885,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     commitLocalDescription(this, localDescription);
     registerLocalDescriptionForPairing(this);
     this._syncSignalingStateFromDescriptions();
+    this._flushPendingRemoteCandidatesForNative();
     this._refreshIceRole();
     this._updateSctpTransport();
     if (previousState !== this._signalingState) this._dispatchSignalingStateChange();

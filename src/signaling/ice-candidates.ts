@@ -1,10 +1,17 @@
 import { MAX_REMOTE_ICE_CANDIDATES } from "../constants";
 import { makeDOMException, mapNativeError } from "../errors";
 import type { RTCPeerConnection } from "../peer-connection";
-import type { CandidateInitLike, NormalizedCandidateInit } from "../sdp";
+import type {
+  CandidateInitLike,
+  NormalizedCandidateInit,
+  RTCSessionDescription as SessionDescriptionType,
+} from "../sdp";
 import {
   appendRemoteCandidateToDescription,
   dataSectionMid,
+  extractIceCandidatesFromDescription,
+  firstIceParameters,
+  hasDataMediaSection,
   isDataTransportCandidate,
   parseSdpMediaSections,
   RTCIceCandidate,
@@ -67,9 +74,15 @@ export function rememberRemoteIceCandidate(
 ) {
   if (!candidate?.candidate) return;
   if (pc._remoteIceCandidates.length >= MAX_REMOTE_ICE_CANDIDATES) return;
-  // A trickled copy of an SDP candidate may omit its index and username
-  // fragment. Keep distinct ICE generations and distinct media sections.
-  const known = pc._remoteIceCandidates.some(
+  if (!isKnownRemoteCandidate(pc, candidate)) {
+    pc._remoteIceCandidates.push(candidate);
+  }
+}
+
+// A trickled copy of an SDP candidate may omit its index and username
+// fragment. Keep distinct ICE generations and distinct media sections.
+function isKnownRemoteCandidate(pc: RTCPeerConnection, candidate: NormalizedCandidateInit) {
+  return pc._remoteIceCandidates.some(
     (entry) =>
       sameCandidate(entry, candidate) ||
       (entry.candidate === candidate.candidate &&
@@ -82,9 +95,6 @@ export function rememberRemoteIceCandidate(
           candidate.usernameFragment == null ||
           entry.usernameFragment === candidate.usernameFragment)),
   );
-  if (!known) {
-    pc._remoteIceCandidates.push(candidate);
-  }
 }
 
 function addNativeRemoteCandidate(pc: RTCPeerConnection, candidate: CandidateInitLike) {
@@ -95,7 +105,50 @@ function addNativeRemoteCandidate(pc: RTCPeerConnection, candidate: CandidateIni
 }
 
 function shouldDeferRemoteCandidateUntilLocalAnswer(pc: RTCPeerConnection) {
-  return pc._remoteDescription?.type === "offer" && pc._signalingState === "have-remote-offer";
+  return (
+    pc._remoteDescription?.type === "offer" &&
+    pc._signalingState === "have-remote-offer" &&
+    !nativeUsesRemoteGeneration(pc, pc._remoteDescription)
+  );
+}
+
+// Native ICE already runs with these credentials, so their candidates do not
+// have to wait for an answer.
+function nativeUsesRemoteGeneration(
+  pc: RTCPeerConnection,
+  description: SessionDescriptionType | null,
+) {
+  if (
+    !hasDataMediaSection(pc._currentLocalDescription) ||
+    !hasDataMediaSection(pc._currentRemoteDescription)
+  ) {
+    return false;
+  }
+  const credentials = pc._nativeRemoteIceCredentials;
+  const parameters = firstIceParameters(description);
+  return (
+    credentials !== null &&
+    parameters?.usernameFragment === credentials.iceUfrag &&
+    parameters.password === credentials.icePwd
+  );
+}
+
+// Native keeps its first description when an offer or answer renegotiates the
+// same transport. Candidates that only the new description carries still count.
+export function addRenegotiatedRemoteCandidates(
+  pc: RTCPeerConnection,
+  description: SessionDescriptionType,
+) {
+  if (pc._remoteTransportClosed || !nativeUsesRemoteGeneration(pc, description)) return;
+  const parsed = parseSdpMediaSections(description.sdp);
+  for (const candidate of extractIceCandidatesFromDescription(description)) {
+    if (!isDataTransportCandidate(parsed, candidate) || isKnownRemoteCandidate(pc, candidate)) {
+      continue;
+    }
+    if (remoteCandidateBudgetReached(pc)) return;
+    addNativeRemoteCandidate(pc, candidate.toJSON());
+    rememberRemoteIceCandidate(pc, candidate);
+  }
 }
 
 export function queuePendingRemoteCandidatesForNative(
