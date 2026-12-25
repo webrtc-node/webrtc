@@ -74,6 +74,17 @@ async function gatherLocalDescription(peerConnection, description) {
   return peerConnection.localDescription.toJSON();
 }
 
+// After a restart, the state stays "complete" until the new generation starts to gather.
+async function gatherRestartedDescription(peerConnection, description) {
+  const gathered = waitFor(
+    peerConnection,
+    "icegatheringstatechange",
+    () => peerConnection.iceGatheringState === "complete",
+  );
+  await Promise.all([gathered, peerConnection.setLocalDescription(description)]);
+  return peerConnection.localDescription.toJSON();
+}
+
 function waitForMessage(channel, predicate, timeout = DEFAULT_TIMEOUT) {
   return waitFor(channel, "message", ({ data }) => predicate(data), timeout).then(
     ({ data }) => data,
@@ -145,6 +156,12 @@ async function installBrowserHarness(page) {
 
     const waitForIceGathering = (peerConnection) => {
       if (peerConnection.iceGatheringState === "complete") return Promise.resolve();
+      return waitForIceGatheringEnd(peerConnection);
+    };
+
+    // After a restart, the state stays "complete" until the new generation starts to gather.
+    // Call this before setLocalDescription().
+    const waitForIceGatheringEnd = (peerConnection) => {
       return new Promise((resolve) => {
         const onChange = () => {
           if (peerConnection.iceGatheringState !== "complete") return;
@@ -294,17 +311,19 @@ async function installBrowserHarness(page) {
         return state.peerConnection.remoteDescription.toJSON();
       },
 
-      async acceptRenegotiation(offer) {
+      async acceptRestartOffer(offer) {
         await state.peerConnection.setRemoteDescription(offer);
+        const gathered = waitForIceGatheringEnd(state.peerConnection);
         await state.peerConnection.setLocalDescription(await state.peerConnection.createAnswer());
-        await waitForIceGathering(state.peerConnection);
+        await gathered;
         return state.peerConnection.localDescription.toJSON();
       },
 
       async createRestartOffer() {
         state.peerConnection.restartIce();
+        const gathered = waitForIceGatheringEnd(state.peerConnection);
         await state.peerConnection.setLocalDescription(await state.peerConnection.createOffer());
-        await waitForIceGathering(state.peerConnection);
+        await gathered;
         return state.peerConnection.localDescription.toJSON();
       },
 
@@ -713,6 +732,7 @@ module.exports = {
   connectNodeOffererTrickle,
   createChromeE2EContext,
   gatherLocalDescription,
+  gatherRestartedDescription,
   iceUfrag,
   waitFor,
   waitForMessage,
