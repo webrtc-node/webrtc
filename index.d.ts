@@ -448,6 +448,8 @@ export namespace nonstandard {
 
   interface PeerConnectionConfiguration {
     enableIceUdpMux?: boolean;
+    /** Port of the listener to use with `enableIceUdpMux`. Defaults to the oldest open listener. */
+    iceUdpMuxPort?: number;
     disableFingerprintVerification?: boolean;
     maxMessageSize?: number;
   }

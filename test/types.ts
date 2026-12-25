@@ -204,6 +204,7 @@ udpMux.onUnhandledStunRequest((request) => {
 });
 nonstandard.configurePeerConnection(pc, {
   enableIceUdpMux: true,
+  iceUdpMuxPort: 9090,
   disableFingerprintVerification: false,
   maxMessageSize: 262144,
 });

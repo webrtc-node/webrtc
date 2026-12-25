@@ -11,6 +11,7 @@ import { enforceRange } from "./webidl";
 // Extension options applied before the native peer connection is created.
 export interface NonstandardPeerConfiguration {
   enableIceUdpMux?: boolean;
+  iceUdpMuxPort?: number;
   disableFingerprintVerification?: boolean;
   maxMessageSize?: number;
 }
@@ -110,6 +111,13 @@ export function configurePeerConnection(peerConnection: unknown, options: unknow
       throw new TypeError("enableIceUdpMux must be a boolean");
     }
     next.enableIceUdpMux = input.enableIceUdpMux;
+  }
+  if (input.iceUdpMuxPort !== undefined) {
+    const port = input.iceUdpMuxPort;
+    if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new TypeError("iceUdpMuxPort must be an integer from 1 to 65535");
+    }
+    next.iceUdpMuxPort = port;
   }
   if (Object.hasOwn(input, "disableFingerprintVerification")) {
     if (typeof input.disableFingerprintVerification !== "boolean") {

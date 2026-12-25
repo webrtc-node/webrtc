@@ -58,6 +58,10 @@ peer connection is constrained to the listener's UDP port so libdatachannel
 joins the same mux socket. Without an active listener, libdatachannel chooses a
 port from its default ICE range.
 
+With several listeners, the oldest open one is used. Set `iceUdpMuxPort` to the
+`port()` of another listener to use that one. A server needs this for peers that
+reach any listener but the oldest.
+
 `disableFingerprintVerification` defaults to `false`. Set it to `true` only for
 a protocol that authenticates the remote certificate fingerprint through a
 separate, verified identity mechanism. Disabling DTLS fingerprint verification

@@ -392,6 +392,36 @@ test("enableIceUdpMux gathers on the listener port", async (t) => {
   );
 });
 
+test("iceUdpMuxPort selects one of several listeners", async (t) => {
+  const listeners = [0, 0].map((port) => new nonstandard.IceUdpMuxListener(port));
+  t.after(() => closeAll(...listeners));
+  for (const listener of listeners) {
+    const peerConnection = new RTCPeerConnection({ iceServers: [] });
+    t.after(() => peerConnection.close());
+    nonstandard.configurePeerConnection(peerConnection, {
+      enableIceUdpMux: true,
+      iceUdpMuxPort: listener.port(),
+    });
+    peerConnection.createDataChannel("mux", { negotiated: true, id: 0 });
+    await peerConnection.setLocalDescription();
+    await waitForIceGatheringComplete(peerConnection);
+    const ports = [
+      ...peerConnection.localDescription.sdp.matchAll(/^a=candidate:.* (\d+) typ host/gm),
+    ].map((match) => Number(match[1]));
+    assert.notEqual(ports.length, 0);
+    assert.deepEqual(new Set(ports), new Set([listener.port()]));
+  }
+
+  const peerConnection = new RTCPeerConnection();
+  t.after(() => peerConnection.close());
+  for (const iceUdpMuxPort of [0, 65536, 1.5, "5000", null]) {
+    assert.throws(
+      () => nonstandard.configurePeerConnection(peerConnection, { iceUdpMuxPort }),
+      TypeError,
+    );
+  }
+});
+
 test("imported certificates are private, validated, and used in local SDP", async (t) => {
   const first = generatedCertificateMaterial();
   const second = generatedCertificateMaterial();

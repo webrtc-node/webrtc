@@ -151,7 +151,12 @@ rtc::Configuration ParseConfiguration(const Napi::CallbackInfo &info) {
 	if (input.Has("enableIceUdpMux") && input.Get("enableIceUdpMux").IsBoolean())
 		config.enableIceUdpMux = input.Get("enableIceUdpMux").ToBoolean().Value();
 	if (config.enableIceUdpMux) {
-		if (auto port = ActiveIceUdpMuxPort(info.Env())) {
+		std::optional<uint16_t> port;
+		if (input.Has("iceUdpMuxPort") && input.Get("iceUdpMuxPort").IsNumber())
+			port = static_cast<uint16_t>(input.Get("iceUdpMuxPort").ToNumber().Uint32Value());
+		else
+			port = ActiveIceUdpMuxPort(info.Env());
+		if (port) {
 			config.portRangeBegin = *port;
 			config.portRangeEnd = *port;
 		}
