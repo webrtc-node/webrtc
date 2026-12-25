@@ -35,6 +35,8 @@ from 0.3.7, read the changes of both versions.
   two peers in the same process.
 - Deliver the messages of a channel that the peer opened right before it closed the
   connection.
+- Report an `error` before `close` on every channel when the peer closes the
+  connection, also over a slow network.
 - A process that had closed many busy connections could stay alive forever at exit.
 - `send()` no longer throws while `readyState` is still `open` when the peer has
   just failed or closed the channel.
@@ -64,7 +66,7 @@ from 0.3.7, read the changes of both versions.
 
 ### Prebuilt binaries
 
-- Link OpenSSL 3.5.10 on Linux and Windows. The release checks the linked version.
+- Link OpenSSL 3.5.10 on every platform. The release checks the linked version.
 - Windows no longer needs the Visual C++ redistributable.
 - The macOS binaries are built for macOS 11 and newer instead of macOS 15.
 - The Linux binaries no longer contain debug information.

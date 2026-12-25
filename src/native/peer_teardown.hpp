@@ -53,6 +53,9 @@ public:
 		if (work.peerConnection->state() != rtc::PeerConnection::State::Closed &&
 		    now < *closeDeadline)
 			return closeDeadline;
+		for (auto &dataChannel : work.dataChannels)
+			CloseDataChannelForTeardown(dataChannel);
+		work.dataChannels.clear();
 		work.peerConnection.reset();
 		return std::nullopt;
 	}
@@ -63,9 +66,8 @@ private:
 			if (state == rtc::PeerConnection::State::Closed)
 				wake();
 		});
-		for (auto &dataChannel : work.dataChannels)
-			CloseDataChannelForTeardown(dataChannel);
-		work.dataChannels.clear();
+		// The channels end with the association. Closing them one by one first would tell
+		// the remote peer that they were closed normally instead of with an error.
 		try {
 			work.peerConnection->close();
 		} catch (...) {
