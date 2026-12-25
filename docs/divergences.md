@@ -367,6 +367,9 @@ Impact:
 - Peers with `enableIceUdpMux` cannot run two generations on their port. They
   complete the signaling, but keep the credentials and the path in use. A
   restart cannot recover their connection.
+- A restart cannot move the connection to another peer. A remote description with
+  a different DTLS fingerprint is rejected with an `OperationError`, and the
+  connection stays with the current peer. Browsers start a new DTLS connection.
 - Before the first answer, `createOffer({ iceRestart: true })` returns an offer
   with the same credentials and candidates. Browsers create new ones.
 

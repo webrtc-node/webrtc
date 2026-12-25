@@ -127,6 +127,7 @@ import {
 } from "./signaling/ice-candidates";
 import { withLegacyCallbacks } from "./signaling/legacy-callbacks";
 import { afterOperationsIdle, chainOperation, closeOperations } from "./signaling/operations";
+import { assertValidRemoteDescription } from "./signaling/validate-remote";
 import type { RTCStatsReport } from "./stats";
 import { collectStats } from "./stats";
 import type { EventLoopHold } from "./timing";
@@ -1020,6 +1021,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         if (this._closed) return new Promise<never>(() => {});
       }
       assertValidSdpSyntax(normalized);
+      if (normalized.type !== "rollback") assertValidRemoteDescription(this, normalized);
       if (normalized.type === "rollback") {
         if (this._signalingState !== "have-remote-offer") {
           throw makeDOMException(
