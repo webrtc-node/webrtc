@@ -113,14 +113,13 @@ function shouldDeferRemoteCandidateUntilLocalAnswer(pc: RTCPeerConnection) {
 }
 
 // Native ICE already runs with these credentials, so their candidates do not
-// have to wait for an answer.
+// have to wait for an answer. A pending restart has not started yet.
 function nativeUsesRemoteGeneration(
   pc: RTCPeerConnection,
   description: SessionDescriptionType | null,
 ) {
-  // Candidates for a restart wait until native starts the new generation, too.
-  if (pc._previousIceGeneration) return false;
   if (
+    pc._previousIceGeneration ||
     !hasDataMediaSection(pc._currentLocalDescription) ||
     !hasDataMediaSection(pc._currentRemoteDescription)
   ) {
