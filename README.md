@@ -1,3 +1,5 @@
+<img src="docs/assets/logo.svg" alt="webrtc-node logo" width="96" height="96">
+
 # @webrtc-node/webrtc
 
 **WebRTC for Node.js: `RTCPeerConnection` and `RTCDataChannel` on the server, with the
