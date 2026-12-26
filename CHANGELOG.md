@@ -12,6 +12,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   nothing listens for `datachannel`. A closed channel without messages is dropped at
   once. Others wait for a listener until 16 MiB are held for the peer; then the
   oldest closed ones are dropped, so they do not pause the connection.
+- `close()` finishes without delay when the other peer is in the same process and has
+  no `datachannel` listener for the messages sent before it.
 
 ## [1.0.0] - 2026-12-26
 

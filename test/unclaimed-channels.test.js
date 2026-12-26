@@ -62,8 +62,10 @@ test("a late listener receives the message of a channel that has closed", async 
   const { peers, control } = await connect(t);
   const [local, remote] = peers;
   const sender = await openChannel(local, "closed with a message");
+  // The sender must not wait for a delivery that needs a listener.
+  await waitUntil(() => remote._channels.size === 2, "The channel did not arrive");
   sender.send("hello");
-  const senderClosed = once(sender, "close");
+  const senderClosed = once(sender, "close", { signal: AbortSignal.timeout(10000) });
   sender.close();
   await senderClosed;
   await exchangeMessages(control);
