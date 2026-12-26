@@ -147,6 +147,7 @@ export class RTCDataChannel extends SimpleEventTarget {
   _openEventPending: boolean;
   _openEventDispatched: boolean;
   _announcementPending: boolean;
+  _closedBeforeAnnouncement = false;
   _nativeEventDrainActive: boolean;
   _queuedNativeEvents: ChannelEvent[];
   _queuedMessageEvents: MessagePayload[];
@@ -380,6 +381,9 @@ export class RTCDataChannel extends SimpleEventTarget {
         this._openEventPending = true;
       } else {
         this._holdNativeEvents([event]);
+        if (event.type === "close" && this._announcementPending) {
+          this._pc._handleCloseBeforeAnnouncement(this);
+        }
       }
       return;
     }

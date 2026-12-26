@@ -5,25 +5,35 @@ import type { NativePeerConnection } from "../native/binding";
 const MAX_QUEUED_COST = 16 * 1024 * 1024;
 // An event object and its queue entry, which dominate for small messages.
 const MESSAGE_OVERHEAD = 256;
+// Matches CHANNEL_OVERHEAD in src/native/channel_binding.hpp.
+const CHANNEL_OVERHEAD = 4096;
 
 function messageCost({ data }: MessagePayload) {
   return MESSAGE_OVERHEAD + (typeof data === "string" ? data.length : data.byteLength);
 }
 
 // Counts the messages of one peer that wait for their event. All channels share
-// one SCTP association, so a full window pauses the whole peer.
+// one SCTP association, so a full window pauses the whole peer. Closed channels
+// that no datachannel listener has seen count too, but are dropped before that.
 export class ReceiveWindow {
   private queuedCost = 0;
   private paused = false;
 
-  constructor(private readonly native: () => NativePeerConnection | null | undefined) {}
+  constructor(
+    private readonly native: () => NativePeerConnection | null | undefined,
+    // Drops the oldest closed channel without a listener. False if there is none.
+    private readonly dropUnclaimedChannel: () => boolean,
+  ) {}
 
   add(channel: RTCDataChannel, events: MessagePayload[]) {
     let cost = 0;
     for (const event of events) cost += messageCost(event);
-    channel._queuedMessageCost += cost;
-    this.queuedCost += cost;
-    if (!this.paused && this.queuedCost >= MAX_QUEUED_COST) this.setPaused(true);
+    this.increase(channel, cost);
+  }
+
+  // Released together with the messages when the channel finishes closing.
+  addClosedChannel(channel: RTCDataChannel) {
+    this.increase(channel, CHANNEL_OVERHEAD + channel.label.length + 2 * channel.protocol.length);
   }
 
   // Without an event, releases everything the channel still holds.
@@ -32,6 +42,15 @@ export class ReceiveWindow {
     channel._queuedMessageCost -= cost;
     this.queuedCost -= cost;
     if (this.paused && this.queuedCost <= MAX_QUEUED_COST / 2) this.setPaused(false);
+  }
+
+  private increase(channel: RTCDataChannel, cost: number) {
+    channel._queuedMessageCost += cost;
+    this.queuedCost += cost;
+    if (this.paused || this.queuedCost >= MAX_QUEUED_COST) {
+      while (this.queuedCost > MAX_QUEUED_COST / 2 && this.dropUnclaimedChannel());
+    }
+    if (!this.paused && this.queuedCost >= MAX_QUEUED_COST) this.setPaused(true);
   }
 
   private setPaused(paused: boolean) {

@@ -206,7 +206,10 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _nativeCertificates: RTCCertificate[] | null;
   _channels: Map<number, RTCDataChannel>;
   readonly _messageScheduler = new MessageScheduler();
-  readonly _receiveWindow = new ReceiveWindow(() => this._native);
+  readonly _receiveWindow = new ReceiveWindow(
+    () => this._native,
+    () => this._dropUnclaimedDataChannel(),
+  );
   _operationsPending: number;
   _dataChannelIdRefreshNeeded: boolean;
   _configuration: NormalizedConfiguration;
@@ -1598,6 +1601,30 @@ export class RTCPeerConnection extends SimpleEventTarget {
         typeof channel?._effectiveId === "function" ? channel._effectiveId() : channel?.id;
       return channelId === id;
     });
+  }
+
+  // Only open channels are limited by the SCTP streams, so closed ones must not
+  // pile up while nothing listens for them.
+  _handleCloseBeforeAnnouncement(channel: RTCDataChannel) {
+    channel._closedBeforeAnnouncement = true;
+    const hasMessage = channel._queuedNativeEvents.some(({ type }) => type === "message");
+    if (hasMessage || this._hasEventConsumer("datachannel")) {
+      this._receiveWindow.addClosedChannel(channel);
+    } else {
+      this._dropUnclaimedDataChannel(channel);
+    }
+  }
+
+  // Without a channel, drops the oldest one that has closed.
+  _dropUnclaimedDataChannel(channel?: RTCDataChannel): boolean {
+    if (this._hasEventConsumer("datachannel")) return false;
+    const index = this._pendingDataChannelEvents.findIndex((event) =>
+      channel ? event.channel === channel : event.channel._closedBeforeAnnouncement,
+    );
+    if (index < 0) return false;
+    const [event] = this._pendingDataChannelEvents.splice(index, 1);
+    event.channel._handleClose();
+    return true;
   }
 
   _hasSettledDataChannelAnnouncement(id: number | null) {

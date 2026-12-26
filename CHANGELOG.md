@@ -4,6 +4,15 @@ Notable changes to `@webrtc-node/webrtc`. Each release links to its GitHub
 release notes, which include the validation evidence for that version. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- Channels that the remote peer opens and closes no longer pile up in memory when
+  nothing listens for `datachannel`. A closed channel without messages is dropped at
+  once. Others wait for a listener until 16 MiB are held for the peer; then the
+  oldest closed ones are dropped, so they do not pause the connection.
+
 ## [1.0.0] - 2026-12-26
 
 The first stable release. The public API now follows semantic versioning, see
