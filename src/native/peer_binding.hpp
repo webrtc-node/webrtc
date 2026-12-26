@@ -269,7 +269,7 @@ struct PeerBinding : public std::enable_shared_from_this<PeerBinding> {
 	std::shared_ptr<ChannelBinding> AddChannel(std::shared_ptr<rtc::DataChannel> dataChannel,
 	                                           ChannelOptions options, bool incoming = false) {
 		if (shutdown.load()) {
-			CloseDataChannelForTeardown(dataChannel);
+			lateChannels->Add(std::move(dataChannel));
 			return nullptr;
 		}
 		std::weak_ptr<PeerBinding> weak = shared_from_this();
@@ -289,7 +289,7 @@ struct PeerBinding : public std::enable_shared_from_this<PeerBinding> {
 		}
 		if (closeChannel) {
 			channel->DeactivateCallbacks();
-			CloseDataChannelForTeardown(channel->dataChannel);
+			lateChannels->Add(channel->dataChannel);
 			return nullptr;
 		}
 		if (channel->dataChannel->isClosed())
@@ -358,6 +358,7 @@ private:
 		DeactivateCallbacks();
 		dispatcher->Close();
 		work.peerConnection = std::move(peerConnection);
+		work.lateChannels = lateChannels;
 		return work;
 	}
 
@@ -457,7 +458,7 @@ private:
 			}
 		});
 
-		peerConnection->onDataChannel([weak](std::shared_ptr<rtc::DataChannel> dataChannel) {
+		peerConnection->onDataChannel([weak, late = lateChannels](std::shared_ptr<rtc::DataChannel> dataChannel) {
 			if (auto self = weak.lock()) {
 				auto channel = self->AddChannel(
 				    dataChannel, ChannelBinding::IncomingOptions(dataChannel), /*incoming=*/true);
@@ -471,7 +472,7 @@ private:
 				event.channel = std::move(channel);
 				self->Emit(std::move(event));
 			} else {
-				CloseDataChannelForTeardown(dataChannel);
+				late->Add(std::move(dataChannel));
 			}
 		});
 	}
@@ -480,6 +481,7 @@ private:
 	std::shared_ptr<SendQueue> sendQueue;
 	std::shared_ptr<PeerSendHandoff> handoff = std::make_shared<PeerSendHandoff>();
 	std::shared_ptr<TeardownTasks> teardownTasks;
+	std::shared_ptr<LateChannels> lateChannels = std::make_shared<LateChannels>();
 	bool callbacksActive = true;
 	std::mutex callbacksMutex;
 	std::mutex channelsMutex;

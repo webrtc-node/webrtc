@@ -42,3 +42,33 @@ test("creating and using channels while the remote peer closes reports only the 
     await Promise.all(Array.from({ length: 8 }, createChannelsDuringClose));
   }
 });
+
+test("a channel that opens while the remote peer closes reports an error", async () => {
+  const local = new RTCPeerConnection();
+  const remote = new RTCPeerConnection();
+  local.onicecandidate = ({ candidate }) => remote.addIceCandidate(candidate);
+  remote.onicecandidate = ({ candidate }) => local.addIceCandidate(candidate);
+  try {
+    const first = local.createDataChannel("first");
+    const received = once(remote, "datachannel");
+    await local.setLocalDescription();
+    await remote.setRemoteDescription(local.localDescription);
+    await remote.setLocalDescription();
+    await local.setRemoteDescription(remote.localDescription);
+    const [{ channel }] = await received;
+    if (channel.readyState !== "open") await once(channel, "open");
+    if (first.readyState !== "open") await once(first, "open");
+
+    // The remote peer keeps a connection with a new channel for a moment, so this one arrives.
+    local.onicecandidate = null;
+    remote.close();
+    const late = local.createDataChannel("late");
+    const errors = [];
+    late.onerror = ({ error }) => errors.push(error.errorDetail);
+    await once(late, "close");
+    assert.deepEqual(errors, ["sctp-failure"]);
+  } finally {
+    local.close();
+    remote.close();
+  }
+});

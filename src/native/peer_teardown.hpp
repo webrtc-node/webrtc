@@ -3,6 +3,7 @@
 #include <rtc/rtc.hpp>
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -18,12 +19,6 @@ constexpr auto PEER_CLOSE_HANDOFF_GRACE = std::chrono::milliseconds(50);
 // remote peer this long.
 constexpr auto CHANNEL_ANNOUNCEMENT_TIME = std::chrono::milliseconds(50);
 
-struct PeerTeardownWork {
-	std::shared_ptr<rtc::PeerConnection> peerConnection;
-	std::vector<std::shared_ptr<rtc::DataChannel>> dataChannels;
-	std::chrono::steady_clock::time_point notBefore;
-};
-
 void CloseDataChannelForTeardown(const std::shared_ptr<rtc::DataChannel> &dataChannel) {
 	if (!dataChannel)
 		return;
@@ -34,6 +29,45 @@ void CloseDataChannelForTeardown(const std::shared_ptr<rtc::DataChannel> &dataCh
 	} catch (...) {
 	}
 }
+
+// Holds the channels that the remote peer opens while this one closes. Closing them at once
+// would tell the remote peer that they were closed normally instead of with an error.
+class LateChannels {
+public:
+	void Add(std::shared_ptr<rtc::DataChannel> dataChannel) {
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			if (!closed) {
+				dataChannels.push_back(std::move(dataChannel));
+				return;
+			}
+		}
+		CloseDataChannelForTeardown(dataChannel);
+	}
+
+	void Close() {
+		std::vector<std::shared_ptr<rtc::DataChannel>> waiting;
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			closed = true;
+			waiting.swap(dataChannels);
+		}
+		for (auto &dataChannel : waiting)
+			CloseDataChannelForTeardown(dataChannel);
+	}
+
+private:
+	std::mutex mutex;
+	std::vector<std::shared_ptr<rtc::DataChannel>> dataChannels;
+	bool closed = false;
+};
+
+struct PeerTeardownWork {
+	std::shared_ptr<rtc::PeerConnection> peerConnection;
+	std::vector<std::shared_ptr<rtc::DataChannel>> dataChannels;
+	std::shared_ptr<LateChannels> lateChannels;
+	std::chrono::steady_clock::time_point notBefore;
+};
 
 // Hands off admitted sends, closes the transports and waits for the native peer to
 // report Closed before releasing it. Each step returns instead of blocking.
@@ -63,6 +97,7 @@ public:
 		for (auto &dataChannel : work.dataChannels)
 			CloseDataChannelForTeardown(dataChannel);
 		work.dataChannels.clear();
+		work.lateChannels->Close();
 		work.peerConnection.reset();
 		return std::nullopt;
 	}
