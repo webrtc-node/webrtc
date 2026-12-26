@@ -42,7 +42,8 @@ async function connect(t) {
     if (!candidate?.candidate || remotes[1]) return;
     const fields = candidate.candidate.split(" ");
     if (fields[2].toLowerCase() !== "udp" || !fields[4].includes(".")) return;
-    remotes[1] = { address: fields[4], port: Number(fields[5]) };
+    // The peer listens on loopback too. A loopback socket cannot reach another address on Windows.
+    remotes[1] = { address: "127.0.0.1", port: Number(fields[5]) };
     fields[4] = "127.0.0.1";
     fields[5] = String(sockets[0].address().port);
     offerer.addIceCandidate({ ...candidate.toJSON(), candidate: fields.join(" ") });
