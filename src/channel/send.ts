@@ -353,8 +353,12 @@ export function closeNativeAfterBufferedSends(channel: RTCDataChannel, close: ()
     const nativeBufferedAmount = Number(channel._native?.bufferedAmount || 0);
     const pairedDeliveryDrained = channel._pendingPairedDeliveryBytes === 0;
     const nativeBufferDrained = channel._bufferedAmount === 0 && nativeBufferedAmount === 0;
+    // Without a datachannel listener, the receiver holds the messages and the close in order.
+    const receiver = channel._pairedChannel;
+    const receiverHolds =
+      receiver?._announcementPending && !receiver._pc._hasEventConsumer("datachannel");
     const drained =
-      channel._pairedChannel && awaitsDelivery ? pairedDeliveryDrained : nativeBufferDrained;
+      receiver && awaitsDelivery && !receiverHolds ? pairedDeliveryDrained : nativeBufferDrained;
     if (drained || Date.now() >= deadline) {
       setTimeout(close, CLOSE_FLUSH_DELAY_MS);
       return;

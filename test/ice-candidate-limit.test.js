@@ -123,3 +123,23 @@ test("trickled candidates past the limit are accepted but not stored", async (t)
     name: "OperationError",
   });
 });
+
+test("repeated candidates do not use up the limit", async (t) => {
+  const [offerer, answerer] = [new RTCPeerConnection(), new RTCPeerConnection()];
+  t.after(() => {
+    offerer.close();
+    answerer.close();
+  });
+  offerer.createDataChannel("limit");
+  await offerer.setLocalDescription();
+  await answerer.setRemoteDescription(offerer.localDescription);
+  await answerer.setLocalDescription();
+  const candidate = (host) => ({
+    candidate: `candidate:1 1 UDP 2000 192.0.2.${host} 9 typ host`,
+    sdpMid: "0",
+  });
+  const before = answerer._remoteCandidatesForwardedToNative;
+  for (let i = 0; i < 400; i += 1) await answerer.addIceCandidate(candidate(1));
+  await answerer.addIceCandidate(candidate(2));
+  assert.equal(answerer._remoteCandidatesForwardedToNative, before + 2);
+});

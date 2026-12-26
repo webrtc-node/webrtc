@@ -193,6 +193,11 @@ SCTP receive buffer and then at the sender, whose `bufferedAmount` stops falling
 All channels of a peer share the association, so one slow handler holds back all
 of them. Other peers are unaffected.
 
+A channel without a `datachannel` listener waits for one, with its messages. If it
+closes without messages, it is dropped at once. If it closes with messages, it
+counts towards the 16 MiB. When that limit is reached, closed channels are dropped,
+oldest first, before the peer is paused. Open channels are never dropped.
+
 An incoming channel can produce callbacks before JavaScript receives its
 `datachannel` announcement. The dispatcher tracks incoming binding IDs from
 callback registration until it delivers the announcement. The facade buffers

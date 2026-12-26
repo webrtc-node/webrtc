@@ -346,6 +346,28 @@ test("stopImmediatePropagation() skips the remaining listeners", (t) => {
   assert.deepEqual(calls.splice(0), ["listener", "handler"]);
 });
 
+test("stopImmediatePropagation() also works with a global Event", (t) => {
+  const peer = new webrtc.RTCPeerConnection();
+  t.after(() => peer.close());
+  const calls = [];
+  const stop = (event) => {
+    calls.push("first");
+    event.stopImmediatePropagation();
+  };
+  peer.addEventListener("icecandidate", (event) => event.stopPropagation());
+  peer.addEventListener("icecandidate", stop);
+  peer.addEventListener("icecandidate", () => calls.push("listener"));
+  peer.onicecandidate = () => calls.push("handler");
+  const event = new Event("icecandidate");
+  peer.dispatchEvent(event);
+  assert.deepEqual(calls.splice(0), ["first"]);
+  assert.equal(Object.hasOwn(event, "stopImmediatePropagation"), false);
+
+  peer.removeEventListener("icecandidate", stop);
+  peer.dispatchEvent(event);
+  assert.deepEqual(calls, ["listener", "handler"]);
+});
+
 test("no handler runs after a listener that stopped the event", (t) => {
   const peer = new webrtc.RTCPeerConnection();
   t.after(() => peer.close());

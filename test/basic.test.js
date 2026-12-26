@@ -389,7 +389,7 @@ test("closed peer ignores late native datachannel events", async () => {
 
   assert.equal(nativeChannel.isClosed, true);
   assert.equal(pc._channels.size, 0);
-  assert.equal(pc._pendingDataChannelEvents.length, 0);
+  assert.equal(pc._pendingDataChannelEvents.size, 0);
   assert.equal(dataChannelEvents, 0);
 });
 

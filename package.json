@@ -1,9 +1,9 @@
 {
   "name": "@webrtc-node/webrtc",
-  "version": "1.0.0",
-  "description": "Data-channel-first WebRTC for Node.js with W3C-style RTCPeerConnection and RTCDataChannel APIs.",
+  "version": "1.0.1",
+  "description": "WebRTC data channels for Node.js: browser-compatible RTCPeerConnection and RTCDataChannel, with prebuilt binaries for Linux, macOS and Windows.",
   "author": "webrtc-node contributors",
-  "homepage": "https://github.com/webrtc-node/webrtc#readme",
+  "homepage": "https://webrtc-node.github.io/webrtc/",
   "bugs": {
     "url": "https://github.com/webrtc-node/webrtc/issues"
   },
@@ -16,13 +16,23 @@
   },
   "keywords": [
     "webrtc",
+    "nodejs",
+    "node",
     "webrtc-node",
     "rtcpeerconnection",
     "rtcdatachannel",
     "datachannel",
-    "node",
+    "data-channel",
+    "data channel",
+    "p2p",
+    "peer-to-peer",
+    "server",
+    "polyfill",
+    "ice",
+    "stun",
+    "turn",
+    "typescript",
     "node-api",
-    "n-api",
     "libdatachannel",
     "web-platform-tests"
   ],

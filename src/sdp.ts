@@ -59,6 +59,8 @@ export interface IceCredentials {
   icePwd: string;
 }
 
+const END_OF_CANDIDATES = "a=end-of-candidates";
+
 type Dictionary = Record<string, unknown>;
 type MaybeDescription = SdpDescriptionLike | null | undefined;
 
@@ -153,6 +155,17 @@ function bundleCarrier({ sessionLines, mediaSections }: ParsedSdp): SdpMediaSect
   return null;
 }
 
+// The section whose mid and lines carry the candidates of the data transport.
+// Browsers ignore candidates in the other sections of a bundle.
+export function dataTransportSection(parsed: ParsedSdp): SdpMediaSection | undefined {
+  return bundleCarrier(parsed) ?? parsed.mediaSections.find(isDataSection);
+}
+
+function sharesDataTransport(parsed: ParsedSdp, section: SdpMediaSection): boolean {
+  const data = parsed.mediaSections.find(isDataSection);
+  return section === data || (section.iceUfrag !== null && section.iceUfrag === data?.iceUfrag);
+}
+
 const TRANSPORT_ATTRIBUTES = ["a=ice-ufrag:", "a=ice-pwd:", "a=fingerprint:", "a=setup:"];
 
 function transportLines(section: SdpMediaSection, sessionLines: readonly string[] = []): string[] {
@@ -181,6 +194,19 @@ export function dataOnlyDescription(
   if (carrier && !data.lines.some((line) => line.startsWith("a=ice-ufrag:"))) {
     // A bundle-only section may leave its transport attributes to the carrier.
     section.lines = [...section.lines, ...transportLines(carrier)];
+  }
+  // The other sections of the bundle can hold the candidates of the transport.
+  const candidates = mediaSections
+    .filter((entry) => entry !== data && sharesDataTransport(parsed, entry))
+    .flatMap((entry) => entry.lines.filter(isIceCandidateLine));
+  if (candidates.length > 0) {
+    const all = new Set([...section.lines.filter(isIceCandidateLine), ...candidates]);
+    const ended = all.delete(END_OF_CANDIDATES);
+    section.lines = [
+      ...section.lines.filter((line) => !isIceCandidateLine(line)),
+      ...[...all].slice(0, MAX_REMOTE_ICE_CANDIDATES),
+      ...(ended ? [END_OF_CANDIDATES] : []),
+    ];
   }
   return new RTCSessionDescription({
     type: description.type,
@@ -229,6 +255,10 @@ export function alignMediaSections(
     [null, shared.iceUfrag].includes(known?.iceUfrag ?? null)
       ? shared
       : null;
+  const candidates = carrier && data ? data.lines.filter(isIceCandidateLine) : [];
+  if (candidates.length > 0 && data) {
+    data = { ...data, lines: data.lines.filter((line) => !isIceCandidateLine(line)) };
+  }
   const sections = expected.map((entry) => {
     if (entry === known && data) return data;
     if (entry !== carrier || !data) return withoutMedia(entry, 0);
@@ -237,6 +267,7 @@ export function alignMediaSections(
       "a=rtcp-mux",
       ...transportLines(data, sessionLines),
       ...entry.lines.filter((line) => /^a=(?:rtpmap|fmtp):/.test(line)),
+      ...candidates,
     );
     return accepted;
   });
@@ -253,9 +284,7 @@ export function alignMediaSections(
 export function isDataTransportCandidate(parsed: ParsedSdp, candidate: CandidateInitLike): boolean {
   const targets = selectSections(parsed, candidate);
   if (targets.length === 0) return true;
-  const data = parsed.mediaSections.find(isDataSection);
-  const ufrag = data?.iceUfrag ?? bundleCarrier(parsed)?.iceUfrag;
-  return targets.some((section) => section === data || section.iceUfrag === ufrag);
+  return targets.some((section) => sharesDataTransport(parsed, section));
 }
 
 export function hasTrickleIceOption(description: MaybeDescription): boolean {
@@ -565,6 +594,18 @@ export function parseSdpMediaSections(sdp: unknown): ParsedSdp {
     if (section.iceUfrag === null) section.iceUfrag = sessionIceUfrag;
     if (section.icePwd === null) section.icePwd = sessionIcePwd;
   }
+  // A bundled section may leave its credentials to the first one of the bundle.
+  for (const line of sessionLines) {
+    if (!line.startsWith("a=group:BUNDLE ")) continue;
+    const [first, ...mids] = line.slice("a=group:BUNDLE ".length).split(" ");
+    const carrier = mediaSections.find((section) => section.mid === first);
+    for (const section of mediaSections) {
+      if (!carrier || section.mid === null || !mids.includes(section.mid)) continue;
+      if (section.iceUfrag !== null || section.icePwd !== null) continue;
+      section.iceUfrag = carrier.iceUfrag;
+      section.icePwd = carrier.icePwd;
+    }
+  }
   return { sessionLines, mediaSections };
 }
 
@@ -664,14 +705,14 @@ export function appendRemoteCandidateToDescription<D extends MaybeDescription>(
   const { parsed, targets } = selectCandidateSections(description, candidate);
   if (targets.length === 0) return description;
 
-  const line = candidateLine === "" ? "a=end-of-candidates" : `a=${candidateLine}`;
+  const line = candidateLine === "" ? END_OF_CANDIDATES : `a=${candidateLine}`;
   let changed = false;
   for (const section of targets) {
     if (section.lines.includes(line)) continue;
     if (candidateLine !== "" && candidateLineCount(section) >= MAX_REMOTE_ICE_CANDIDATES) continue;
     changed = true;
     // Signaling can deliver a candidate after the marker, as in browsers.
-    const marker = section.lines.indexOf("a=end-of-candidates");
+    const marker = section.lines.indexOf(END_OF_CANDIDATES);
     if (marker === -1) section.lines.push(line);
     else section.lines.splice(marker, 0, line);
   }
@@ -689,7 +730,7 @@ function candidateLineCount(section: SdpMediaSection): number {
 }
 
 export function isIceCandidateLine(line: string): boolean {
-  return line.startsWith("a=candidate:") || line === "a=end-of-candidates";
+  return line.startsWith("a=candidate:") || line === END_OF_CANDIDATES;
 }
 
 export function stripIceCandidateLinesFromDescription<D extends MaybeDescription>(

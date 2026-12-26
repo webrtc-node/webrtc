@@ -36,7 +36,8 @@ export function flushQueuedMessageEvents(channel: RTCDataChannel) {
     // Retire them without dispatching messages or cancelling this side's sends.
     if (channel._readyState === "closing" && channel._pairedChannel) {
       for (let i = channel._queuedMessageEventIndex; i < channel._queuedMessageEvents.length; i++) {
-        markPairedDeliveryReceived(channel, channel._queuedMessageEvents[i]);
+        const event = channel._queuedMessageEvents[i];
+        if (event) markPairedDeliveryReceived(channel, event);
       }
     }
     channel._queuedMessageEvents.length = 0;
@@ -76,7 +77,8 @@ export function flushQueuedMessageEvents(channel: RTCDataChannel) {
     return;
   }
 
-  channel._queuedMessageEventIndex++;
+  // The queue is only compacted now and then. It must not keep a delivered message.
+  channel._queuedMessageEvents[channel._queuedMessageEventIndex++] = undefined;
   channel._pc._receiveWindow.release(channel, event);
   channel._messagesReceived++;
   channel._bytesReceived +=
