@@ -61,7 +61,7 @@ listed in the manifest to the pinned WPT tests.
 ## GitHub Actions
 
 Run the full selected suite in the
-[Conformance workflow](../.github/workflows/conformance.yml), which runs
+[Conformance workflow](https://github.com/webrtc-node/webrtc/blob/main/.github/workflows/conformance.yml), which runs
 manually, weekly, and on version tags. Use focused targets and smoke checks for
 local validation. Full local runs require an explicit request.
 
