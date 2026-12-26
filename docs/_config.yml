@@ -1,0 +1,55 @@
+# Site built by GitHub Pages from this folder: https://webrtc-node.github.io/webrtc/
+title: webrtc-node
+description: WebRTC for Node.js with the RTCPeerConnection and RTCDataChannel API of browsers.
+url: https://webrtc-node.github.io
+baseurl: /webrtc
+
+remote_theme: just-the-docs/just-the-docs@v0.10.1
+plugins:
+  - jekyll-remote-theme
+  - jekyll-seo-tag
+  - jekyll-sitemap
+
+aux_links:
+  GitHub: https://github.com/webrtc-node/webrtc
+  npm: https://www.npmjs.com/package/@webrtc-node/webrtc
+
+defaults:
+  - scope: { path: "" }
+    values: { layout: default }
+  - scope: { path: README.md }
+    values:
+      nav_order: 1
+      description: WebRTC data channels for Node.js with the browser API and prebuilt binaries for Linux, macOS and Windows.
+  - scope: { path: webrtc-in-nodejs.md }
+    values:
+      nav_order: 2
+      description: How to use WebRTC in Node.js, fix "RTCPeerConnection is not defined", and connect a browser to a Node.js server with a data channel.
+  - scope: { path: installation.md }
+    values:
+      nav_order: 3
+      description: System requirements, containers, bundlers and process lifetime of @webrtc-node/webrtc.
+  - scope: { path: libraries.md }
+    values:
+      nav_order: 4
+      description: Use simple-peer, y-webrtc, PeerJS and Trystero on Node.js.
+  - scope: { path: comparison.md }
+    values:
+      nav_order: 5
+      description: Compare @webrtc-node/webrtc, @roamhq/wrtc, node-datachannel, webrtc-polyfill and werift by features, platforms and limits.
+  - scope: { path: migration.md }
+    values:
+      nav_order: 6
+      description: Replace wrtc, @roamhq/wrtc, node-datachannel or webrtc-polyfill in a Node.js project that uses data channels.
+  - scope: { path: production.md }
+    values:
+      nav_order: 7
+      description: Memory and CPU per connection, backpressure, limits and shutdown for servers with many WebRTC peers.
+  - scope: { path: nonstandard.md }
+    values:
+      nav_order: 8
+      description: ICE UDP mux on one port, certificate import and other extensions beyond the browser API.
+  - scope: { path: divergences.md }
+    values:
+      nav_order: 9
+      description: Every known difference between @webrtc-node/webrtc and browsers.
