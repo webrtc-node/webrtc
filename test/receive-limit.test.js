@@ -127,3 +127,24 @@ test("closing a full channel lets the other channels of its peer continue", asyn
   assert.equal(data, "still open");
   assert.ok(received < MESSAGE_COUNT);
 });
+
+test("a busy channel does not keep the messages it has delivered", async (t) => {
+  const { channel: connected } = connect(t);
+  const channel = await connected;
+  channel.binaryType = "arraybuffer";
+  let received = 0;
+  let held = 0;
+  await new Promise((resolve) => {
+    channel.onmessage = () => {
+      const until = performance.now() + 1;
+      while (performance.now() < until);
+      if (++received % 100 !== 0) return;
+      let bytes = 0;
+      for (const event of channel._queuedMessageEvents) bytes += event?.data.byteLength ?? 0;
+      held = Math.max(held, bytes);
+      if (received === 1000) resolve();
+    };
+  });
+  // The receive limit is 16 MiB, and one more batch can arrive before the peer pauses.
+  assert.ok(held < 24 * 1024 * 1024, `The channel holds ${held} bytes`);
+});

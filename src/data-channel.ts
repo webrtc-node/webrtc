@@ -149,7 +149,8 @@ export class RTCDataChannel extends SimpleEventTarget {
   _announcementPending: boolean;
   _nativeEventDrainActive: boolean;
   _queuedNativeEvents: ChannelEvent[];
-  _queuedMessageEvents: MessagePayload[];
+  // Delivered messages leave an empty place before _queuedMessageEventIndex.
+  _queuedMessageEvents: Array<MessagePayload | undefined>;
   _queuedMessageEventIndex: number;
   _queuedMessageCost = 0;
   _messageEventFlushScheduled: boolean;
