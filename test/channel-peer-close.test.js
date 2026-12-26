@@ -24,10 +24,11 @@ async function createChannelsDuringClose() {
     channel.onerror = ({ error }) => errors.push(error.errorDetail);
     local.onicecandidate = null; // A closed peer rejects candidates.
     remote.close();
-    for (let created = 0; created < 4000 && local.connectionState === "connected"; created++) {
-      local.createDataChannel("late");
+    // One side can open 512 channels.
+    for (let round = 0; round < 4000 && local.connectionState === "connected"; round++) {
+      if (round < 500) local.createDataChannel("late");
       if (channel.readyState === "open") channel.send("late");
-      if (created % 4 === 0) await nextImmediate();
+      if (round % 4 === 0) await nextImmediate();
     }
     while (channel.readyState !== "closed") await once(channel, "close");
     assert.deepEqual(errors, ["sctp-failure"]);
