@@ -21,8 +21,8 @@ export class ReceiveWindow {
 
   constructor(
     private readonly native: () => NativePeerConnection | null | undefined,
-    // Drops the oldest closed channel without a listener. False if there is none.
-    private readonly dropUnclaimedChannel: () => boolean,
+    // Drops closed channels without a listener, oldest first, until enough is free.
+    private readonly dropUnclaimedChannels: (isEnough: () => boolean) => void,
   ) {}
 
   add(channel: RTCDataChannel, events: MessagePayload[]) {
@@ -48,7 +48,7 @@ export class ReceiveWindow {
     channel._queuedMessageCost += cost;
     this.queuedCost += cost;
     if (this.paused || this.queuedCost >= MAX_QUEUED_COST) {
-      while (this.queuedCost > MAX_QUEUED_COST / 2 && this.dropUnclaimedChannel());
+      this.dropUnclaimedChannels(() => this.queuedCost <= MAX_QUEUED_COST / 2);
     }
     if (!this.paused && this.queuedCost >= MAX_QUEUED_COST) this.setPaused(true);
   }

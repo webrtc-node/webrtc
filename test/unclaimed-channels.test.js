@@ -106,7 +106,7 @@ test("a flood of unclaimed channels is bounded and does not block other channels
   const deadline = Date.now() + 30000;
   while (closed < 600) {
     assert.ok(Date.now() < deadline, `Only ${closed} channels closed`);
-    most = Math.max(most, peer._pendingDataChannelEvents.length);
+    most = Math.max(most, peer._pendingDataChannelEvents.size);
     await delay(5);
   }
   assert.ok(most > 100 && most < 300, `${most} channels waited for a listener`);
@@ -140,33 +140,115 @@ test("open channels keep their messages until a listener is added", async (t) =>
   await exchangeMessages(control);
 });
 
-test("closed channels that a listener is about to see do not pause the peer", async (t) => {
+function announce(peer, channelId, label = "") {
+  peer._handleNativeEvent({
+    target: "peerconnection",
+    type: "datachannel",
+    channelId,
+    channel: {
+      bindingId: channelId,
+      id: channelId,
+      label,
+      protocol: label,
+      negotiated: false,
+      isOpen: false,
+      isClosed: true,
+      close() {},
+    },
+    channelReadyState: "open",
+  });
+}
+
+function receive(peer, channelId, type, data) {
+  peer._handleNativeEvent({ target: "datachannel", type, channelId, data, binary: false });
+}
+
+function unconnectedPeer(t) {
   const peer = new RTCPeerConnection();
   t.after(() => peer.close());
+  return peer;
+}
+
+test("closed channels that a listener is about to see do not pause the peer", async (t) => {
+  const peer = unconnectedPeer(t);
   let seen = 0;
   peer.ondatachannel = () => seen++;
   // A busy event loop delivers a burst of channels together with their closes.
-  const label = "n".repeat(60000);
-  for (let channelId = 1; channelId <= 400; channelId++) {
-    peer._handleNativeEvent({
-      target: "peerconnection",
-      type: "datachannel",
-      channelId,
-      channel: {
-        bindingId: channelId,
-        id: channelId,
-        label,
-        protocol: label,
-        negotiated: false,
-        isOpen: false,
-        isClosed: true,
-        close() {},
-      },
-      channelReadyState: "open",
-    });
-    peer._handleNativeEvent({ target: "datachannel", type: "close", channelId });
+  for (let id = 1; id <= 400; id++) {
+    announce(peer, id, "n".repeat(60000));
+    receive(peer, id, "close");
   }
   assert.equal(peer._receiveWindow.paused, false);
   await waitUntil(() => seen === 400, "The listener missed channels");
   await waitUntil(() => peer._channels.size === 0, "The channels did not close");
+});
+
+test("channels whose close arrives before their announcement are not kept", async (t) => {
+  const peer = unconnectedPeer(t);
+  // Native registers the callbacks of a channel before it announces the channel.
+  peer._native = { isDataChannelPending: () => true, setReceivePaused() {}, close() {} };
+  receive(peer, 1, "close");
+  announce(peer, 1);
+  receive(peer, 2, "message", "hello");
+  receive(peer, 2, "close");
+  announce(peer, 2);
+  assert.deepEqual([...peer._channels.keys()], [2]);
+  assert.ok(peer._receiveWindow.queuedCost > 4096, "The closed channel is not counted");
+
+  const received = [];
+  peer.ondatachannel = ({ channel }) => {
+    channel.onmessage = ({ data }) => received.push(data);
+  };
+  await waitUntil(() => peer._channels.size === 0, "The channel did not close");
+  assert.deepEqual(received, ["hello"]);
+  assert.equal(peer._receiveWindow.queuedCost, 0);
+});
+
+test("closed channels are not kept when their listener is removed before it runs", async (t) => {
+  const peer = unconnectedPeer(t);
+  peer.ondatachannel = () => assert.fail("The listener was removed");
+  announce(peer, 1);
+  receive(peer, 1, "close");
+  announce(peer, 2);
+  receive(peer, 2, "message", "hello");
+  receive(peer, 2, "close");
+  peer.ondatachannel = null;
+  await waitUntil(() => peer._channels.size === 1, "The closed channel was kept");
+  assert.ok(peer._receiveWindow.queuedCost > 4096, "The closed channel is not counted");
+
+  const labels = [];
+  peer.ondatachannel = ({ channel }) => {
+    labels.push(channel.id);
+    channel.onmessage = () => {};
+  };
+  await waitUntil(() => peer._channels.size === 0, "The channel did not close");
+  assert.deepEqual(labels, [2]);
+  assert.equal(peer._receiveWindow.queuedCost, 0);
+});
+
+test("dropping closed channels does not search the ones that wait", (t) => {
+  const peer = unconnectedPeer(t);
+  for (let id = 1; id <= 500; id++) announce(peer, id);
+  const waiting = peer._pendingDataChannelEvents;
+  for (const method of ["keys", "values", "entries", "forEach", Symbol.iterator]) {
+    waiting[method] = () => assert.fail("All waiting channels were visited");
+  }
+  for (let id = 501; id <= 10500; id++) {
+    announce(peer, id);
+    receive(peer, id, "message", "hello");
+    receive(peer, id, "close");
+  }
+  for (const method of ["keys", "values", "entries", "forEach", Symbol.iterator]) {
+    delete waiting[method];
+  }
+  const ids = [...waiting.keys()].map((channel) => channel.id);
+  assert.ok(ids.length < 5000, `${ids.length} channels wait`);
+  assert.equal(peer._receiveWindow.paused, false);
+  // The open channels and the newest closed ones are left.
+  const closed = ids.slice(500);
+  assert.equal(ids[499], 500);
+  assert.deepEqual(
+    closed,
+    Array.from(closed, (_, index) => 10500 - closed.length + 1 + index),
+  );
 });
