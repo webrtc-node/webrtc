@@ -20,6 +20,7 @@ const {
   gatherLocalDescription,
   gatherRestartedDescription,
   iceUfrag,
+  stripIceCandidates,
   waitFor,
   waitForMessage,
   waitForOpen,
@@ -770,6 +771,63 @@ test("ICE restart remains live when initiated by either peer", async () => {
       await closePair(page, peerConnection);
     }
   });
+});
+
+// Chrome only uses the candidates of the section that carries the bundle, which is audio here.
+test("a page with audio and data connects through the candidates of either peer", async () => {
+  for (const [bundlePolicy, mode] of [
+    ["balanced", "description"],
+    ["max-bundle", "description"],
+    ["balanced", "trickle"],
+  ]) {
+    await withPage(async (page) => {
+      const peerConnection = new RTCPeerConnection();
+      try {
+        const candidates = [];
+        peerConnection.addEventListener("icecandidate", ({ candidate }) => {
+          if (candidate) candidates.push(candidate.toJSON());
+        });
+        const channelPromise = waitFor(peerConnection, "datachannel");
+        const offer = await page.evaluate(
+          (policy) => window.chromeE2E.createAudioOffer("audio-and-data", policy),
+          bundlePolicy,
+        );
+        // Without its candidates, Node cannot reach the page first, as behind a NAT.
+        await peerConnection.setRemoteDescription(stripIceCandidates(offer));
+        const answer = await gatherLocalDescription(peerConnection);
+        if (mode === "trickle") {
+          await page.evaluate(
+            (remoteAnswer) => window.chromeE2E.acceptAnswer(remoteAnswer),
+            stripIceCandidates(answer),
+          );
+          for (const candidate of candidates) {
+            await page.evaluate((init) => window.chromeE2E.addRemoteCandidate(init), candidate);
+          }
+        } else {
+          await page.evaluate(
+            (remoteAnswer) => window.chromeE2E.acceptAnswer(remoteAnswer),
+            answer,
+          );
+        }
+        const { channel } = await channelPromise;
+        await waitForOpen(channel);
+
+        // The answer to this restart lists its candidates in the audio section. Without
+        // those of Node, Chrome cannot start the checks.
+        peerConnection.restartIce();
+        const restart = await gatherRestartedDescription(peerConnection);
+        const reply = await page.evaluate(
+          (remoteOffer) => window.chromeE2E.acceptRestartOffer(remoteOffer),
+          stripIceCandidates(restart),
+        );
+        await peerConnection.setRemoteDescription(reply);
+        await waitForRestartedPair(peerConnection);
+        assert.equal(channel.readyState, "open");
+      } finally {
+        await closePair(page, peerConnection);
+      }
+    });
+  }
 });
 
 test("Chrome closure propagates to Node", async () => {

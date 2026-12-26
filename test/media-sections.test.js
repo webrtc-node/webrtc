@@ -41,14 +41,21 @@ function withAudio(description, { mid, dataMid = "0", position, transport }) {
   return { type: description.type, sdp: serialize({ session, media }) };
 }
 
-// The page's side of an answer: a data-only peer applies only its own section.
+const isCandidate = (line) => /^a=(?:candidate:|end-of-candidates)/.test(line);
+
+// The page's side of an answer: a data-only peer applies only its own section, with
+// the candidates of the first section in the bundle. Browsers ignore all others.
 function dataOnly(description) {
   const parsed = sections(description.sdp);
+  const first = bundle(description.sdp).split(" ")[0];
+  const candidates = parsed.media.find((lines) => lines.includes(`a=mid:${first}`));
   const data = parsed.media
     .find((lines) => lines[0].startsWith("m=application"))
+    .filter((line) => !isCandidate(line))
     .map((line) => (line.startsWith("a=mid:") ? "a=mid:0" : line));
   const session = parsed.session.replace(/a=group:BUNDLE.*/, "a=group:BUNDLE 0");
-  return { type: description.type, sdp: serialize({ session, media: [data] }) };
+  const media = [[...data, ...candidates.filter(isCandidate)]];
+  return { type: description.type, sdp: serialize({ session, media }) };
 }
 
 function once(target, type) {
@@ -169,4 +176,99 @@ test("data negotiates after an offer that only had audio", async (t) => {
     sdp: reply.sdp.replace("m=audio 9", "m=audio 0").replace("BUNDLE 0 1", "BUNDLE 1"),
   });
   if (channel.readyState !== "open") await once(channel, "open");
+});
+
+// The offer of a page whose audio section carries the bundle. Only "own" repeats the
+// ICE lines in the data section, as Chrome does.
+async function carriedOffer(page, credentials) {
+  const offer = withAudio(await gathered(page), {
+    mid: "0",
+    dataMid: "1",
+    position: "first",
+    transport: "shared",
+  });
+  const parsed = sections(offer.sdp);
+  const [audio, data] = parsed.media;
+  const isTransport = (line) => /^a=(?:ice-ufrag|ice-pwd|fingerprint|setup):/.test(line);
+  audio.push(...data.filter((line) => /^a=(?:fingerprint|setup):/.test(line)));
+  audio.push(...data.filter(isCandidate));
+  const rest = data.filter(
+    (line) => !isCandidate(line) && (credentials === "own" || !isTransport(line)),
+  );
+  return { type: offer.type, sdp: serialize({ session: parsed.session, media: [audio, rest] }) };
+}
+
+test("local candidates belong to the section that carries the bundle", async (t) => {
+  const [page, node] = peers(t);
+  page.createDataChannel("page");
+  await page.setLocalDescription();
+  const trickled = [];
+  node.addEventListener("icecandidate", ({ candidate }) => candidate && trickled.push(candidate));
+  await node.setRemoteDescription(await carriedOffer(page, "own"));
+  await node.setLocalDescription();
+
+  const check = async (description) => {
+    const [audio, data] = sections(description.sdp).media;
+    assert.ok(audio.some((line) => line.startsWith("a=candidate:")));
+    assert.ok(audio.includes("a=end-of-candidates"));
+    assert.equal(data.some(isCandidate), false);
+  };
+  await check(await gathered(node));
+  assert.ok(trickled.length > 1);
+  for (const { sdpMid, sdpMLineIndex } of trickled)
+    assert.deepEqual([sdpMid, sdpMLineIndex], ["0", 0]);
+  // A new offer starts from the native description, which already has the candidates.
+  await check(await node.createOffer());
+});
+
+for (const credentials of ["own", "shared"]) {
+  test(`candidates of a bundled data section with ${credentials} credentials are used`, async (t) => {
+    const [page, node] = peers(t);
+    const channel = page.createDataChannel("page");
+    await page.setLocalDescription();
+    const offer = await carriedOffer(page, credentials);
+    const [, candidate] = /a=(candidate:.*)/.exec(offer.sdp);
+    const [, usernameFragment] = /a=ice-ufrag:(.*)/.exec(offer.sdp);
+    await node.setRemoteDescription({
+      type: "offer",
+      sdp: offer.sdp.replace(/a=(?:candidate:|end-of-candidates).*\r\n/g, ""),
+    });
+    await node.setLocalDescription();
+    // Without candidates from this answer, only the trickled one can connect the peers.
+    const answer = dataOnly(await gathered(node));
+    answer.sdp = answer.sdp.replace(/a=(?:candidate:|end-of-candidates).*\r\n/g, "");
+    await page.setRemoteDescription(answer);
+    await assert.rejects(
+      node.addIceCandidate({ candidate, sdpMid: "1", usernameFragment: "obsolete" }),
+      { name: "OperationError" },
+    );
+    await node.addIceCandidate({ candidate, sdpMid: "1", usernameFragment });
+    if (channel.readyState !== "open") await once(channel, "open");
+  });
+}
+
+test("a restart uses the candidates that the answer lists in the audio section", async (t) => {
+  const [page, node] = peers(t);
+  const channel = page.createDataChannel("page");
+  await page.setLocalDescription();
+  await node.setRemoteDescription(await carriedOffer(page, "own"));
+  await node.setLocalDescription();
+  await page.setRemoteDescription(dataOnly(await gathered(node)));
+  if (channel.readyState !== "open") await once(channel, "open");
+
+  node.restartIce();
+  await node.setLocalDescription();
+  const offer = dataOnly(node.localDescription);
+  offer.sdp = offer.sdp.replace(/a=(?:candidate:|end-of-candidates).*\r\n/g, "");
+  await page.setRemoteDescription(offer);
+  const ended = once(page, "icegatheringstatechange");
+  await page.setLocalDescription();
+  await ended;
+  await node.setRemoteDescription(await carriedOffer(page, "own"));
+  const ufrag = /a=ice-ufrag:(.*)/.exec(page.localDescription.sdp)[1];
+  const ice = node.sctp.transport.iceTransport;
+  while (ice.getSelectedCandidatePair()?.remote.usernameFragment !== ufrag) {
+    await once(ice, "selectedcandidatepairchange");
+  }
+  assert.equal(channel.readyState, "open");
 });

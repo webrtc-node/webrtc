@@ -204,8 +204,8 @@ async function installBrowserHarness(page) {
       });
     };
 
-    const createPeerConnection = () => {
-      const peerConnection = new RTCPeerConnection();
+    const createPeerConnection = (configuration) => {
+      const peerConnection = new RTCPeerConnection(configuration);
       state.peerConnection = peerConnection;
       peerConnection.addEventListener("icecandidate", ({ candidate }) => {
         if (candidate) state.localCandidates.push(candidate.toJSON());
@@ -277,6 +277,15 @@ async function installBrowserHarness(page) {
         } else {
           await peerConnection.setLocalDescription(await peerConnection.createOffer());
         }
+        await waitForIceGathering(peerConnection);
+        return peerConnection.localDescription.toJSON();
+      },
+
+      async createAudioOffer(label, bundlePolicy) {
+        const peerConnection = createPeerConnection({ bundlePolicy });
+        peerConnection.addTransceiver("audio");
+        installChannel(peerConnection.createDataChannel(label));
+        await peerConnection.setLocalDescription();
         await waitForIceGathering(peerConnection);
         return peerConnection.localDescription.toJSON();
       },
@@ -775,6 +784,7 @@ module.exports = {
   gatherLocalDescription,
   gatherRestartedDescription,
   iceUfrag,
+  stripIceCandidates,
   waitFor,
   waitForMessage,
   waitForOpen,

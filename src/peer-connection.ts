@@ -85,6 +85,7 @@ import {
   createIceRestartCredentials,
   dataOnlyDescription,
   dataSectionMid,
+  dataTransportSection,
   extractIceCandidatesFromDescription,
   firstIceParameters,
   hasDataMediaSection,
@@ -2322,16 +2323,14 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._updateSctpTransport();
   }
 
-  _localCandidate(candidate: string, mid?: string | null) {
-    const sections = parseSdpMediaSections(this._localDescription?.sdp).mediaSections;
-    const index = sections.findIndex((section) =>
-      mid != null ? section.mid === mid : section.startLine.startsWith("m=application "),
-    );
-    const section = sections[index];
+  // Native reports the mid of the data section, but another one can carry the bundle.
+  _localCandidate(candidate: string, nativeMid?: string | null) {
+    const parsed = parseSdpMediaSections(this._localDescription?.sdp);
+    const section = dataTransportSection(parsed);
     return new RTCIceCandidate({
       candidate,
-      sdpMid: section?.mid ?? mid ?? "0",
-      sdpMLineIndex: index < 0 ? null : index,
+      sdpMid: section?.mid ?? nativeMid ?? "0",
+      sdpMLineIndex: section ? parsed.mediaSections.indexOf(section) : null,
       usernameFragment: section?.iceUfrag ?? null,
     });
   }
