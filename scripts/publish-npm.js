@@ -28,6 +28,9 @@ const { values } = parseArgs({
 });
 const dryRun = values["dry-run"];
 if (values["ignore-mismatch"] && !dryRun) throw new Error("--ignore-mismatch requires --dry-run");
+// npm prefers a registry configured for the scope over --registry, so set both.
+const registry = new URL(values.registry).href.replace(/\/*$/, "/");
+const registryArgs = [`--registry=${registry}`, `--@webrtc-node:registry=${registry}`];
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 
 function runNpm(args, options = {}) {
@@ -50,7 +53,7 @@ function localShasum(directory) {
 }
 
 async function remoteShasum(name, version) {
-  const url = `${values.registry}/${encodeURIComponent(name)}/${version}`;
+  const url = `${registry}${encodeURIComponent(name)}/${version}`;
   const response = await fetch(url);
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`${name}@${version}: registry returned ${response.status}`);
@@ -101,7 +104,7 @@ async function main() {
       console.log(`${name}@${version} is already published with ${contents} contents; skipping`);
       continue;
     }
-    const args = ["publish", directory, "--access", "public", "--tag", values.tag];
+    const args = ["publish", directory, "--access", "public", "--tag", values.tag, ...registryArgs];
     if (dryRun) args.push("--dry-run");
     else args.push("--provenance");
     runNpm(args, { stdio: "inherit" });
