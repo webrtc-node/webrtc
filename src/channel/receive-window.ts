@@ -44,12 +44,17 @@ export class ReceiveWindow {
     if (this.paused && this.queuedCost <= MAX_QUEUED_COST / 2) this.setPaused(false);
   }
 
-  private increase(channel: RTCDataChannel, cost: number) {
-    channel._queuedMessageCost += cost;
-    this.queuedCost += cost;
+  // Also needed when a listener is removed, because it kept the closed channels.
+  makeRoom() {
     if (this.paused || this.queuedCost >= MAX_QUEUED_COST) {
       this.dropUnclaimedChannels(() => this.queuedCost <= MAX_QUEUED_COST / 2);
     }
+  }
+
+  private increase(channel: RTCDataChannel, cost: number) {
+    channel._queuedMessageCost += cost;
+    this.queuedCost += cost;
+    this.makeRoom();
     if (!this.paused && this.queuedCost >= MAX_QUEUED_COST) this.setPaused(true);
   }
 

@@ -2695,6 +2695,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         // The listener was removed before it could run.
         for (const channel of this._closedBeforeListener) this._holdUnclaimedDataChannel(channel);
         this._closedBeforeListener.clear();
+        this._receiveWindow.makeRoom();
         return;
       }
       if (this._hasPendingDeferredIceEvents()) {

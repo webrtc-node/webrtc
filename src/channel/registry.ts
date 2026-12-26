@@ -57,14 +57,21 @@ export function unregisterDataChannelId(pc: RTCPeerConnection, channel: RTCDataC
   channel._registeredDataChannelId = null;
 }
 
+// A channel that closed before its announcement only waits for a listener. Its
+// stream is free again.
+function holdsDataChannelId(channel: RTCDataChannel) {
+  if (channel.readyState === "closed") return false;
+  return !(channel._announcementPending && channel._native.isClosed);
+}
+
 export function isDataChannelIdInUse(pc: RTCPeerConnection, id: number) {
   let channel = pc._usedDataChannelIds.get(id);
-  if (channel && channel.readyState !== "closed") return true;
+  if (channel && holdsDataChannelId(channel)) return true;
   if (!pc._dataChannelIdRefreshNeeded) return false;
 
   let refreshStillNeeded = false;
   for (const currentChannel of pc._channels.values()) {
-    if (currentChannel.readyState === "closed") continue;
+    if (!holdsDataChannelId(currentChannel)) continue;
     const effectiveId = currentChannel._effectiveId();
     if (effectiveId == null) {
       refreshStillNeeded = true;
@@ -74,7 +81,7 @@ export function isDataChannelIdInUse(pc: RTCPeerConnection, id: number) {
   }
   pc._dataChannelIdRefreshNeeded = refreshStillNeeded;
   channel = pc._usedDataChannelIds.get(id);
-  return Boolean(channel && channel.readyState !== "closed");
+  return Boolean(channel && holdsDataChannelId(channel));
 }
 
 function dataChannelIdParityFromDtlsRole(pc: RTCPeerConnection) {

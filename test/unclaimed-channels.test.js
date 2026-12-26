@@ -228,6 +228,73 @@ test("closed channels are not kept when their listener is removed before it runs
   assert.equal(peer._receiveWindow.queuedCost, 0);
 });
 
+test("removing a listener before it runs resumes a peer that closed channels paused", async (t) => {
+  const { peers, control } = await connect(t);
+  const [local, remote] = peers;
+  const payload = Buffer.alloc(64 * 1024);
+  const closed = await openChannel(local, "closed");
+  await waitUntil(() => remote._channels.size === 2, "The channel did not arrive");
+  for (let i = 0; i < 240; i++) closed.send(payload);
+  const senderClosed = once(closed, "close", { signal: AbortSignal.timeout(10000) });
+  closed.close();
+  await senderClosed;
+  await waitUntil(() => remote._closedUnclaimedChannels.size === 1, "The close did not arrive");
+
+  // The messages of the open channel arrive while there is a listener.
+  await openChannel(local, "open");
+  await waitUntil(() => remote._channels.size === 3, "The open channel did not arrive");
+  const open = [...remote._channels.values()].find(({ label }) => label === "open");
+  remote.ondatachannel = () => assert.fail("The listener was removed");
+  for (let i = 0; i < 32; i++) {
+    receive(remote, open._native.bindingId, "message", "a".repeat(64 * 1024));
+  }
+  assert.equal(remote._receiveWindow.paused, true);
+  remote.ondatachannel = null;
+
+  await waitUntil(() => !remote._receiveWindow.paused, "The peer stayed paused");
+  await exchangeMessages(control);
+  let received = 0;
+  remote.ondatachannel = ({ channel }) => {
+    assert.equal(channel, open);
+    channel.onmessage = () => received++;
+  };
+  await waitUntil(() => received === 32, "Messages of the open channel were lost");
+});
+
+test("a closed channel that waits for a listener does not reserve its id", async (t) => {
+  const { peers, control } = await connect(t);
+  const [local, remote] = peers;
+  const old = await openChannel(local, "old");
+  const { id } = old;
+  await waitUntil(() => remote._channels.size === 2, "The channel did not arrive");
+  old.send("hello");
+  const senderClosed = once(old, "close", { signal: AbortSignal.timeout(10000) });
+  old.close();
+  await senderClosed;
+  await waitUntil(() => remote._closedUnclaimedChannels.size === 1, "The close did not arrive");
+
+  const next = negotiated(peers, id);
+  await opened(next);
+  await exchangeMessages(next);
+  assert.throws(() => remote.createDataChannel("again", { negotiated: true, id }), {
+    name: "OperationError",
+  });
+
+  const events = [];
+  remote.ondatachannel = ({ channel }) => {
+    channel.onmessage = ({ data }) => events.push(data);
+    channel.onclose = () => events.push("close");
+  };
+  await waitUntil(() => events.includes("close"), "The old channel did not close");
+  assert.deepEqual(events, ["hello", "close"]);
+  // The end of the old channel leaves the new one alone.
+  await exchangeMessages(next);
+  assert.throws(() => remote.createDataChannel("again", { negotiated: true, id }), {
+    name: "OperationError",
+  });
+  await exchangeMessages(control);
+});
+
 test("dropping closed channels does not search the ones that wait", (t) => {
   const peer = unconnectedPeer(t);
   for (let id = 1; id <= 500; id++) announce(peer, id);
