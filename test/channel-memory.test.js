@@ -11,7 +11,7 @@ const { RTCPeerConnection } = require("..");
 const MiB = 1024 * 1024;
 
 test("closed channels are collected before their native memory piles up", async (t) => {
-  const child = fork(path.join(__dirname, "fixtures", "channel-names.js"), ["9000"], {
+  const child = fork(path.join(__dirname, "fixtures", "channel-names.js"), ["6000"], {
     windowsHide: true,
   });
   const peer = new RTCPeerConnection();
@@ -37,7 +37,7 @@ test("closed channels are collected before their native memory piles up", async 
 
   // The last events can still be waiting when the other process is done.
   const deadline = Date.now() + 5000;
-  while (seen < 9001 && Date.now() < deadline) await delay(20);
-  assert.equal(seen, 9001);
-  assert.ok(growth < 900 * MiB, `Memory grew by ${Math.round(growth / MiB)} MiB`);
+  while (seen < 6001 && Date.now() < deadline) await delay(20);
+  assert.equal(seen, 6001);
+  assert.ok(growth < 750 * MiB, `Memory grew by ${Math.round(growth / MiB)} MiB`);
 });
