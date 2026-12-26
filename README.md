@@ -1,20 +1,35 @@
 # @webrtc-node/webrtc
 
-[![CI](https://github.com/webrtc-node/webrtc/actions/workflows/ci.yml/badge.svg)](https://github.com/webrtc-node/webrtc/actions/workflows/ci.yml)
+**WebRTC for Node.js: `RTCPeerConnection` and `RTCDataChannel` on the server, with the
+same API as browsers.**
+
 [![npm](https://img.shields.io/npm/v/@webrtc-node/webrtc)](https://www.npmjs.com/package/@webrtc-node/webrtc)
-[![npm downloads](https://img.shields.io/npm/dm/@webrtc-node/webrtc)](https://www.npmjs.com/package/@webrtc-node/webrtc)
+[![CI](https://github.com/webrtc-node/webrtc/actions/workflows/ci.yml/badge.svg)](https://github.com/webrtc-node/webrtc/actions/workflows/ci.yml)
+[![Conformance](https://github.com/webrtc-node/webrtc/actions/workflows/conformance.yml/badge.svg)](https://github.com/webrtc-node/webrtc/actions/workflows/conformance.yml)
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue)](LICENSE)
 
-WebRTC data channels for Node.js with the same `RTCPeerConnection` and
-`RTCDataChannel` API as browsers. Built on
-[libdatachannel](https://github.com/paullouisageneau/libdatachannel), shipped
-as a Node-API addon with prebuilt binaries, and tested against 685 selected
-[Web Platform Tests](https://web-platform-tests.org/) subtests on Linux, macOS,
-and Windows.
+Use WebRTC data channels to connect servers, command-line tools and desktop
+applications directly to browsers or to each other, over encrypted peer-to-peer
+connections.
+
+- **Standard API.** Code written for browser data channels works on the server.
+  687 selected [Web Platform Tests](https://web-platform-tests.org/) have to pass
+  on Linux, macOS and Windows, and CI tests connections with Chrome.
+- **Keeps the event loop free.** Network and encryption work runs on native
+  threads, so heavy traffic does not block your application.
+- **Simple to install.** Prebuilt binaries for Linux, macOS and Windows, on x64
+  and arm64. No compiler and no install script.
+- **Ready for production.** A stable API under semantic versioning,
+  [documented limits](docs/production.md) and npm packages with provenance.
+- **Typed.** TypeScript declarations are included. ESM and CommonJS both work.
+
+## Installation
 
 ```sh
 npm install @webrtc-node/webrtc
 ```
+
+Requires Node.js 20 or newer. pnpm, Yarn and Bun work too.
 
 ## Quick start
 
@@ -47,73 +62,88 @@ channel.onopen = () => channel.send("hello from Node.js");
 })();
 ```
 
-An idle connection does not keep Node.js running. A program that only waits for
-messages needs something else to stay open, such as its signaling connection.
-Call `close()` when you are done with a peer.
+With ES modules, use `import { RTCPeerConnection } from "@webrtc-node/webrtc"`.
 
-More in [examples/](examples/): peers in separate processes, and streaming with
+An open connection keeps Node.js running, like an open socket. Call `close()` when
+you are done with a peer.
+
+To connect across networks, pass STUN or TURN servers as you would in a browser:
+
+```js
+const peer = new RTCPeerConnection({
+  iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+});
+```
+
+The [examples](examples/) show peers in separate processes and streaming with
 backpressure.
 
-## Features
+## When to use it
 
-- **Browser-compatible API.** `RTCPeerConnection` and `RTCDataChannel` behave as
-  in browsers, including events, `bufferedAmount`, and DOMException errors.
-  [Divergences](docs/divergences.md) lists the exceptions. Interoperability with
-  Chrome is tested in CI.
-- **Event loop stays free.** SCTP, DTLS, and socket work runs on native threads,
-  so heavy sending does not block your application.
-- **Installs without scripts.** Prebuilt binaries for eight targets ship as
-  per-platform npm packages, so installation works where package managers
-  block install scripts. ESM, CommonJS, and TypeScript declarations are
-  included.
-- **Focused extensions** for servers, such as ICE UDP multiplexing on one port
-  and PEM certificate import, in a separate
-  [`nonstandard`](docs/nonstandard.md) namespace.
+Use this package to send data: messages, files, game state, or any other bytes. It has
+no audio or video support. For media in Node.js, use a package such as
+[`@roamhq/wrtc`](https://github.com/WonderInventions/node-webrtc) or
+[werift](https://github.com/shinyoshiaki/werift-webrtc).
 
-The scope is peer connections and data channels. Media tracks, transceivers,
-and statistics are not supported.
+| Feature                                                | Status                                        |
+| ------------------------------------------------------ | --------------------------------------------- |
+| Data channels: reliable, unordered, partially reliable | Supported                                     |
+| Trickle ICE, ICE restart, STUN, TURN over UDP          | Supported                                     |
+| `getStats()` for connections and data channels         | Supported                                     |
+| Certificates, `RTCSctpTransport`, `RTCDtlsTransport`   | Supported                                     |
+| One UDP port for many peers, PEM certificates          | [Nonstandard extensions](docs/nonstandard.md) |
+| TURN over TCP or TLS                                   | Not supported                                 |
+| Audio, video and media tracks                          | Not supported                                 |
 
-## Supported platforms
+[Divergences](docs/divergences.md) explains where behavior differs from browsers.
 
-Node.js 20 or newer.
+### Libraries
 
-| OS      | Prebuilt targets                             | Node.js        |
-| ------- | -------------------------------------------- | -------------- |
-| Linux   | x64 glibc, x64 musl, arm64 glibc, arm64 musl | 20, 22, 24, 26 |
-| macOS   | x64, arm64                                   | 20, 22, 24, 26 |
-| Windows | x64, arm64                                   | 20, 22, 24, 26 |
+simple-peer, y-webrtc, PeerJS and Trystero run on this package in Node.js.
+[Using WebRTC libraries](docs/libraries.md) shows the setup for each.
 
-The package manager installs the matching binary as an optional dependency,
-such as `@webrtc-node/webrtc-linux-x64-glibc`, and no install script runs.
-[Installation](docs/installation.md) covers minimum system versions, containers,
-bundlers, and other platforms.
+## Production use
 
-An open connection keeps Node.js running until you call `close()`. See
-[Process lifetime](docs/installation.md#process-lifetime).
+An idle peer takes about 280 KB of memory, and 1,000 idle peers use about 2% of one
+CPU core, measured on Linux x64 with Node.js 22.
+[Running in production](docs/production.md) covers the cost of each connection,
+limits, backpressure and shutdown.
+
+## Platforms
+
+| OS      | Architectures | Requirements                                  |
+| ------- | ------------- | --------------------------------------------- |
+| Linux   | x64, arm64    | glibc 2.31 or newer, or musl from Alpine 3.20 |
+| macOS   | x64, arm64    | macOS 11 or newer                             |
+| Windows | x64, arm64    | Windows 10 or Windows Server 2016, or newer   |
+
+CI tests Node.js 20, 22, 24 and 26. [Installation](docs/installation.md) covers
+containers, bundlers and other platforms.
 
 ## Documentation
 
-- [Installation](docs/installation.md): system requirements, containers, and
-  bundlers
-- [Compatibility](docs/compatibility.md): what version numbers promise, and
-  supported Node.js versions
-- [Running in production](docs/production.md): cost per connection, limits, and
-  shutdown
-- [Upgrading](docs/upgrading.md): changes that can affect your application
-- [Architecture](docs/architecture.md): native threading, send backlog, and
-  event dispatch
-- [Conformance](docs/conformance.md): the selected WPT suite and how it runs
-- [Divergences](docs/divergences.md): where behavior intentionally differs
-  from browsers
-- [Nonstandard extensions](docs/nonstandard.md): libdatachannel-specific APIs
-- [Development](docs/development.md): building, testing, and benchmarking
-- [Changelog](CHANGELOG.md)
+| Guide                                         | Contents                                         |
+| --------------------------------------------- | ------------------------------------------------ |
+| [Installation](docs/installation.md)          | System requirements, containers, bundlers        |
+| [Running in production](docs/production.md)   | Cost per connection, limits, shutdown            |
+| [Using WebRTC libraries](docs/libraries.md)   | simple-peer, y-webrtc, PeerJS, Trystero          |
+| [Compatibility](docs/compatibility.md)        | What version numbers promise                     |
+| [Upgrading](docs/upgrading.md)                | Changes that can affect your application         |
+| [Divergences](docs/divergences.md)            | Differences from browsers                        |
+| [Nonstandard extensions](docs/nonstandard.md) | Features beyond the W3C API                      |
+| [Architecture](docs/architecture.md)          | Threads, send backlog, event dispatch            |
+| [Conformance](docs/conformance.md)            | The selected Web Platform Tests and how they run |
+| [Development](docs/development.md)            | Building, testing and benchmarking               |
 
-## Contributing
+## Contributing and support
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues privately as
-described in [SECURITY.md](SECURITY.md).
+Report bugs and request features in
+[GitHub issues](https://github.com/webrtc-node/webrtc/issues). To contribute code,
+start with [CONTRIBUTING.md](CONTRIBUTING.md). Please report security problems
+privately, as described in [SECURITY.md](SECURITY.md). The
+[changelog](CHANGELOG.md) lists what changed in each release.
 
 ## License
 
-[Mozilla Public License 2.0](LICENSE).
+[Mozilla Public License 2.0](LICENSE). Built on
+[libdatachannel](https://github.com/paullouisageneau/libdatachannel).
