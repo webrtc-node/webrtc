@@ -47,9 +47,8 @@ channel.onopen = () => channel.send("hello from Node.js");
 })();
 ```
 
-An idle connection does not keep Node.js running. A program that only waits for
-messages needs something else to stay open, such as its signaling connection.
-Call `close()` when you are done with a peer.
+An open peer connection keeps Node.js running until you call `close()` or the
+connection fails. Call `close()` when you are done with a peer.
 
 More in [examples/](examples/): peers in separate processes, and streaming with
 backpressure.
@@ -70,8 +69,8 @@ backpressure.
   and PEM certificate import, in a separate
   [`nonstandard`](docs/nonstandard.md) namespace.
 
-The scope is peer connections and data channels. Media tracks, transceivers,
-and statistics are not supported.
+The scope is peer connections and data channels, with limited `getStats()`
+support. Media tracks and transceivers are not supported.
 
 ## Supported platforms
 
@@ -88,8 +87,8 @@ such as `@webrtc-node/webrtc-linux-x64-glibc`, and no install script runs.
 [Installation](docs/installation.md) covers minimum system versions, containers,
 bundlers, and other platforms.
 
-An open connection keeps Node.js running until you call `close()`. See
-[Process lifetime](docs/installation.md#process-lifetime).
+See [Process lifetime](docs/installation.md#process-lifetime) for details on
+when peer connections keep Node.js running.
 
 ## Documentation
 
