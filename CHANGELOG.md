@@ -4,7 +4,12 @@ Notable changes to `@webrtc-node/webrtc`. Each release links to its GitHub
 release notes, which include the validation evidence for that version. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.0.0] - 2026-12-26
+
+The first stable release. The public API now follows semantic versioning, see
+[compatibility](docs/compatibility.md). The [upgrade page](docs/upgrading.md) shows
+what to change in your code. Coming from 0.4 or earlier, read the entry for
+1.0.0-rc.1 too; this one lists what changed since then.
 
 ### Breaking changes
 
@@ -572,6 +577,7 @@ for (const candidate of pendingCandidates) {
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[1.0.0]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.0
 [1.0.0-rc.1]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.0-rc.1
 [0.4.1]: https://github.com/webrtc-node/webrtc/releases/tag/v0.4.1
 [0.4.0]: https://github.com/webrtc-node/webrtc/releases/tag/v0.4.0
