@@ -3,6 +3,8 @@ title: webrtc-node
 description: WebRTC for Node.js with the RTCPeerConnection and RTCDataChannel API of browsers.
 url: https://webrtc-node.github.io
 baseurl: /webrtc
+webmaster_verifications:
+  google: jF1R352-2fO5NTf3b6FN9wpZI4U41neYYmKt6QZfXcQ
 
 remote_theme: just-the-docs/just-the-docs@v0.10.1
 plugins:
