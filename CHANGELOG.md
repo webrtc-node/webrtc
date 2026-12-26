@@ -6,8 +6,21 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-26
+
 ### Fixed
 
+- A page that offers audio or video next to its data channel can connect to Node.js
+  when Node.js cannot reach the page first, for example behind a home router. The ICE
+  candidates of Node.js now belong to the media section that carries the bundle.
+  Browsers ignored them in the data section.
+- Use the ICE candidates that an answer lists in another section of the bundle, so
+  that `restartIce()` works with such a page without trickled candidates.
+- `addIceCandidate()` accepts the username fragment of the bundle for a data section
+  without ICE credentials of its own.
+- A busy channel releases every message once its event has been dispatched.
+- Repeated ICE candidates no longer count towards the limit of remote candidates.
+- `stopImmediatePropagation()` of a global `Event` skips the remaining listeners.
 - Channels that the remote peer opens and closes no longer pile up in memory when
   nothing listens for `datachannel`. A closed channel without messages is dropped at
   once. Others wait for a listener until 16 MiB are held for the peer; then the
@@ -589,6 +602,7 @@ for (const candidate of pendingCandidates) {
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[1.0.1]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.1
 [1.0.0]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.0
 [1.0.0-rc.1]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.0-rc.1
 [0.4.1]: https://github.com/webrtc-node/webrtc/releases/tag/v0.4.1
