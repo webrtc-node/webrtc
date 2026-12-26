@@ -11,6 +11,7 @@ const MESSAGE = Buffer.alloc(1100);
 const MESSAGE_COUNT = 4000;
 const FIRST_LOSS = 1000;
 const LOSS_WINDOW = 200;
+const MIN_LOST = 40;
 
 test("a lost packet is sent again about once", { timeout: 60000 }, async (t) => {
   const path = await udpPath(t);
@@ -39,7 +40,8 @@ test("a lost packet is sent again about once", { timeout: 60000 }, async (t) => 
     packets++;
     if (packets === FIRST_LOSS) lossEnd = performance.now() + 2 * path.delay;
     if (packets < FIRST_LOSS || packets >= FIRST_LOSS + LOSS_WINDOW || packets % 2) return false;
-    if (performance.now() > lossEnd) return false;
+    // A slow machine sends only a few packets in that time.
+    if (lost >= MIN_LOST && performance.now() > lossEnd) return false;
     lost++;
     return true;
   };
@@ -56,7 +58,7 @@ test("a lost packet is sent again about once", { timeout: 60000 }, async (t) => 
     sender.send(MESSAGE);
   }
   await finished;
-  assert.ok(lost > 10);
+  assert.ok(lost >= MIN_LOST);
   const repeated = packets - MESSAGE_COUNT;
   assert.ok(repeated < lost * 1.5, `${lost} lost packets caused ${repeated} retransmissions`);
 });

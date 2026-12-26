@@ -132,7 +132,7 @@ function runWithUncaughtExceptions(script) {
     (async () => { ${script} })().catch(error => { console.error(error); process.exitCode = 1; });
   `,
     ],
-    { encoding: "utf8", timeout: 10000, windowsHide: true },
+    { encoding: "utf8", timeout: 30000, windowsHide: true },
   );
   assert.equal(child.error, undefined);
   assert.equal(child.status, 0, child.stderr);

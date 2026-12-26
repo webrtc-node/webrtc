@@ -55,11 +55,12 @@ async function closedWithin(channel, milliseconds) {
 async function closeDuringLoss(relay, closing, other) {
   const lost = loseOnce(relay, isMessage);
   other.send(message("1"));
-  await delay(5);
+  const deadline = Date.now() + 10_000;
+  while (lost.length > 0 && Date.now() < deadline) await delay(1);
+  assert.equal(lost.length, 0);
   other.send(message("2"));
   closing.close();
   await delay(50);
-  assert.equal(lost.length, 0);
 }
 
 test("a close is noticed while another channel recovers a lost message", async (t) => {

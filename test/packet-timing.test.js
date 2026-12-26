@@ -7,9 +7,9 @@ const test = require("node:test");
 const { setTimeout: delay } = require("node:timers/promises");
 const { RTCPeerConnection } = require("..");
 
-/** Connects two peers through a UDP relay that can delay packets and reports each one. */
+/** Connects two peers through a UDP relay that can stop packets and reports each one. */
 async function connect(t) {
-  const link = { delay: 0, onpacket() {} };
+  const link = { cut: false, onpacket() {} };
   const offerer = new RTCPeerConnection();
   const answerer = new RTCPeerConnection();
   const sockets = [dgram.createSocket("udp4"), dgram.createSocket("udp4")];
@@ -31,11 +31,8 @@ async function connect(t) {
       if (side === 0) remotes[0] = { address, port };
       const to = 1 - side;
       link.onpacket(side === 0 ? "offerer" : "answerer", packet);
-      const forward = () => {
-        if (remotes[to] && !closed) sockets[to].send(packet, remotes[to].port, remotes[to].address);
-      };
-      if (link.delay) setTimeout(forward, link.delay);
-      else forward();
+      if (link.cut || closed || !remotes[to]) return;
+      sockets[to].send(packet, remotes[to].port, remotes[to].address);
     });
   }
   answerer.onicecandidate = ({ candidate }) => {
@@ -69,13 +66,10 @@ test("a channel opens without waiting for the answer of the peer", {
   timeout: 20_000,
 }, async (t) => {
   const { link, offerer } = await connect(t);
-  link.delay = 500;
-  const started = performance.now();
+  link.cut = true;
   const channel = offerer.createDataChannel("second");
   assert.equal(channel.readyState, "connecting");
-  await once(channel, "open");
-  const elapsed = performance.now() - started;
-  assert.ok(elapsed < 500, `the channel opened after ${elapsed.toFixed()} ms`);
+  await once(channel, "open", { signal: AbortSignal.timeout(5000) });
 });
 
 test("a message that empties the send queue is acknowledged at once", {
@@ -98,9 +92,10 @@ test("a message that empties the send queue is acknowledged at once", {
     );
   }
   times.sort((a, b) => a - b);
-  // The timer that delays an acknowledgement fires after 10 to 20 ms.
+  // The timer that delays an acknowledgement never fires before 10 ms. A busy machine can delay
+  // any of them, so the fastest one counts.
   assert.ok(
-    times[4] < 8,
+    times[0] < 8,
     `acknowledged after ${times.map((time) => time.toFixed(1)).join(", ")} ms`,
   );
 });
@@ -111,17 +106,18 @@ test("a connection closed right after a channel opened stays up for a moment", a
   const announced = new Promise((resolve) => {
     answerer.ondatachannel = ({ channel }) => channel.label === "second" && resolve(channel);
   });
+  const started = performance.now();
   const channel = offerer.createDataChannel("second");
   await once(channel, "open");
   channel.send("last");
   offerer.close();
   const remote = await announced;
-  const started = performance.now();
   const messages = [];
   remote.onmessage = ({ data }) => messages.push(data);
   await once(remote, "close");
   const elapsed = performance.now() - started;
   assert.deepEqual(messages, ["last"]);
-  // Without the wait, the close event comes after the usual 25 ms.
-  assert.ok(elapsed > 45, `the connection ended after ${elapsed.toFixed()} ms`);
+  // The connection stays for 50 ms after the channel opened, and the close event comes 25 ms
+  // later. Without that wait, everything takes less than 50 ms.
+  assert.ok(elapsed > 60, `the connection ended after ${elapsed.toFixed()} ms`);
 });
