@@ -272,6 +272,8 @@ test("a closed channel that waits for a listener does not reserve its id", async
   old.close();
   await senderClosed;
   await waitUntil(() => remote._closedUnclaimedChannels.size === 1, "The close did not arrive");
+  // The sender can only use the stream again once the remote peer has reset it too.
+  await exchangeMessages(control);
 
   const next = negotiated(peers, id);
   await opened(next);
