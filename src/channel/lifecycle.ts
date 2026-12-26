@@ -105,7 +105,7 @@ function handleNativeCloseEvent(channel: RTCDataChannel) {
     channel._readyState === "connecting" &&
     channel._createdLocally &&
     channel._native.id === null &&
-    !channel._pc._associationEnded
+    !hasAssociationEnded(channel._pc)
   ) {
     // Native closes the channels that got no stream when SCTP connected.
     handleClose(channel, noStreamError());
@@ -114,16 +114,22 @@ function handleNativeCloseEvent(channel: RTCDataChannel) {
   }
 }
 
+// The end of the association closes the channels, and its own event can arrive after theirs.
+function hasAssociationEnded(pc: RTCDataChannel["_pc"]) {
+  return (
+    pc._closed ||
+    pc._associationEnded ||
+    ["disconnected", "failed", "closed"].includes(pc._native?.connectionState ?? "")
+  );
+}
+
 export function finishRemoteClose(channel: RTCDataChannel) {
   if (channel._readyState !== "closing") return;
   // ICE can report "disconnected" for a peer that still responds. That alone
   // does not turn a close by the peer into a failure.
   const pc = channel._pc;
   const peerFailed =
-    pc._closed ||
-    pc._associationEnded ||
-    pc._remoteTransportClosed ||
-    pc.connectionState === "failed";
+    hasAssociationEnded(pc) || pc._remoteTransportClosed || pc.connectionState === "failed";
   if (peerFailed) channel._handlePeerConnectionFailure();
   else channel._handleClose();
 }

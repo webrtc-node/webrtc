@@ -73,3 +73,36 @@ test("a channel that opens while the remote peer closes reports an error", async
     remote.close();
   }
 });
+
+test("a channel that ends before the connection reports it still gets an error", async () => {
+  const local = new RTCPeerConnection();
+  const remote = new RTCPeerConnection();
+  local.onicecandidate = ({ candidate }) => remote.addIceCandidate(candidate);
+  remote.onicecandidate = ({ candidate }) => local.addIceCandidate(candidate);
+  try {
+    const channel = local.createDataChannel("first");
+    const opened = once(channel, "open");
+    await local.setLocalDescription();
+    await remote.setRemoteDescription(local.localDescription);
+    await remote.setLocalDescription();
+    await local.setRemoteDescription(remote.localDescription);
+    await opened;
+
+    // Another native thread reports the state, so it can be later than the channel.
+    const handle = local._handleNativeEvent;
+    local._handleNativeEvent = function (event) {
+      if (event.type.endsWith("connectionstatechange"))
+        setTimeout(() => handle.call(this, event), 50);
+      else handle.call(this, event);
+    };
+    const errors = [];
+    channel.onerror = ({ error }) => errors.push(error.errorDetail);
+    local.onicecandidate = null;
+    remote.close();
+    await once(channel, "close");
+    assert.deepEqual(errors, ["sctp-failure"]);
+  } finally {
+    local.close();
+    remote.close();
+  }
+});
