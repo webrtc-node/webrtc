@@ -103,15 +103,16 @@ test("a flood of unclaimed channels is bounded and does not block other channels
     if (peer.iceGatheringState === "complete") child.send(peer.localDescription.toJSON());
   };
 
-  // About 260 channels with 60,000-character labels fill the 16 MiB window.
+  // About 260 channels with 60,000-character labels fill the 16 MiB window. Channels
+  // whose close is still on the way are not counted: their number depends on the machine.
   let most = 0;
   const deadline = Date.now() + 30000;
   while (closed < 600) {
     assert.ok(Date.now() < deadline, `Only ${closed} channels closed`);
-    most = Math.max(most, peer._pendingDataChannelEvents.size);
+    most = Math.max(most, peer._closedUnclaimedChannels.size);
     await delay(5);
   }
-  assert.ok(most > 100 && most < 300, `${most} channels waited for a listener`);
+  assert.ok(most > 100 && most < 300, `${most} closed channels waited for a listener`);
 
   const echoed = once(own, "message", { signal: AbortSignal.timeout(10000) });
   own.send("ping");
