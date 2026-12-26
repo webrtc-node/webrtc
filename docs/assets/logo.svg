@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="webrtc-node">
+  <path d="M52.74 10.50Q64.00 4.00 75.26 10.50L104.70 27.50Q115.96 34.00 115.96 47.00L115.96 81.00Q115.96 94.00 104.70 100.50L75.26 117.50Q64.00 124.00 52.74 117.50L23.30 100.50Q12.04 94.00 12.04 81.00L12.04 47.00Q12.04 34.00 23.30 27.50Z" fill="#2F8F46"/>
+  <path d="M35 50L49.5 82L64 56L78.5 82L93 50" fill="none" stroke="#fff" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="35" cy="48" r="9.5" fill="#fff"/>
+  <circle cx="93" cy="48" r="9.5" fill="#fff"/>
+</svg>

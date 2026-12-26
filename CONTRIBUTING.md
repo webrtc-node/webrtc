@@ -28,5 +28,5 @@ selected suite.
 - Document intentional WebRTC divergences in `docs/divergences.md`.
 
 The package scope is `RTCPeerConnection` plus `RTCDataChannel`. Do not add
-media tracks, transceivers, RTP sender/receiver APIs, stats, DTMF, or browser
+media tracks, transceivers, RTP sender/receiver APIs, media stats, DTMF, or browser
 device APIs.
