@@ -77,15 +77,17 @@ const peer = new RTCPeerConnection({
 });
 ```
 
-The [examples](examples/) show peers in separate processes and streaming with
-backpressure.
+[How to use WebRTC in Node.js](docs/webrtc-in-nodejs.md) connects a browser to a
+server. The [examples](examples/) also show peers in separate processes and
+streaming with backpressure.
 
 ## When to use it
 
 Use this package to send data: messages, files, game state, or any other bytes. It has
 no audio or video support. For media in Node.js, use a package such as
 [`@roamhq/wrtc`](https://github.com/WonderInventions/node-webrtc) or
-[werift](https://github.com/shinyoshiaki/werift-webrtc).
+[werift](https://github.com/shinyoshiaki/werift-webrtc). The
+[comparison](docs/comparison.md) lists what each package covers.
 
 | Feature                                                | Status                                        |
 | ------------------------------------------------------ | --------------------------------------------- |
@@ -98,6 +100,9 @@ no audio or video support. For media in Node.js, use a package such as
 | Audio, video and media tracks                          | Not supported                                 |
 
 [Divergences](docs/divergences.md) explains where behavior differs from browsers.
+
+Coming from `wrtc`, `@roamhq/wrtc`, `node-datachannel` or `webrtc-polyfill`? See
+[Moving from another package](docs/migration.md).
 
 ### Libraries
 
@@ -124,18 +129,23 @@ containers, bundlers and other platforms.
 
 ## Documentation
 
-| Guide                                         | Contents                                         |
-| --------------------------------------------- | ------------------------------------------------ |
-| [Installation](docs/installation.md)          | System requirements, containers, bundlers        |
-| [Running in production](docs/production.md)   | Cost per connection, limits, shutdown            |
-| [Using WebRTC libraries](docs/libraries.md)   | simple-peer, y-webrtc, PeerJS, Trystero          |
-| [Compatibility](docs/compatibility.md)        | What version numbers promise                     |
-| [Upgrading](docs/upgrading.md)                | Changes that can affect your application         |
-| [Divergences](docs/divergences.md)            | Differences from browsers                        |
-| [Nonstandard extensions](docs/nonstandard.md) | Features beyond the W3C API                      |
-| [Architecture](docs/architecture.md)          | Threads, send backlog, event dispatch            |
-| [Conformance](docs/conformance.md)            | The selected Web Platform Tests and how they run |
-| [Development](docs/development.md)            | Building, testing and benchmarking               |
+These guides are also at [webrtc-node.github.io/webrtc](https://webrtc-node.github.io/webrtc/).
+
+| Guide                                               | Contents                                                   |
+| --------------------------------------------------- | ---------------------------------------------------------- |
+| [Using WebRTC in Node.js](docs/webrtc-in-nodejs.md) | Browser to server, common errors                           |
+| [Installation](docs/installation.md)                | System requirements, containers, bundlers                  |
+| [Running in production](docs/production.md)         | Cost per connection, limits, shutdown                      |
+| [Using WebRTC libraries](docs/libraries.md)         | simple-peer, y-webrtc, PeerJS, Trystero                    |
+| [Comparison](docs/comparison.md)                    | Other WebRTC packages for Node.js, and when to choose them |
+| [Moving from another package](docs/migration.md)    | wrtc, @roamhq/wrtc, node-datachannel, webrtc-polyfill      |
+| [Compatibility](docs/compatibility.md)              | What version numbers promise                               |
+| [Upgrading](docs/upgrading.md)                      | Changes that can affect your application                   |
+| [Divergences](docs/divergences.md)                  | Differences from browsers                                  |
+| [Nonstandard extensions](docs/nonstandard.md)       | Features beyond the W3C API                                |
+| [Architecture](docs/architecture.md)                | Threads, send backlog, event dispatch                      |
+| [Conformance](docs/conformance.md)                  | The selected Web Platform Tests and how they run           |
+| [Development](docs/development.md)                  | Building, testing and benchmarking                         |
 
 ## Contributing and support
 
