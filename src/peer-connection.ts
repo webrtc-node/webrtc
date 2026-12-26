@@ -206,7 +206,10 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _nativeCertificates: RTCCertificate[] | null;
   _channels: Map<number, RTCDataChannel>;
   readonly _messageScheduler = new MessageScheduler();
-  readonly _receiveWindow = new ReceiveWindow(() => this._native);
+  readonly _receiveWindow = new ReceiveWindow(
+    () => this._native,
+    (isEnough) => this._dropUnclaimedDataChannels(isEnough),
+  );
   _operationsPending: number;
   _dataChannelIdRefreshNeeded: boolean;
   _configuration: NormalizedConfiguration;
@@ -272,7 +275,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
   // restart. Rolling back that offer puts the request back.
   _restartIceRequested: boolean;
   _restartIceOffered: boolean;
-  _pendingDataChannelEvents: DataChannelEventType[];
+  _pendingDataChannelEvents: Map<RTCDataChannel, DataChannelEventType>;
+  // Closed channels that the receive window counts until a listener is added.
+  _closedUnclaimedChannels = new Set<RTCDataChannel>();
+  // Closed channels whose listener has not run yet. It can still be removed.
+  _closedBeforeListener = new Set<RTCDataChannel>();
   _pendingNativeDataChannelEvents: Map<number, ChannelEvent[]>;
   _usedDataChannelIds: Map<number, RTCDataChannel>;
   _localDataChannelCount: number;
@@ -366,7 +373,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._restartIceRequested = false;
     this._restartIceOffered = false;
     this._ondatachannel = null;
-    this._pendingDataChannelEvents = [];
+    this._pendingDataChannelEvents = new Map();
     this._pendingNativeDataChannelEvents = new Map();
     this._dataChannelFlushScheduled = false;
     this._connectionState = "new";
@@ -1303,7 +1310,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this.#pendingIceCompletion = null;
     this._iceTransport()?._select(null);
     this._deferredIceEvents = [];
-    this._pendingDataChannelEvents.length = 0;
+    this._pendingDataChannelEvents.clear();
+    this._closedUnclaimedChannels.clear();
+    this._closedBeforeListener.clear();
     this._pendingNativeDataChannelEvents.clear();
     this._preparedLocalDescription = null;
     this._nonstandardPreparedLocalDescriptionType = null;
@@ -1592,12 +1601,45 @@ export class RTCPeerConnection extends SimpleEventTarget {
   }
 
   _hasPendingDataChannelEventForId(id: number) {
-    return this._pendingDataChannelEvents.some((event) => {
-      const channel = event.channel;
-      const channelId =
-        typeof channel?._effectiveId === "function" ? channel._effectiveId() : channel?.id;
-      return channelId === id;
-    });
+    for (const channel of this._pendingDataChannelEvents.keys()) {
+      if (channel._effectiveId() === id) return true;
+    }
+    return false;
+  }
+
+  // Only open channels are limited by the SCTP streams, so closed ones must not
+  // pile up while nothing listens for them.
+  _handleCloseBeforeAnnouncement(channel: RTCDataChannel) {
+    if (this._hasEventConsumer("datachannel")) {
+      // The listener is about to run. Counting the channel could pause the peer.
+      this._closedBeforeListener.add(channel);
+    } else {
+      this._holdUnclaimedDataChannel(channel);
+    }
+  }
+
+  // Keeps a closed channel for a later listener only if it has messages.
+  _holdUnclaimedDataChannel(channel: RTCDataChannel) {
+    if (channel._queuedNativeEvents.some(({ type }) => type === "message")) {
+      this._closedUnclaimedChannels.add(channel);
+      this._receiveWindow.addClosedChannel(channel);
+    } else {
+      this._dropUnclaimedDataChannel(channel);
+    }
+  }
+
+  _dropUnclaimedDataChannel(channel: RTCDataChannel) {
+    this._closedUnclaimedChannels.delete(channel);
+    this._pendingDataChannelEvents.delete(channel);
+    channel._handleClose();
+  }
+
+  _dropUnclaimedDataChannels(isEnough: () => boolean) {
+    if (this._hasEventConsumer("datachannel")) return;
+    for (const channel of this._closedUnclaimedChannels) {
+      if (isEnough()) return;
+      this._dropUnclaimedDataChannel(channel);
+    }
   }
 
   _hasSettledDataChannelAnnouncement(id: number | null) {
@@ -2351,7 +2393,10 @@ export class RTCPeerConnection extends SimpleEventTarget {
         channel._createdLocally = false;
         channel._openEventPending = channel.readyState === "open";
         channel._announcementPending = true;
-        this._pendingDataChannelEvents.push(new RTCDataChannelEvent("datachannel", { channel }));
+        this._pendingDataChannelEvents.set(
+          channel,
+          new RTCDataChannelEvent("datachannel", { channel }),
+        );
         flushPendingNativeDataChannelEvents(this, channel, event.channelId);
         this._scheduleDataChannelFlush();
         break;
@@ -2641,17 +2686,26 @@ export class RTCPeerConnection extends SimpleEventTarget {
   }
 
   _scheduleDataChannelFlush() {
-    if (this._dataChannelFlushScheduled || !this._pendingDataChannelEvents.length) return;
+    if (this._dataChannelFlushScheduled || !this._pendingDataChannelEvents.size) return;
     this._dataChannelFlushScheduled = true;
     setImmediate(() => {
       this._dataChannelFlushScheduled = false;
-      if (this._closed || !this._hasEventConsumer("datachannel")) return;
+      if (this._closed) return;
+      if (!this._hasEventConsumer("datachannel")) {
+        // The listener was removed before it could run.
+        for (const channel of this._closedBeforeListener) this._holdUnclaimedDataChannel(channel);
+        this._closedBeforeListener.clear();
+        return;
+      }
       if (this._hasPendingDeferredIceEvents()) {
         // An announced channel is open, so the states that led here come first.
         this._afterDeferredIceEventsFlushed(() => this._scheduleDataChannelFlush());
         return;
       }
-      const events = this._pendingDataChannelEvents.splice(0);
+      const events = [...this._pendingDataChannelEvents.values()];
+      this._pendingDataChannelEvents.clear();
+      this._closedUnclaimedChannels.clear();
+      this._closedBeforeListener.clear();
       for (const event of events) {
         if (this._closed) return;
         event.channel._gateMessageEventsUntilConsumer();
@@ -2662,7 +2716,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         event.channel._gateMessageEventsUntilConsumer();
         event.channel._flushQueuedNativeEventsAfterAnnouncement();
       }
-      if (this._pendingDataChannelEvents.length) this._scheduleDataChannelFlush();
+      if (this._pendingDataChannelEvents.size) this._scheduleDataChannelFlush();
     });
   }
 }

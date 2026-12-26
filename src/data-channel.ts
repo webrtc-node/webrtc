@@ -460,6 +460,9 @@ export class RTCDataChannel extends SimpleEventTarget {
       if (event.type === "message") messages.push(event);
     }
     this._pc._receiveWindow.add(this, messages);
+    if (this._announcementPending && events.some(({ type }) => type === "close")) {
+      this._pc._handleCloseBeforeAnnouncement(this);
+    }
   }
 
   _flushQueuedNativeEventsAfterAnnouncement() {

@@ -43,6 +43,12 @@ JavaScript queue. The sender then sees its `bufferedAmount` stay high. No reliab
 message is lost, and other peers are not affected. All channels of the slow peer
 wait together. Plan for about 36 MiB for each slow peer.
 
+Add a `datachannel` listener before you connect. Channels that arrive without one
+wait for it, but closed channels do not wait forever: one without messages is
+dropped at once, and the oldest others are dropped with their messages when 16 MiB
+wait. Messages on open channels that nobody listens for are kept and can pause the
+peer. If you do not expect channels from the peer, close them in a listener.
+
 ## Channels
 
 One side can open 512 channels on a peer without choosing their ids, because each

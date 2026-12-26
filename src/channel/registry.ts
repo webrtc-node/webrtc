@@ -39,6 +39,7 @@ export function flushPendingNativeDataChannelEvents(
   if (!events) return;
   pc._pendingNativeDataChannelEvents.delete(channelId);
   for (const event of events) {
+    if (channel.readyState === "closed") return;
     if (channel._announcementPending || channel._nativeEventDrainActive) {
       channel._holdNativeEvents([event]);
     } else {
