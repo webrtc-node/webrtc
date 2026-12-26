@@ -139,3 +139,34 @@ test("open channels keep their messages until a listener is added", async (t) =>
   await waitUntil(() => received === count, "Messages were lost");
   await exchangeMessages(control);
 });
+
+test("closed channels that a listener is about to see do not pause the peer", async (t) => {
+  const peer = new RTCPeerConnection();
+  t.after(() => peer.close());
+  let seen = 0;
+  peer.ondatachannel = () => seen++;
+  // A busy event loop delivers a burst of channels together with their closes.
+  const label = "n".repeat(60000);
+  for (let channelId = 1; channelId <= 400; channelId++) {
+    peer._handleNativeEvent({
+      target: "peerconnection",
+      type: "datachannel",
+      channelId,
+      channel: {
+        bindingId: channelId,
+        id: channelId,
+        label,
+        protocol: label,
+        negotiated: false,
+        isOpen: false,
+        isClosed: true,
+        close() {},
+      },
+      channelReadyState: "open",
+    });
+    peer._handleNativeEvent({ target: "datachannel", type: "close", channelId });
+  }
+  assert.equal(peer._receiveWindow.paused, false);
+  await waitUntil(() => seen === 400, "The listener missed channels");
+  await waitUntil(() => peer._channels.size === 0, "The channels did not close");
+});

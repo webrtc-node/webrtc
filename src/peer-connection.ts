@@ -1607,8 +1607,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
   // pile up while nothing listens for them.
   _handleCloseBeforeAnnouncement(channel: RTCDataChannel) {
     channel._closedBeforeAnnouncement = true;
-    const hasMessage = channel._queuedNativeEvents.some(({ type }) => type === "message");
-    if (hasMessage || this._hasEventConsumer("datachannel")) {
+    // The listener is about to run. Counting the channel could pause the peer.
+    if (this._hasEventConsumer("datachannel")) return;
+    if (channel._queuedNativeEvents.some(({ type }) => type === "message")) {
       this._receiveWindow.addClosedChannel(channel);
     } else {
       this._dropUnclaimedDataChannel(channel);
