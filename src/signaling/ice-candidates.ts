@@ -44,7 +44,7 @@ export async function addIceCandidate(pc: RTCPeerConnection, normalized: Normali
     }
     if (shouldDeferRemoteCandidateUntilLocalAnswer(pc)) {
       queuePendingRemoteCandidatesForNative(pc, [normalized]);
-    } else if (!remoteCandidateBudgetReached(pc)) {
+    } else if (!isKnownRemoteCandidate(pc, nativeCandidate) && !remoteCandidateBudgetReached(pc)) {
       addNativeRemoteCandidate(pc, nativeCandidate);
     }
     const accepted = new RTCIceCandidate(nativeCandidate);
@@ -81,7 +81,7 @@ export function rememberRemoteIceCandidate(
 
 // A trickled copy of an SDP candidate may omit its index and username
 // fragment. Keep distinct ICE generations and distinct media sections.
-function isKnownRemoteCandidate(pc: RTCPeerConnection, candidate: NormalizedCandidateInit) {
+function isKnownRemoteCandidate(pc: RTCPeerConnection, candidate: CandidateInitLike) {
   return pc._remoteIceCandidates.some(
     (entry) =>
       sameCandidate(entry, candidate) ||
