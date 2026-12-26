@@ -25,7 +25,8 @@ export interface DispatchableEvent {
 }
 
 export const kHandlers = new WeakMap<object, Map<string, ListenerEntry[]>>();
-export const dispatchingEvents = new WeakSet<object>();
+// Events of other classes that are being dispatched, and whether they were stopped.
+const foreignEvents = new WeakMap<object, { stopped: boolean; restore(): void }>();
 
 export const kDispatching: unique symbol = Symbol("dispatching");
 export const EMPTY_PORTS: readonly never[] = Object.freeze([]);
@@ -281,7 +282,9 @@ function listenerSignal(options: unknown): AbortSignal | undefined {
 }
 
 function isStopped(event: DispatchableEvent): boolean {
-  return event instanceof SimpleEvent && event[kDispatching] === "stopped";
+  return event instanceof SimpleEvent
+    ? event[kDispatching] === "stopped"
+    : (foreignEvents.get(event)?.stopped ?? false);
 }
 
 export function listenerCapture(options: unknown): boolean {
@@ -290,10 +293,10 @@ export function listenerCapture(options: unknown): boolean {
     : Boolean(options);
 }
 
-// Facade events carry their dispatch flag; other event objects use the WeakSet.
+// Facade events carry their dispatch flag; other event objects use the WeakMap.
 export function beginEventDispatch(target: object, event: DispatchableEvent): void {
   const ownEvent = event instanceof SimpleEvent;
-  const state = ownEvent ? event[kDispatching] : dispatchingEvents.has(event);
+  const state = ownEvent ? event[kDispatching] : foreignEvents.has(event);
   if (state === true || state === "stopped") {
     throw makeDOMException("Event is already being dispatched", "InvalidStateError");
   }
@@ -305,7 +308,7 @@ export function beginEventDispatch(target: object, event: DispatchableEvent): vo
   }
   setEventAttribute(event, "target", target);
   setEventAttribute(event, "currentTarget", target);
-  dispatchingEvents.add(event);
+  foreignEvents.set(event, watchStop(event));
 }
 
 export function endEventDispatch(event: DispatchableEvent): void {
@@ -315,7 +318,28 @@ export function endEventDispatch(event: DispatchableEvent): void {
     return;
   }
   setEventAttribute(event, "currentTarget", null);
-  dispatchingEvents.delete(event);
+  foreignEvents.get(event)?.restore();
+  foreignEvents.delete(event);
+}
+
+// Node's Event does not tell that it was stopped, so watch the call that stops it.
+function watchStop(event: object): { stopped: boolean; restore(): void } {
+  const key = "stopImmediatePropagation";
+  const state = { stopped: false, restore() {} };
+  const stop: unknown = Reflect.get(event, key);
+  if (typeof stop !== "function") return state;
+  const own = Reflect.getOwnPropertyDescriptor(event, key);
+  const value = () => {
+    state.stopped = true;
+    Reflect.apply(stop, event, []);
+  };
+  if (Reflect.defineProperty(event, key, { value, configurable: true, writable: true })) {
+    state.restore = () => {
+      if (own) Reflect.defineProperty(event, key, own);
+      else Reflect.deleteProperty(event, key);
+    };
+  }
+  return state;
 }
 
 // Node's Event declares its targets as accessors without setters. An own
