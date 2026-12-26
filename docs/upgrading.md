@@ -121,6 +121,12 @@ candidate.candidate = line;
 const changed = new RTCIceCandidate({ ...candidate.toJSON(), candidate: line });
 ```
 
+### `on*` handlers run in the order in which they were set
+
+A handler such as `channel.onmessage` always ran after the listeners of
+`addEventListener()`. Now it keeps its place among them, as in browsers. Check
+code that sets a handler first and expects a later listener to run before it.
+
 ## From 0.3 or earlier
 
 - `RTCSctpTransport.maxMessageSize` is always a number. It is 65,536 before

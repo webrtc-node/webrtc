@@ -15,12 +15,38 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   from the same peer.
 - The fields of `RTCIceCandidate` are read-only, as in browsers. Create a new
   candidate to change one.
+- An `on*` handler runs in the order in which it was set among the listeners. It
+  always ran last before. `Object.keys()` of a peer or channel no longer lists
+  the handlers.
+
+### Added
+
+- Event listeners support abort signals, and events have
+  `stopImmediatePropagation()`.
+- `getStats()` reports the traffic of the transport, the DTLS role, version and
+  cipher, and the remote certificate. `getRemoteCertificates()` also works for a
+  peer in another process.
+
+### Changed
+
+- `open` fires one round trip earlier, as in browsers.
+- A slow receiver can hold up to 4 MiB in the SCTP transport instead of 1 MiB.
+
+### Performance
+
+- Large messages transfer two to three times as fast on one machine, with less
+  than half the CPU time, and several times as fast on fast links with a long
+  delay.
+- Lower latency for small messages, also next to a bulk transfer.
+- Data channels use CUBIC congestion control, like TCP on most systems.
 
 ### Fixed
 
+- Data that was not lost was sent again, and recovery after packet loss was slow
+  or ended the connection.
+- A busy data channel no longer holds up other channels of the same connection.
 - `RTCDtlsTransport` fires `statechange`, and the SCTP transport stays closed
   after the other peer closes.
-
 - Messages that arrived in the moment a channel opened could be lost.
 - A connection could stop sending after packet loss.
 - Channels close on both sides after packet loss, and messages sent before such a
@@ -43,8 +69,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Native dependencies
 
-- Update the pinned libdatachannel revision to `41b5ade`, libjuice to `d63db76` and
-  usrsctp to `08ff54c`.
+- Update the pinned libdatachannel revision to `079eca4`, libjuice to `179ddb6` and
+  usrsctp to `f5da189`.
 
 ## [1.0.0-rc.1] - 2026-12-25
 
