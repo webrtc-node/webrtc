@@ -1,6 +1,6 @@
 # Upgrading
 
-The [changelog](../CHANGELOG.md) lists every change. This page covers those that
+The [changelog](https://github.com/webrtc-node/webrtc/blob/main/CHANGELOG.md) lists every change. This page covers those that
 can need a change in your application.
 
 ## From 0.4 or earlier

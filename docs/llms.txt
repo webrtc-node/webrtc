@@ -1,0 +1,27 @@
+# @webrtc-node/webrtc
+
+> WebRTC for Node.js: the `RTCPeerConnection` and `RTCDataChannel` API of browsers, with prebuilt binaries for Linux, macOS and Windows and TypeScript declarations. Data channels only, no audio or video. Node.js 20 or newer. License MPL-2.0.
+
+- Install with `npm install @webrtc-node/webrtc`. No install script or compiler is needed.
+- Import with `import { RTCPeerConnection } from "@webrtc-node/webrtc"` or `require("@webrtc-node/webrtc")`.
+- Create the data channel before the offer, and call `addIceCandidate()` after `setRemoteDescription()`.
+- An open connection keeps Node.js running until `close()`.
+- TURN works over UDP only.
+- For audio or video, use a package with media support, such as `@roamhq/wrtc` or `werift`.
+
+## Guides
+
+- [How to use WebRTC in Node.js](https://webrtc-node.github.io/webrtc/webrtc-in-nodejs.md): connect a browser to a server, unreliable messages, NAT, common errors
+- [Installation](https://webrtc-node.github.io/webrtc/installation.md): platforms, containers, bundlers, process lifetime
+- [Using WebRTC libraries](https://webrtc-node.github.io/webrtc/libraries.md): simple-peer, y-webrtc, PeerJS, Trystero
+- [Comparison](https://webrtc-node.github.io/webrtc/comparison.md): features, platforms and limits of the WebRTC packages for Node.js
+- [Moving from another package](https://webrtc-node.github.io/webrtc/migration.md): wrtc, @roamhq/wrtc, node-datachannel, webrtc-polyfill
+- [Running in production](https://webrtc-node.github.io/webrtc/production.md): cost per connection, backpressure, limits, shutdown
+
+## Reference
+
+- [TypeScript declarations](https://raw.githubusercontent.com/webrtc-node/webrtc/main/index.d.ts): the whole public API
+- [Divergences](https://webrtc-node.github.io/webrtc/divergences.md): every known difference from browsers
+- [Nonstandard extensions](https://webrtc-node.github.io/webrtc/nonstandard.md): UDP mux on one port, certificate import, ICE credentials
+- [Examples](https://github.com/webrtc-node/webrtc/tree/main/examples): peers in one process and two, browser to server, backpressure
+- [Changelog](https://raw.githubusercontent.com/webrtc-node/webrtc/main/CHANGELOG.md)
