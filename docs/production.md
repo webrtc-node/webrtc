@@ -48,6 +48,10 @@ wait together. Plan for about 36 MiB for each slow peer.
 One side can open 512 channels on a peer without choosing their ids, because each
 side uses half of the 1,024 streams. Closed channels free their stream.
 
+About one in a thousand channels in Chrome fires `open` and then shows the
+`readyState` `"connecting"` for good, also between two Chrome pages. `send()` in the
+page then throws. Create a new channel in that case.
+
 ## Network loss and outages
 
 A single connection reached 70 to 100 MB/s without loss on one machine. SCTP slows
