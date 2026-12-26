@@ -30,7 +30,7 @@ import {
 } from "./channel/send";
 import { DEFAULT_SCTP_MAX_MESSAGE_SIZE } from "./constants";
 import { kInternalConstruct, RTCError } from "./errors";
-import { RTCErrorEvent, SimpleEventTarget } from "./events";
+import { defineEventHandlers, RTCErrorEvent, SimpleEventTarget } from "./events";
 import type { NativeDataChannel, NativeDataChannelEvent } from "./native/binding";
 import type { RTCPeerConnection } from "./peer-connection";
 import { enforceRange, toDictionary, toUnsignedLong, toUSVString } from "./webidl";
@@ -174,7 +174,7 @@ export class RTCDataChannel extends SimpleEventTarget {
   declare onclose: EventHandler;
   declare onerror: EventHandler;
   declare onclosing: EventHandler;
-  onbufferedamountlow: EventHandler;
+  declare onbufferedamountlow: EventHandler;
 
   static _fromNative(
     peerConnection: RTCPeerConnection,
@@ -243,8 +243,7 @@ export class RTCDataChannel extends SimpleEventTarget {
     this._pairedChannel = null;
     this._createdLocally = false;
     this._onmessage = null;
-    this.onbufferedamountlow = null;
-    this._watchEventHandlers(["open", "closing", "error", "close"], () => {
+    this._watchEventHandlers(() => {
       const state = this._readyState;
       const observable =
         this._hasPendingSends() ||
@@ -320,8 +319,10 @@ export class RTCDataChannel extends SimpleEventTarget {
   }
 
   set onmessage(callback: unknown) {
-    this._onmessage =
+    const handler =
       typeof callback === "function" ? (callback as (event: unknown) => unknown) : null;
+    this._orderEventHandler("onmessage", this._onmessage, handler);
+    this._onmessage = handler;
     this._refreshEventInterest?.();
     if (this._onmessage) releaseMessageConsumerGate(this);
   }
@@ -547,3 +548,6 @@ export function normalizeDataChannelInit(init: unknown): NormalizedDataChannelIn
     protocol: protocol === undefined ? "" : toUSVString(protocol),
   };
 }
+
+// onmessage has its own accessor.
+defineEventHandlers(RTCDataChannel, ["open", "closing", "error", "close", "bufferedamountlow"]);

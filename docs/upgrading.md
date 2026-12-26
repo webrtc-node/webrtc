@@ -98,6 +98,35 @@ peer.iceGatheringState; // Before: "new". After: "complete", if gathering had fi
 
 To check for a closed peer, use `peer.signalingState === "closed"`.
 
+### Invalid remote descriptions are rejected
+
+`setRemoteDescription()` rejects malformed ICE credentials, missing fingerprints
+and answers that do not match the offer with an `InvalidAccessError`, as browsers
+do. Some of these were accepted before, others gave an `InvalidStateError`.
+
+### A provisional answer starts the connection
+
+The connection used to wait for the final answer. The final answer must now come
+from the same peer as the provisional one.
+
+### The fields of `RTCIceCandidate` are read-only
+
+An assignment is ignored, or throws a `TypeError` in strict mode.
+
+```js
+// Before
+candidate.candidate = line;
+
+// After
+const changed = new RTCIceCandidate({ ...candidate.toJSON(), candidate: line });
+```
+
+### `on*` handlers run in the order in which they were set
+
+A handler such as `channel.onmessage` always ran after the listeners of
+`addEventListener()`. Now it keeps its place among them, as in browsers. Check
+code that sets a handler first and expects a later listener to run before it.
+
 ## From 0.3 or earlier
 
 - `RTCSctpTransport.maxMessageSize` is always a number. It is 65,536 before

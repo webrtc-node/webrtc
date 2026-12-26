@@ -101,20 +101,35 @@ function handleNativeCloseEvent(channel: RTCDataChannel) {
     channel._readyState = "closing";
     channel.dispatchEvent(makeEvent("closing"));
     setImmediate(() => channel._finishRemoteClose());
+  } else if (
+    channel._readyState === "connecting" &&
+    channel._createdLocally &&
+    channel._native.id === null &&
+    !hasAssociationEnded(channel._pc)
+  ) {
+    // Native closes the channels that got no stream when SCTP connected.
+    handleClose(channel, noStreamError());
   } else {
     channel._handleClose();
   }
 }
 
+// The end of the association closes the channels, and its own event can arrive after theirs.
+function hasAssociationEnded(pc: RTCDataChannel["_pc"]) {
+  return (
+    pc._closed ||
+    pc._associationEnded ||
+    ["disconnected", "failed", "closed"].includes(pc._native?.connectionState ?? "")
+  );
+}
+
 export function finishRemoteClose(channel: RTCDataChannel) {
   if (channel._readyState !== "closing") return;
+  // ICE can report "disconnected" for a peer that still responds. That alone
+  // does not turn a close by the peer into a failure.
+  const pc = channel._pc;
   const peerFailed =
-    channel._pc.connectionState === "closed" ||
-    channel._pc.connectionState === "disconnected" ||
-    channel._pc.connectionState === "failed" ||
-    channel._pc.iceConnectionState === "closed" ||
-    channel._pc.iceConnectionState === "disconnected" ||
-    channel._pc.iceConnectionState === "failed";
+    hasAssociationEnded(pc) || pc._remoteTransportClosed || pc.connectionState === "failed";
   if (peerFailed) channel._handlePeerConnectionFailure();
   else channel._handleClose();
 }
@@ -153,14 +168,15 @@ export function failChannelCreation(channel: RTCDataChannel) {
   setImmediate(() => {
     if (channel._readyState !== "connecting") return;
     channel._native.close();
-    handleClose(
-      channel,
-      new RTCError(
-        { errorDetail: "data-channel-failure" },
-        "No SCTP stream is available for this data channel",
-      ),
-    );
+    handleClose(channel, noStreamError());
   });
+}
+
+function noStreamError() {
+  return new RTCError(
+    { errorDetail: "data-channel-failure" },
+    "No SCTP stream is available for this data channel",
+  );
 }
 
 export function handleClose(channel: RTCDataChannel, error?: RTCError) {
@@ -222,6 +238,8 @@ export function dispatchOpenEvent(channel: RTCDataChannel) {
     );
     return;
   }
+  channel._pc._finishSctpConnectedTransition();
+  if (channel._openEventDispatched || channel._readyState !== "open") return;
   channel._openEventDispatched = true;
   channel.dispatchEvent(makeEvent("open"));
 }

@@ -446,7 +446,7 @@ test("queued and buffered ICE candidates snapshot mutable candidate objects", as
   const [offerer, answerer] = peers(t);
   offerer.createDataChannel("candidate-snapshot");
   const offer = await offerer.createOffer();
-  const candidate = new RTCIceCandidate({ candidate: "", sdpMLineIndex: 0 });
+  const candidate = { candidate: "", sdpMLineIndex: 0 };
   const pending = [answerer.setRemoteDescription(offer), answerer.addIceCandidate(candidate)];
   candidate.candidate = "invalid";
   candidate.sdpMLineIndex = 99;
@@ -458,7 +458,7 @@ test("queued and buffered ICE candidates snapshot mutable candidate objects", as
   const incoming = waitFor(localAnswerer, "datachannel");
   const gathered = waitFor(localOfferer, "icecandidate");
   await localOfferer.setLocalDescription();
-  const { candidate: localCandidate } = await gathered;
+  const localCandidate = (await gathered).candidate.toJSON();
   const expected = localCandidate.candidate;
   const withoutCandidates = localOfferer.localDescription.toJSON();
   withoutCandidates.sdp = withoutCandidates.sdp.replace(

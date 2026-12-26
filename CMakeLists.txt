@@ -52,7 +52,7 @@ if(NOT NODE_API_INCLUDE_DIR OR NOT NODE_ADDON_API_DIR)
 endif()
 
 # Temporary backports on libdatachannel v0.25.0. See docs/development.md.
-set(LIBDATACHANNEL_PINNED_COMMIT "7b436649cb13bec729dc35446b9bdee5088d4ec3" CACHE STRING
+set(LIBDATACHANNEL_PINNED_COMMIT "079eca4eb4286d4dbf5ddad3fdcd56920f886e7c" CACHE STRING
     "Audited libdatachannel commit for this binding.")
 
 set(LIBDATACHANNEL_REPOSITORY "https://github.com/webrtc-node/libdatachannel.git" CACHE STRING

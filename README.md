@@ -8,7 +8,7 @@
 WebRTC data channels for Node.js with the same `RTCPeerConnection` and
 `RTCDataChannel` API as browsers. Built on
 [libdatachannel](https://github.com/paullouisageneau/libdatachannel), shipped
-as a Node-API addon with prebuilt binaries, and tested against 672 selected
+as a Node-API addon with prebuilt binaries, and tested against 685 selected
 [Web Platform Tests](https://web-platform-tests.org/) subtests on Linux, macOS,
 and Windows.
 

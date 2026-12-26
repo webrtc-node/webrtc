@@ -42,9 +42,9 @@ the promise. Browsers reject such a call with a `TypeError`.
 
 ## Provisional answers
 
-A `pranswer` changes the signaling state and descriptions but does not start the
-transport. The connection starts with the final answer. Browsers connect on the
-provisional one.
+A `pranswer` starts the transport, as in browsers. The final answer has to come from
+the same peer. An answer with other ICE credentials is rejected with an
+`InvalidAccessError`, as in Firefox. Chrome moves the connection to the other peer.
 
 ## Malformed offers during implicit rollback
 
@@ -72,13 +72,17 @@ is received or sent, and later offers keep all negotiated sections in order.
 `local-candidate`, `remote-candidate`, `data-channel` and `certificate` entries.
 Its limits are:
 
-- A member is absent when its value is not known. Round-trip times, packet
-  counts and transport byte counts are never reported. Each data channel counts
-  its own messages and bytes.
+- A member is absent when its value is not known. Round-trip times are never
+  reported.
+- The packets and bytes of the transport are those of DTLS, without STUN and TURN.
+  They are not repeated on the candidate pair. Each data channel counts its own
+  messages and bytes.
+- After `close()`, the transport entry has no traffic counts, remote certificate,
+  or TLS version and cipher.
 - Only the selected candidate pair is listed, and `nominated` is present only
   once ICE is `completed`.
-- The remote certificate is not listed. A peer-reflexive remote candidate has no
-  address unless the remote side also signaled that address.
+- A peer-reflexive remote candidate has no address unless the remote side also
+  signaled that address.
 - A closed channel no longer has an entry. It still counts in
   `dataChannelsOpened` and `dataChannelsClosed`.
 - A selector other than `null` is rejected with a `TypeError`, because there are
@@ -158,9 +162,8 @@ strategy.
 `RTCSctpTransport` facade, with a minimal `RTCDtlsTransport` object available at
 `sctp.transport`. The facade is created only when SDP contains an
 `m=application` data section. It tracks `connecting`, `connected`, and `closed`
-from peer/data-channel state, exposes same-process remote certificates through
-`getRemoteCertificates()` after connection (an empty array when the remote peer
-is in another process), and exposes negotiated
+from peer/data-channel state, exposes the remote certificate through
+`getRemoteCertificates()` while DTLS is connected, and exposes negotiated
 `maxMessageSize` and post-connect `maxChannels` where the current native
 binding can support them.
 As in browsers, these transport facade objects are exposed from
@@ -264,15 +267,19 @@ including the cases that close or send from inside the `datachannel` handler.
 
 ## Event dispatch and listener errors
 
-The facade's `EventTarget` supports function/object listeners, `once`, capture
-identity, and removal during dispatch. Targets have no DOM tree, so capture does
-not introduce propagation. `on*` handlers run after registered listeners;
-handler registration order, `stopPropagation()`, passive listeners, and abort
-signals are not implemented.
+The facade's `EventTarget` supports function/object listeners, `once`, `signal`,
+capture identity, `stopImmediatePropagation()`, and removal during dispatch. An
+`on*` handler runs in the order in which it was set among the listeners. Targets
+have no DOM tree, so capture and `stopPropagation()` have no effect. Passive
+listeners are not implemented, and events have no `timeStamp`, `eventPhase` or
+`isTrusted`.
 
 `dispatchEvent()` accepts events created with the global `Event` and
-`MessageEvent` classes. The events that this package fires are its own classes,
-so `event instanceof Event` is false for them. `Event`, `EventTarget` and
+`MessageEvent` classes, but `stopImmediatePropagation()` has no effect on these.
+The events that this package fires are its own classes. `instanceof` accepts them
+as `Event`, but not as `MessageEvent`. The peer connection, its channels and its
+transports are `EventTarget` instances, and `RTCError` is a `DOMException`. The
+methods of the global classes can't be applied to them. `Event`, `EventTarget` and
 `MessageEvent` are exported as TypeScript types only.
 
 Listener exceptions do not interrupt other listeners, message batches, or peer
@@ -367,6 +374,9 @@ Impact:
 - Peers with `enableIceUdpMux` cannot run two generations on their port. They
   complete the signaling, but keep the credentials and the path in use. A
   restart cannot recover their connection.
+- A restart cannot move the connection to another peer. A remote description with
+  a different DTLS fingerprint is rejected with an `OperationError`, and the
+  connection stays with the current peer. Browsers start a new DTLS connection.
 - Before the first answer, `createOffer({ iceRestart: true })` returns an offer
   with the same credentials and candidates. Browsers create new ones.
 

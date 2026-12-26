@@ -4,6 +4,79 @@ Notable changes to `@webrtc-node/webrtc`. Each release links to its GitHub
 release notes, which include the validation evidence for that version. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.0.0] - 2026-12-26
+
+The first stable release. The public API now follows semantic versioning, see
+[compatibility](docs/compatibility.md). The [upgrade page](docs/upgrading.md) shows
+what to change in your code. Coming from 0.4 or earlier, read the entry for
+1.0.0-rc.1 too; this one lists what changed since then.
+
+### Breaking changes
+
+- `setRemoteDescription()` rejects invalid ICE credentials, fingerprints and
+  answers that do not match the offer with `InvalidAccessError`. Some of these
+  were accepted before, others gave `InvalidStateError`.
+- A provisional answer starts the connection, and the final answer has to come
+  from the same peer.
+- The fields of `RTCIceCandidate` are read-only, as in browsers. Create a new
+  candidate to change one.
+- An `on*` handler runs in the order in which it was set among the listeners. It
+  always ran last before. `Object.keys()` of a peer or channel no longer lists
+  the handlers.
+
+### Added
+
+- Event listeners support abort signals, and events have
+  `stopImmediatePropagation()`.
+- `getStats()` reports the traffic of the transport, the DTLS role, version and
+  cipher, and the remote certificate. `getRemoteCertificates()` also works for a
+  peer in another process.
+
+### Changed
+
+- `open` fires one round trip earlier, as in browsers.
+- A slow receiver can hold up to 4 MiB in the SCTP transport instead of 1 MiB.
+
+### Performance
+
+- Large messages transfer two to three times as fast on one machine, with less
+  than half the CPU time, and several times as fast on fast links with a long
+  delay.
+- Lower latency for small messages, also next to a bulk transfer.
+- Data channels use CUBIC congestion control, like TCP on most systems.
+
+### Fixed
+
+- Data that was not lost was sent again, and recovery after packet loss was slow
+  or ended the connection.
+- A busy data channel no longer holds up other channels of the same connection.
+- `RTCDtlsTransport` fires `statechange`, and the SCTP transport stays closed
+  after the other peer closes.
+- Messages that arrived in the moment a channel opened could be lost.
+- A connection could stop sending after packet loss.
+- Channels close on both sides after packet loss, and messages sent before such a
+  close are delivered.
+- Closing a channel just as the connection opens also closes it for the peer.
+- Creating more than 512 channels before connecting stopped all of them from
+  opening.
+- Closing a partially reliable channel no longer waits for messages that were lost.
+- A channel closed by the peer during a short ICE disconnection no longer fires an
+  `error` event.
+- `createDataChannel()` throws an `OperationError` when all streams are in use.
+- Connections could become very slow after packet loss during setup, and rarely
+  freeze with a TURN server.
+- Data channels that wait for their event now count towards the receive limit.
+- Remote ICE candidates past the limit no longer slow down `addIceCandidate()`.
+- Memory of closed data channels is released sooner.
+- Child processes no longer inherit the sockets of a peer connection.
+- Rare crashes when the process exits while connecting, and when several
+  connections close at the same time.
+
+### Native dependencies
+
+- Update the pinned libdatachannel revision to `079eca4`, libjuice to `179ddb6` and
+  usrsctp to `f5da189`.
+
 ## [1.0.0-rc.1] - 2026-12-25
 
 The first release candidate of 1.0. Install it with
@@ -504,6 +577,7 @@ for (const candidate of pendingCandidates) {
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[1.0.0]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.0
 [1.0.0-rc.1]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.0-rc.1
 [0.4.1]: https://github.com/webrtc-node/webrtc/releases/tag/v0.4.1
 [0.4.0]: https://github.com/webrtc-node/webrtc/releases/tag/v0.4.0

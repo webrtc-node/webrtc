@@ -46,6 +46,8 @@ public:
 
 	bool Accepting() const { return deadline.load() == OPEN; }
 
+	bool HasPending() const { return pending.load() != 0; }
+
 	bool CanHandoff() const {
 		const Tick until = deadline.load();
 		return until == OPEN || Clock::now().time_since_epoch().count() < until;
@@ -72,12 +74,14 @@ public:
 };
 
 class SendQueue {
+	using Clock = std::chrono::steady_clock;
 	struct Job {
 		std::function<void()> run;
 		size_t bytes;
 	};
 	static constexpr size_t MAX_BYTES = 64 * 1024 * 1024;
 	static constexpr size_t MAX_JOBS = 65536;
+	static constexpr Clock::duration BURST_GAP = std::chrono::microseconds(50);
 	std::mutex mutex;
 	std::condition_variable ready;
 	std::deque<Job> jobs;
@@ -85,6 +89,8 @@ class SendQueue {
 	size_t bufferedBytes = 0;
 	size_t bufferedJobs = 0;
 	bool stopped = false;
+	Clock::time_point lastSubmission; // submitting thread only, like burst
+	bool burst = false;
 
 	void CheckCapacityLocked(size_t bytes, bool control) const {
 		if (stopped)
@@ -138,6 +144,19 @@ public:
 		}
 		Enqueue(factory(), bytes);
 	}
+
+	// Tells the submitting thread whether its last submission is long enough ago. Work
+	// that comes in bursts belongs on the worker. Do not call it while the worker is
+	// known to be busy, but report that with NoteBurst(), which is cheaper.
+	bool IsQuiet() {
+		const auto now = Clock::now();
+		const bool quiet = !burst && now - lastSubmission >= BURST_GAP;
+		lastSubmission = now;
+		burst = false;
+		return quiet;
+	}
+
+	void NoteBurst() { burst = true; }
 
 	void Stop() {
 		std::deque<Job> discarded;

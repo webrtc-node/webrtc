@@ -346,12 +346,15 @@ function decreaseBufferedAmount(channel: RTCDataChannel, size: number): boolean 
 
 export function closeNativeAfterBufferedSends(channel: RTCDataChannel, close: () => void): void {
   const deadline = Date.now() + CLOSE_FLUSH_TIMEOUT_MS;
+  // Messages that a partially reliable channel gives up on are never received.
+  const awaitsDelivery = channel.maxRetransmits == null && channel.maxPacketLifeTime == null;
   const poll = () => {
     if (channel._readyState === "closed") return;
     const nativeBufferedAmount = Number(channel._native?.bufferedAmount || 0);
     const pairedDeliveryDrained = channel._pendingPairedDeliveryBytes === 0;
     const nativeBufferDrained = channel._bufferedAmount === 0 && nativeBufferedAmount === 0;
-    const drained = channel._pairedChannel ? pairedDeliveryDrained : nativeBufferDrained;
+    const drained =
+      channel._pairedChannel && awaitsDelivery ? pairedDeliveryDrained : nativeBufferDrained;
     if (drained || Date.now() >= deadline) {
       setTimeout(close, CLOSE_FLUSH_DELAY_MS);
       return;

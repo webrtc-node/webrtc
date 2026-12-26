@@ -1,3 +1,5 @@
+import { inspect } from "node:util";
+
 export const kInternalConstruct: unique symbol = Symbol("internalConstruct");
 
 export function makeDOMException(message: string, name: string): Error {
@@ -70,3 +72,21 @@ export function defineReadonly(target: object, name: PropertyKey, value: unknown
     writable: false,
   });
 }
+
+// Makes instanceof work with a global class. Its accessors and custom inspection
+// throw for other instances, so plain values hide those that the type lacks.
+export function extendGlobalInterface(
+  type: { prototype: object },
+  parent: { prototype: object },
+): void {
+  const { prototype } = type;
+  for (const [key, member] of Object.entries(Object.getOwnPropertyDescriptors(parent.prototype))) {
+    if (member.get && !Object.hasOwn(prototype, key)) {
+      Object.defineProperty(prototype, key, { value: undefined, writable: true });
+    }
+  }
+  Object.defineProperty(prototype, inspect.custom, { value: undefined });
+  Object.setPrototypeOf(prototype, parent.prototype);
+}
+
+extendGlobalInterface(RTCError, globalThis.DOMException);

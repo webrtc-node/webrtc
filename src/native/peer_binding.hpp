@@ -269,7 +269,7 @@ struct PeerBinding : public std::enable_shared_from_this<PeerBinding> {
 	std::shared_ptr<ChannelBinding> AddChannel(std::shared_ptr<rtc::DataChannel> dataChannel,
 	                                           ChannelOptions options, bool incoming = false) {
 		if (shutdown.load()) {
-			CloseDataChannelForTeardown(dataChannel);
+			lateChannels->Add(std::move(dataChannel));
 			return nullptr;
 		}
 		std::weak_ptr<PeerBinding> weak = shared_from_this();
@@ -289,7 +289,7 @@ struct PeerBinding : public std::enable_shared_from_this<PeerBinding> {
 		}
 		if (closeChannel) {
 			channel->DeactivateCallbacks();
-			CloseDataChannelForTeardown(channel->dataChannel);
+			lateChannels->Add(channel->dataChannel);
 			return nullptr;
 		}
 		if (channel->dataChannel->isClosed())
@@ -352,10 +352,13 @@ private:
 			channel->DeactivateCallbacks();
 			if (channel->dataChannel)
 				work.dataChannels.push_back(channel->dataChannel);
+			work.notBefore =
+			    std::max(work.notBefore, channel->openedAt.load() + CHANNEL_ANNOUNCEMENT_TIME);
 		}
 		DeactivateCallbacks();
 		dispatcher->Close();
 		work.peerConnection = std::move(peerConnection);
+		work.lateChannels = lateChannels;
 		return work;
 	}
 
@@ -455,7 +458,7 @@ private:
 			}
 		});
 
-		peerConnection->onDataChannel([weak](std::shared_ptr<rtc::DataChannel> dataChannel) {
+		peerConnection->onDataChannel([weak, late = lateChannels](std::shared_ptr<rtc::DataChannel> dataChannel) {
 			if (auto self = weak.lock()) {
 				auto channel = self->AddChannel(
 				    dataChannel, ChannelBinding::IncomingOptions(dataChannel), /*incoming=*/true);
@@ -465,10 +468,11 @@ private:
 				event.target = "peerconnection";
 				event.type = "datachannel";
 				event.channelId = channel->id;
+				event.cost = channel->MemoryCost();
 				event.channel = std::move(channel);
 				self->Emit(std::move(event));
 			} else {
-				CloseDataChannelForTeardown(dataChannel);
+				late->Add(std::move(dataChannel));
 			}
 		});
 	}
@@ -477,6 +481,7 @@ private:
 	std::shared_ptr<SendQueue> sendQueue;
 	std::shared_ptr<PeerSendHandoff> handoff = std::make_shared<PeerSendHandoff>();
 	std::shared_ptr<TeardownTasks> teardownTasks;
+	std::shared_ptr<LateChannels> lateChannels = std::make_shared<LateChannels>();
 	bool callbacksActive = true;
 	std::mutex callbacksMutex;
 	std::mutex channelsMutex;
@@ -519,6 +524,8 @@ public:
 		        InstanceMethod("remoteDescription", &NativePeerConnection::RemoteDescription),
 		        InstanceMethod("remoteFingerprint", &NativePeerConnection::RemoteFingerprint),
 		        InstanceMethod("selectedCandidatePair", &NativePeerConnection::SelectedCandidatePair),
+		        InstanceMethod("transportStats", &NativePeerConnection::TransportStats),
+		        InstanceMethod("dtlsParameters", &NativePeerConnection::DtlsParameters),
 		        InstanceMethod("setReceivePaused", &NativePeerConnection::SetReceivePaused),
 		        InstanceMethod("close", &NativePeerConnection::Close),
 		        InstanceAccessor("connectionState", &NativePeerConnection::GetConnectionState, nullptr),
@@ -752,6 +759,45 @@ private:
 			pair.Set("local", CandidateToObject(env, local));
 			pair.Set("remote", CandidateToObject(env, remote));
 			return pair;
+		} catch (const std::exception &e) {
+			Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
+			return env.Undefined();
+		}
+	}
+
+	Napi::Value TransportStats(const Napi::CallbackInfo &info) {
+		Napi::Env env = info.Env();
+		try {
+			auto stats = RequirePeer(env)->transportStats();
+			if (!stats)
+				return env.Null();
+			Napi::Object result = Napi::Object::New(env);
+			result.Set("packetsSent", static_cast<double>(stats->packetsSent));
+			result.Set("bytesSent", static_cast<double>(stats->bytesSent));
+			result.Set("packetsReceived", static_cast<double>(stats->packetsReceived));
+			result.Set("bytesReceived", static_cast<double>(stats->bytesReceived));
+			return result;
+		} catch (const std::exception &e) {
+			Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
+			return env.Undefined();
+		}
+	}
+
+	Napi::Value DtlsParameters(const Napi::CallbackInfo &info) {
+		Napi::Env env = info.Env();
+		try {
+			auto parameters = RequirePeer(env)->dtlsParameters();
+			if (!parameters)
+				return env.Null();
+			const auto &der = parameters->remoteCertificate;
+			auto certificate = Napi::ArrayBuffer::New(env, der.size());
+			std::copy(der.begin(), der.end(), static_cast<std::byte *>(certificate.Data()));
+			Napi::Object result = Napi::Object::New(env);
+			result.Set("role", parameters->isClient ? "client" : "server");
+			result.Set("version", static_cast<double>(parameters->version));
+			result.Set("cipher", parameters->cipher);
+			result.Set("remoteCertificate", certificate);
+			return result;
 		} catch (const std::exception &e) {
 			Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
 			return env.Undefined();

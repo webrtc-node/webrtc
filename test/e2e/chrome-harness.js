@@ -188,6 +188,9 @@ async function installBrowserHarness(page) {
     const installChannel = (channel) => {
       state.channels.push(channel);
       channel.binaryType = "arraybuffer";
+      channel.addEventListener("open", () => {
+        if (channel === state.channels[0]) state.primaryOpened = true;
+      });
       channel.addEventListener("message", async ({ data }) => {
         if (typeof data === "string") {
           state.strings.push(data);
@@ -229,6 +232,7 @@ async function installBrowserHarness(page) {
         state.strings = [];
         state.binaries = [];
         state.dataChannelEvents = 0;
+        state.primaryOpened = false;
         state.bufferedAmountLow = false;
         state.immediateBufferedAmount = 0;
         state.localCandidates = [];
@@ -409,6 +413,7 @@ async function installBrowserHarness(page) {
         const primary = state.channels[0];
         return {
           primaryState: primary?.readyState ?? null,
+          primaryOpened: state.primaryOpened ?? false,
           dataChannelEvents: state.dataChannelEvents,
           strings: [...state.strings],
           binaries: state.binaries.map((value) => ({ ...value })),
@@ -513,7 +518,47 @@ function withContext(error, context) {
   return new Error(`${name}: ${error?.message ?? String(error)}; ${context}`, { cause: error });
 }
 
-async function connectNodeOfferer(page, label = "node-channel", options = {}) {
+class ChromeChannelStateError extends Error {}
+
+// About one in a thousand channels in Chrome fires "open" and then goes back to "connecting" for
+// good, also between two Chrome peers. Only this case gets an error of its own.
+async function waitForChromeOpen(page) {
+  await page.waitForFunction(
+    () => {
+      const { primaryState, primaryOpened } = window.chromeE2E.snapshot();
+      return primaryState === "open" || (primaryOpened && primaryState === "connecting");
+    },
+    null,
+    { timeout: DEFAULT_TIMEOUT },
+  );
+  const { primaryState, primaryOpened, connectionState } = await page.evaluate(() =>
+    window.chromeE2E.snapshot(),
+  );
+  if (primaryOpened && primaryState === "connecting" && connectionState === "connected") {
+    throw new ChromeChannelStateError("Chrome lost the state of an open channel");
+  }
+}
+
+// Repeats a connection once if Chrome lost the state of its channel.
+async function connectOnceMore(connect) {
+  try {
+    return await connect();
+  } catch (error) {
+    if (!(error.cause instanceof ChromeChannelStateError)) throw error;
+    console.log(error.cause.message);
+    return connect();
+  }
+}
+
+function connectNodeOfferer(page, label, options) {
+  return connectOnceMore(() => connectNodeOffererOnce(page, label, options));
+}
+
+function connectChromeOfferer(page, label, options) {
+  return connectOnceMore(() => connectChromeOffererOnce(page, label, options));
+}
+
+async function connectNodeOffererOnce(page, label = "node-channel", options = {}) {
   await page.evaluate(() => window.chromeE2E.reset());
   const peerConnection = new RTCPeerConnection();
   const channel = peerConnection.createDataChannel(label, options);
@@ -525,9 +570,7 @@ async function connectNodeOfferer(page, label = "node-channel", options = {}) {
     );
     await peerConnection.setRemoteDescription(answer);
     await waitForOpen(channel);
-    await page.waitForFunction(() => window.chromeE2E.snapshot().primaryState === "open", null, {
-      timeout: DEFAULT_TIMEOUT,
-    });
+    await waitForChromeOpen(page);
     return { channel, peerConnection };
   } catch (error) {
     const browserState = await page.evaluate(() => window.chromeE2E.snapshot());
@@ -537,7 +580,7 @@ async function connectNodeOfferer(page, label = "node-channel", options = {}) {
   }
 }
 
-async function connectChromeOfferer(page, label = "chrome-channel", options = {}) {
+async function connectChromeOffererOnce(page, label = "chrome-channel", options = {}) {
   await page.evaluate(() => window.chromeE2E.reset());
   const peerConnection = new RTCPeerConnection();
   const channelPromise = waitFor(peerConnection, "datachannel").then(({ channel }) => channel);
@@ -555,9 +598,7 @@ async function connectChromeOfferer(page, label = "chrome-channel", options = {}
     await page.evaluate((remoteAnswer) => window.chromeE2E.acceptAnswer(remoteAnswer), answer);
     const channel = await channelPromise;
     await waitForOpen(channel);
-    await page.waitForFunction(() => window.chromeE2E.snapshot().primaryState === "open", null, {
-      timeout: DEFAULT_TIMEOUT,
-    });
+    await waitForChromeOpen(page);
     return { channel, peerConnection };
   } catch (error) {
     const browserState = await page.evaluate(() => window.chromeE2E.snapshot());

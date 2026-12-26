@@ -1,5 +1,6 @@
 import type * as Crypto from "node:crypto";
 
+import { MAX_REMOTE_ICE_CANDIDATES } from "./constants";
 import { defineReadonly, kInternalConstruct, makeDOMException, RTCError } from "./errors";
 import type {
   RTCIceCandidateType,
@@ -302,6 +303,10 @@ export function markJsOnlyIceRestart<T>(description: T): T {
   return description;
 }
 
+export function isAnswer(description: MaybeDescription): boolean {
+  return description?.type === "answer" || description?.type === "pranswer";
+}
+
 export function hasDifferentIceCredentials(
   left: MaybeDescription,
   right: MaybeDescription,
@@ -331,23 +336,32 @@ export class RTCSessionDescription {
   }
 }
 
+// Applications can read these fields but not assign them.
+export function setCandidateFields(
+  candidate: RTCIceCandidate,
+  fields: Partial<Omit<RTCIceCandidate, "toJSON">>,
+) {
+  for (const [name, value] of Object.entries(fields)) defineReadonly(candidate, name, value);
+}
+
 export class RTCIceCandidate implements CandidateInitLike, ParsedCandidate {
-  candidate: string;
-  sdpMid: string | null;
-  sdpMLineIndex: number | null;
-  usernameFragment: string | null;
-  relayProtocol: string | null;
-  url: string | null;
-  foundation: string | null;
-  component: "rtp" | "rtcp" | null;
-  priority: number | null;
-  address: string | null;
-  protocol: RTCIceProtocol | null;
-  port: number | null;
-  type: RTCIceCandidateType | null;
-  tcpType: RTCIceTcpCandidateType | null;
-  relatedAddress: string | null;
-  relatedPort: number | null;
+  // Set as read-only own properties in the constructor.
+  declare readonly candidate: string;
+  declare readonly sdpMid: string | null;
+  declare readonly sdpMLineIndex: number | null;
+  declare readonly usernameFragment: string | null;
+  declare readonly relayProtocol: string | null;
+  declare readonly url: string | null;
+  declare readonly foundation: string | null;
+  declare readonly component: "rtp" | "rtcp" | null;
+  declare readonly priority: number | null;
+  declare readonly address: string | null;
+  declare readonly protocol: RTCIceProtocol | null;
+  declare readonly port: number | null;
+  declare readonly type: RTCIceCandidateType | null;
+  declare readonly tcpType: RTCIceTcpCandidateType | null;
+  declare readonly relatedAddress: string | null;
+  declare readonly relatedPort: number | null;
 
   constructor(init: unknown = {}) {
     if (init == null || typeof init !== "object")
@@ -359,24 +373,16 @@ export class RTCIceCandidate implements CandidateInitLike, ParsedCandidate {
       throw new TypeError("Either sdpMid or sdpMLineIndex must be provided");
     }
 
-    this.candidate = input.candidate === undefined ? "" : String(input.candidate);
-    this.sdpMid = sdpMid;
-    this.sdpMLineIndex = sdpMLineIndex;
-    this.usernameFragment = input.usernameFragment == null ? null : String(input.usernameFragment);
-    this.relayProtocol = input.relayProtocol == null ? null : String(input.relayProtocol);
-    this.url = input.url == null ? null : String(input.url);
-
-    const parsed = parseCandidate(this.candidate);
-    this.foundation = parsed.foundation;
-    this.component = parsed.component;
-    this.priority = parsed.priority;
-    this.address = parsed.address;
-    this.protocol = parsed.protocol;
-    this.port = parsed.port;
-    this.type = parsed.type;
-    this.tcpType = parsed.tcpType;
-    this.relatedAddress = parsed.relatedAddress;
-    this.relatedPort = parsed.relatedPort;
+    const candidate = input.candidate === undefined ? "" : String(input.candidate);
+    setCandidateFields(this, {
+      candidate,
+      sdpMid,
+      sdpMLineIndex,
+      usernameFragment: input.usernameFragment == null ? null : String(input.usernameFragment),
+      relayProtocol: input.relayProtocol == null ? null : String(input.relayProtocol),
+      url: input.url == null ? null : String(input.url),
+      ...parseCandidate(candidate),
+    });
   }
 
   toJSON(): CandidateInitLike {
@@ -659,17 +665,27 @@ export function appendRemoteCandidateToDescription<D extends MaybeDescription>(
   if (targets.length === 0) return description;
 
   const line = candidateLine === "" ? "a=end-of-candidates" : `a=${candidateLine}`;
+  let changed = false;
   for (const section of targets) {
     if (section.lines.includes(line)) continue;
+    if (candidateLine !== "" && candidateLineCount(section) >= MAX_REMOTE_ICE_CANDIDATES) continue;
+    changed = true;
     // Signaling can deliver a candidate after the marker, as in browsers.
     const marker = section.lines.indexOf("a=end-of-candidates");
     if (marker === -1) section.lines.push(line);
     else section.lines.splice(marker, 0, line);
   }
+  if (!changed) return description;
   return new RTCSessionDescription({
     type: description.type,
     sdp: serializeSdp(parsed.sessionLines, parsed.mediaSections),
   });
+}
+
+function candidateLineCount(section: SdpMediaSection): number {
+  let count = 0;
+  for (const line of section.lines) if (line.startsWith("a=candidate:")) count += 1;
+  return count;
 }
 
 export function isIceCandidateLine(line: string): boolean {

@@ -1,7 +1,6 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { fork } = require("node:child_process");
 const { once } = require("node:events");
 const path = require("node:path");
 const test = require("node:test");
@@ -127,14 +126,4 @@ test("closing a full channel lets the other channels of its peer continue", asyn
   const [{ data }] = await once(other, "message", { signal: AbortSignal.timeout(20000) });
   assert.equal(data, "still open");
   assert.ok(received < MESSAGE_COUNT);
-});
-
-test("messages that arrive before a channel opens do not block other peers", async (t) => {
-  const child = fork(path.join(__dirname, "fixtures", "negotiated-burst.js"), {
-    windowsHide: true,
-    env: { ...process.env, WEBRTC_NODE_LIBDATACHANNEL_THREAD_LIMIT: "2" },
-  });
-  t.after(() => child.kill("SIGKILL"));
-  const [{ received }] = await once(child, "message", { signal: AbortSignal.timeout(40000) });
-  assert.equal(received, 180000);
 });

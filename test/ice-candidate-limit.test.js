@@ -97,3 +97,29 @@ test("a remote answer with many hostname candidates stays within the limit", asy
   assert.ok(grew < 1000, `thread count grew by ${grew}`);
   await opened;
 });
+
+test("trickled candidates past the limit are accepted but not stored", async (t) => {
+  const offerer = new RTCPeerConnection();
+  const answerer = new RTCPeerConnection();
+  t.after(() => {
+    offerer.close();
+    answerer.close();
+  });
+  offerer.createDataChannel("limit");
+  await answerer.setRemoteDescription(await offerer.createOffer());
+  await answerer.setLocalDescription();
+
+  const candidate = (i) => ({
+    candidate: `candidate:${i} 1 UDP ${2000 + i} 10.${(i >> 8) & 255}.${i & 255}.1 9 typ host`,
+    sdpMid: "0",
+  });
+  await Promise.all(Array.from({ length: 1000 }, (_, i) => answerer.addIceCandidate(candidate(i))));
+  await answerer.addIceCandidate({ candidate: "", sdpMid: "0" });
+
+  const { sdp } = answerer.remoteDescription;
+  assert.equal(sdp.match(/^a=candidate:/gm).length, 400);
+  assert.match(sdp, /^a=end-of-candidates\r$/m);
+  await assert.rejects(answerer.addIceCandidate({ candidate: "candidate:bad", sdpMid: "0" }), {
+    name: "OperationError",
+  });
+});

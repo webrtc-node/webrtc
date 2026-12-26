@@ -4,6 +4,7 @@
 #include <rtc/rtc.hpp>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -82,8 +83,15 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 		return options;
 	}
 
+	// Approximate. The protocol is also kept in the options.
+	size_t MemoryCost() const {
+		return CHANNEL_OVERHEAD + dataChannel->label().size() + 2 * options.protocol.size();
+	}
+
 	// Payloads wait in a per-channel backlog; the shared send worker drains busy
 	// channels in bounded turns instead of running one queued job per message.
+	// A small message that has nothing to wait for skips the worker, because waking
+	// that thread can take longer than sending the message.
 	template <typename Producer> bool Send(size_t size, Producer produce) {
 		if (closeRequested.load() || sendsCancelled.load() || !handoff->Accepting() ||
 		    !dataChannel->isOpen())
@@ -96,15 +104,10 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 		}
 		// Only this channel's JavaScript thread admits payloads, so capacity cannot shrink here.
 		auto data = produce();
-		bool schedule = false;
-		{
-			std::lock_guard lock(sendMutex);
-			backlog.Push({std::move(data), size});
-			pendingSendBytes.fetch_add(size);
-			schedule = BeginDrainLocked();
-		}
-		if (schedule)
-			ScheduleDrain();
+		if (CanSendDirectly(size))
+			HandOff(std::move(data));
+		else
+			Queue({std::move(data), size});
 		return true;
 	}
 
@@ -146,6 +149,8 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 		callbacksActive = false;
 	}
 
+	// When the channel opened, or the epoch of the clock before that
+	std::atomic<std::chrono::steady_clock::time_point> openedAt{};
 	const uint32_t id;
 	std::shared_ptr<rtc::DataChannel> dataChannel;
 	std::shared_ptr<EventDispatcher> dispatcher;
@@ -159,6 +164,9 @@ private:
 
 	using Backlog = webrtc_node::ChannelBacklog<PendingSend>;
 
+	// Larger messages take more than one packet, which would hold up JavaScript.
+	static constexpr size_t MAX_DIRECT_SEND = 1024;
+
 	// A busy channel holds one peer handoff token until its backlog is handed
 	// to SCTP, so peer teardown still waits for every accepted send.
 	bool BeginDrainLocked() {
@@ -167,6 +175,46 @@ private:
 		drainQueued = true;
 		handoffPending.emplace(*handoff);
 		return true;
+	}
+
+	bool CanSendDirectly(size_t size) {
+		// Another channel of this peer can keep the transport busy for longer.
+		if (size <= MAX_DIRECT_SEND && !handoff->HasPending())
+			return sendQueue->IsQuiet();
+		sendQueue->NoteBurst();
+		return false;
+	}
+
+	void Queue(PendingSend pending) {
+		bool schedule = false;
+		{
+			std::lock_guard lock(sendMutex);
+			const size_t size = pending.size;
+			backlog.Push(std::move(pending));
+			pendingSendBytes.fetch_add(size);
+			schedule = BeginDrainLocked();
+		}
+		if (schedule)
+			ScheduleDrain();
+	}
+
+	void HandOff(rtc::message_variant data) {
+		if (sendsCancelled.load() || !handoff->CanHandoff())
+			return;
+		try {
+			// A false result means SCTP buffered the accepted message; never resend it.
+			dataChannel->send(std::move(data));
+		} catch (const std::exception &error) {
+			// A message that loses the race against a close is not a channel error.
+			if (dataChannel->isClosed())
+				return;
+			NativeEvent event;
+			event.target = "datachannel";
+			event.type = "error";
+			event.channelId = id;
+			event.error = error.what();
+			Emit(std::move(event));
+		}
 	}
 
 	// Releases queued work that can no longer run; the caller must not hold sendMutex.
@@ -226,22 +274,7 @@ private:
 
 		size_t sentBytes = 0;
 		for (auto &pending : batch.messages) {
-			if (!sendsCancelled.load() && handoff->CanHandoff()) {
-				try {
-					// A false result means SCTP buffered the accepted message; never resend it.
-					dataChannel->send(std::move(pending.data));
-				} catch (const std::exception &error) {
-					// A message that loses the race against a close is not a channel error.
-					if (!dataChannel->isClosed()) {
-						NativeEvent event;
-						event.target = "datachannel";
-						event.type = "error";
-						event.channelId = id;
-						event.error = error.what();
-						Emit(std::move(event));
-					}
-				}
-			}
+			HandOff(std::move(pending.data));
 			// Decrease after the SCTP handoff so bufferedAmount never reports a false zero.
 			pendingSendBytes.fetch_sub(pending.size);
 			sentBytes += pending.size;
@@ -313,6 +346,7 @@ private:
 
 		dataChannel->onOpen([weak]() {
 			if (auto self = weak.lock()) {
+				self->openedAt.store(std::chrono::steady_clock::now());
 				NativeEvent event;
 				event.target = "datachannel";
 				event.type = "open";
@@ -360,6 +394,8 @@ private:
 				self->EmitMessage(std::move(data));
 		});
 	}
+
+	static constexpr size_t CHANNEL_OVERHEAD = 4096;
 
 	bool callbacksActive = true;
 	std::shared_ptr<SendQueue> sendQueue;
@@ -420,10 +456,19 @@ public:
 		if (!info[0].IsExternal())
 			throw Napi::TypeError::New(info.Env(), "NativeDataChannel requires a native binding");
 		binding_ = *info[0].As<Napi::External<std::shared_ptr<ChannelBinding>>>().Data();
+		// V8 only sees this small object, so tell it what a collection would release.
+		externalMemory = static_cast<int64_t>(binding_->MemoryCost());
+		Napi::MemoryManagement::AdjustExternalMemory(info.Env(), externalMemory);
+	}
+
+	~NativeDataChannel() {
+		if (externalMemory > 0)
+			Napi::MemoryManagement::AdjustExternalMemory(Env(), -externalMemory);
 	}
 
 private:
 	std::shared_ptr<ChannelBinding> binding_;
+	int64_t externalMemory = 0;
 
 	Napi::Value SendString(const Napi::CallbackInfo &info) {
 		Napi::Env env = info.Env();

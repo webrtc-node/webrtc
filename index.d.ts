@@ -45,6 +45,9 @@ declare class Event {
   readonly target: EventTarget | null;
   readonly currentTarget: EventTarget | null;
   preventDefault(): void;
+  stopPropagation(): void;
+  stopImmediatePropagation(): void;
+  composedPath(): EventTarget[];
 }
 
 export interface MessageEventInit<T = unknown> extends EventInit {
@@ -75,6 +78,7 @@ export interface EventListenerOptions {
 
 export interface AddEventListenerOptions extends EventListenerOptions {
   once?: boolean;
+  signal?: AbortSignal;
 }
 
 declare class EventTarget<Events extends Record<keyof Events, Event> = Record<string, Event>> {
@@ -373,7 +377,16 @@ export interface RTCTransportStats extends RTCStats {
   readonly iceRole: RTCIceRole;
   readonly iceLocalUsernameFragment?: string;
   readonly selectedCandidatePairId?: string;
+  readonly selectedCandidatePairChanges: number;
+  readonly dtlsRole: "client" | "server" | "unknown";
+  readonly tlsVersion?: string;
+  readonly dtlsCipher?: string;
   readonly localCertificateId?: string;
+  readonly remoteCertificateId?: string;
+  readonly packetsSent?: number;
+  readonly bytesSent?: number;
+  readonly packetsReceived?: number;
+  readonly bytesReceived?: number;
 }
 
 export interface RTCIceCandidatePairStats extends RTCStats {

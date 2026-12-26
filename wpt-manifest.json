@@ -1,9 +1,9 @@
 {
   "libdatachannelRepository": "https://github.com/webrtc-node/libdatachannel.git",
-  "libdatachannelCommit": "7b436649cb13bec729dc35446b9bdee5088d4ec3",
+  "libdatachannelCommit": "079eca4eb4286d4dbf5ddad3fdcd56920f886e7c",
   "wptCommit": "3a047195e4f0495c684b970a61523c9f66ccafad",
-  "expectedSelectedSubtests": 672,
-  "selectedSubtestsSha256": "c9b69d70b942984fc4df8c19637022f25985f3b6614d147a549abefcc5bd23a1",
+  "expectedSelectedSubtests": 687,
+  "selectedSubtestsSha256": "bb5e06daab3398f88e8cc98fca65a7b86d964097649d144b5d659b9104c2dc8e",
   "smokeTests": [
     {
       "file": "webrtc/RTCPeerConnection-createOffer.html",
@@ -25,6 +25,11 @@
   "expectedPass": [
     "webrtc/protocol/candidate-exchange.https.html?rest",
     "webrtc/protocol/candidate-exchange.https.html?interop-2026",
+    "webrtc/protocol/dtls-certificates.html",
+    "webrtc/protocol/dtls-close.html",
+    "webrtc/protocol/dtls-fingerprint-validation.html",
+    "webrtc/protocol/ice-ufragpwd.html",
+    "webrtc/protocol/sctp-format.html",
     "webrtc/RTCPeerConnection-constructor.html",
     "webrtc/RTCError.html?interop-2026",
     "webrtc/RTCError.html?rest",
@@ -33,6 +38,7 @@
     "webrtc/RTCPeerConnectionIceErrorEvent.html",
     "webrtc/RTCIceCandidate-constructor.html",
     "webrtc/toJSON.html",
+    "webrtc/RTCPeerConnection-transport-stats.https.html",
     "webrtc/RTCPeerConnection-plan-b-is-not-supported.html",
     "webrtc/historical.html#non-media-legacy-surface-subset",
     "webrtc/RTCPeerConnection-generateCertificate.html",

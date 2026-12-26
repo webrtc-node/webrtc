@@ -1,3 +1,4 @@
+import type * as Crypto from "node:crypto";
 import type { RTCCertificate } from "./certificate";
 import { certificatePemToArrayBuffer, getCertificateMaterial } from "./certificate";
 import { kInternalConstruct } from "./errors";
@@ -75,17 +76,30 @@ function addCandidate(add: AddStats, side: "local" | "remote", candidate: RTCIce
   });
 }
 
-function addCertificate(add: AddStats, certificate: RTCCertificate | undefined) {
-  const material = getCertificateMaterial(certificate);
-  const fingerprint = certificate?.getFingerprints()[0];
-  if (!material || !fingerprint) return undefined;
-  return add("certificate", `certificate:${fingerprint.value}`, {
-    fingerprint: fingerprint.value,
-    fingerprintAlgorithm: fingerprint.algorithm,
-    base64Certificate: Buffer.from(certificatePemToArrayBuffer(material.certificatePem)).toString(
-      "base64",
-    ),
+function addCertificate(add: AddStats, der: ArrayBuffer) {
+  const bytes = Buffer.from(der);
+  // Loading node:crypto is slow, and most connections never need it.
+  const { createHash } = require("node:crypto") as typeof Crypto;
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const fingerprint = digest.toUpperCase().replace(/..(?=.)/g, "$&:");
+  return add("certificate", `certificate:${fingerprint}`, {
+    fingerprint,
+    fingerprintAlgorithm: "sha-256",
+    base64Certificate: bytes.toString("base64"),
   });
+}
+
+function addLocalCertificate(add: AddStats, certificate: RTCCertificate | undefined) {
+  const material = getCertificateMaterial(certificate);
+  return material && addCertificate(add, certificatePemToArrayBuffer(material.certificatePem));
+}
+
+function negotiatedDtlsRole(pc: RTCPeerConnection): "client" | "server" | "unknown" {
+  const local = pc._localDescription;
+  const answer = local?.type === "offer" ? pc._remoteDescription : local;
+  const setup = answer?.type !== "offer" && answer?.sdp.match(/^a=setup:(active|passive)/m)?.[1];
+  if (!setup) return "unknown";
+  return (setup === "active") === (answer === local) ? "client" : "server";
 }
 
 function addTransport(add: AddStats, pc: RTCPeerConnection) {
@@ -97,6 +111,8 @@ function addTransport(add: AddStats, pc: RTCPeerConnection) {
 
   const pair = ice.getSelectedCandidatePair();
   let selectedCandidatePairId: string | undefined;
+  const traffic = pc._closed ? null : pc._native?.transportStats();
+  const parameters = dtls._parameters();
   if (pair) {
     const localCandidateId = addCandidate(add, "local", pair.local);
     const remoteCandidateId = addCandidate(add, "remote", pair.remote);
@@ -112,10 +128,18 @@ function addTransport(add: AddStats, pc: RTCPeerConnection) {
   add("transport", "transport", {
     dtlsState: dtls.state,
     iceState: ice.state,
-    iceRole: ice.role,
+    // Like browsers, tell the role of an offerer before the answer sets the attribute.
+    iceRole:
+      ice.role === "unknown" && pc._localDescription?.type === "offer" ? "controlling" : ice.role,
     iceLocalUsernameFragment: ice.getLocalParameters()?.usernameFragment,
     selectedCandidatePairId,
-    localCertificateId: addCertificate(add, pc._nativeCertificates?.[0]),
+    selectedCandidatePairChanges: ice._selectedPairChanges,
+    dtlsRole: parameters?.role ?? negotiatedDtlsRole(pc),
+    tlsVersion: parameters?.version.toString(16).toUpperCase().padStart(4, "0"),
+    dtlsCipher: parameters?.cipher,
+    localCertificateId: addLocalCertificate(add, pc._nativeCertificates?.[0]),
+    remoteCertificateId: parameters && addCertificate(add, parameters.remoteCertificate),
+    ...traffic,
   });
 }
 

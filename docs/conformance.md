@@ -6,7 +6,7 @@ separately with `npm run e2e:chrome`; WPT remains the API semantics contract.
 This project targets the WebRTC data-channel profile exposed through
 `RTCPeerConnection` and `RTCDataChannel`.
 
-The Conformance workflow requires all **672 selected WPT subtests** to pass on
+The Conformance workflow requires all **687 selected WPT subtests** to pass on
 Linux, macOS, and Windows across Node 20, 22, 24, and 26. Ordinary push and
 pull-request CI runs the faster smoke checks listed in the manifest.
 

@@ -246,6 +246,20 @@ function runNodeScript(script, timeout = 5000) {
   });
 }
 
+test("the fields of an RTCIceCandidate are read-only", () => {
+  const line = "candidate:1 1 udp 2130706431 192.0.2.1 5000 typ host";
+  const candidate = new RTCIceCandidate({ candidate: line, sdpMid: "0" });
+  const before = { ...candidate };
+  assert.equal(before.address, "192.0.2.1");
+  for (const name of Object.keys(before)) {
+    assert.equal(Reflect.set(candidate, name, "changed"), false);
+  }
+  assert.deepEqual({ ...candidate }, before);
+  // Applications change a candidate by creating another one.
+  const changed = new RTCIceCandidate({ ...candidate.toJSON(), sdpMid: "1" });
+  assert.equal(changed.sdpMid, "1");
+});
+
 test("RTCSessionDescription and RTCIceCandidate expose WebRTC-shaped JSON", () => {
   const description = new RTCSessionDescription({ type: "offer", sdp: "v=0\r\n" });
   assert.deepEqual(description.toJSON(), { type: "offer", sdp: "v=0\r\n" });
@@ -1371,8 +1385,7 @@ test("a selected native endpoint identifies the matching signaled candidate", (t
   assert.equal(new RTCIceCandidate(remote).address, null);
   announce("first");
   assert.equal(ice.getSelectedCandidatePair().remote.address, null);
-  const matching = host(5001);
-  matching.usernameFragment = "first";
+  const matching = new RTCIceCandidate({ ...host(5001).toJSON(), usernameFragment: "first" });
   ice._rememberSignaledAddress(matching);
   const selected = ice.getSelectedCandidatePair().remote;
   assert.equal(selected.address, matching.address);

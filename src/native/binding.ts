@@ -151,6 +151,20 @@ export type NativeEventCallback = (
   payloads?: Array<string | ArrayBuffer>,
 ) => void;
 
+export interface NativeTransportStats {
+  packetsSent: number;
+  bytesSent: number;
+  packetsReceived: number;
+  bytesReceived: number;
+}
+
+export interface NativeDtlsParameters {
+  role: "client" | "server";
+  version: number;
+  cipher: string;
+  remoteCertificate: ArrayBuffer;
+}
+
 export interface NativePeerConnection {
   isDataChannelPending(bindingId: number): boolean;
   createDataChannel(label: string, options?: NativeDataChannelOptions): NativeDataChannel;
@@ -168,6 +182,10 @@ export interface NativePeerConnection {
   remoteDescription(): NativeDescription | null;
   remoteFingerprint(): NativeFingerprint | null;
   selectedCandidatePair(): NativeCandidatePair | null;
+  // Null until DTLS starts.
+  transportStats(): NativeTransportStats | null;
+  // Null while DTLS is not connected.
+  dtlsParameters(): NativeDtlsParameters | null;
   // Leaves further messages in the transport, so the remote sender has to wait.
   setReceivePaused(paused: boolean): void;
   close(): void;

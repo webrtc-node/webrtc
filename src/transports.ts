@@ -1,10 +1,18 @@
-import { certificatePemToArrayBuffer, getCertificateMaterial } from "./certificate";
-import { INITIAL_SCTP_MAX_MESSAGE_SIZE, LIBDATACHANNEL_SCTP_MAX_CHANNELS } from "./constants";
+import {
+  INITIAL_SCTP_MAX_MESSAGE_SIZE,
+  LIBDATACHANNEL_SCTP_MAX_CHANNELS,
+  MAX_REMOTE_ICE_CANDIDATES,
+} from "./constants";
 import { kInternalConstruct } from "./errors";
-import { makeEvent, SimpleEventTarget } from "./events";
-import type { NativeCandidatePair } from "./native/binding";
+import { defineEventHandlers, makeEvent, SimpleEventTarget } from "./events";
+import type { NativeCandidatePair, NativeDtlsParameters } from "./native/binding";
 import type { RTCPeerConnection } from "./peer-connection";
-import { firstIceParameters, RTCIceCandidate, RTCIceCandidatePair } from "./sdp";
+import {
+  firstIceParameters,
+  RTCIceCandidate,
+  RTCIceCandidatePair,
+  setCandidateFields,
+} from "./sdp";
 import type {
   RTCDtlsTransportState,
   RTCIceComponent,
@@ -16,12 +24,16 @@ import type {
 
 export type EventHandler = ((event: unknown) => unknown) | null;
 
+const iceTransportEvents = ["statechange", "gatheringstatechange", "selectedcandidatepairchange"];
+const dtlsTransportEvents = ["statechange", "error"];
+const sctpTransportEvents = ["statechange"];
+
 function watchTransportEvents(
   target: RTCIceTransport | RTCDtlsTransport | RTCSctpTransport,
   types: string[],
 ) {
   const peer = target._pc;
-  target._watchEventHandlers(types, () => {
+  target._watchEventHandlers(() => {
     const sctp = peer._sctpTransport;
     const attached =
       target === sctp || target === sctp?.transport || target === sctp?.transport.iceTransport;
@@ -41,6 +53,7 @@ export class RTCIceTransport extends SimpleEventTarget {
     key: string;
   } | null = null;
   #signaled = new Map<string, Set<string>>();
+  _selectedPairChanges = 0;
   declare onstatechange: EventHandler;
   declare ongatheringstatechange: EventHandler;
   declare onselectedcandidatepairchange: EventHandler;
@@ -49,11 +62,7 @@ export class RTCIceTransport extends SimpleEventTarget {
     if (token !== kInternalConstruct) throw new TypeError("Illegal constructor");
     super();
     this._pc = peerConnection;
-    watchTransportEvents(this, [
-      "statechange",
-      "gatheringstatechange",
-      "selectedcandidatepairchange",
-    ]);
+    watchTransportEvents(this, iceTransportEvents);
   }
 
   get role(): RTCIceRole {
@@ -101,20 +110,24 @@ export class RTCIceTransport extends SimpleEventTarget {
       [local, pair.local],
       [remote, pair.remote],
     ] as const) {
-      candidate.protocol = native.protocol ?? candidate.protocol;
-      candidate.foundation = native.foundation ?? candidate.foundation;
-      if (native.component === 1 || native.component === 2)
-        candidate.component = native.component === 1 ? "rtp" : "rtcp";
-      candidate.address = native.address ?? candidate.address;
-      candidate.port = native.port ?? candidate.port;
-      candidate.priority = native.priority ?? candidate.priority;
+      setCandidateFields(candidate, {
+        protocol: native.protocol ?? candidate.protocol,
+        foundation: native.foundation ?? candidate.foundation,
+        component:
+          native.component === 1 ? "rtp" : native.component === 2 ? "rtcp" : candidate.component,
+        address: native.address ?? candidate.address,
+        port: native.port ?? candidate.port,
+        priority: native.priority ?? candidate.priority,
+      });
     }
     if (pair.remote.peerReflexive || remote.type === "prflx") {
-      remote.candidate = "";
-      remote.type = "prflx";
-      remote.relatedAddress = null;
-      if (!(remote.address && this.#signaled.get(remoteUfrag)?.has(remote.address)))
-        remote.address = null;
+      const known = remote.address && this.#signaled.get(remoteUfrag)?.has(remote.address);
+      setCandidateFields(remote, {
+        candidate: "",
+        type: "prflx",
+        relatedAddress: null,
+        address: known ? remote.address : null,
+      });
     }
     return new RTCIceCandidatePair(kInternalConstruct, local, remote);
   }
@@ -124,7 +137,7 @@ export class RTCIceTransport extends SimpleEventTarget {
     if (!generation || !candidate.address) return;
     let addresses = this.#signaled.get(generation);
     if (!addresses) this.#signaled.set(generation, (addresses = new Set()));
-    addresses.add(candidate.address);
+    if (addresses.size < MAX_REMOTE_ICE_CANDIDATES) addresses.add(candidate.address);
   }
 
   _retainRemoteGeneration() {
@@ -157,6 +170,7 @@ export class RTCIceTransport extends SimpleEventTarget {
             key,
           }
         : null;
+    if (this.#selection) this._selectedPairChanges++;
     return true;
   }
 
@@ -178,6 +192,10 @@ export class RTCIceTransport extends SimpleEventTarget {
 export class RTCDtlsTransport extends SimpleEventTarget {
   _pc: RTCPeerConnection;
   iceTransport: RTCIceTransport;
+  // The association can be known before the connection state is reported.
+  _carriesAssociation = false;
+  #dispatchedState: RTCDtlsTransportState = "new";
+  #parameters: NativeDtlsParameters | null = null;
   declare onstatechange: EventHandler;
   declare onerror: EventHandler;
 
@@ -186,28 +204,35 @@ export class RTCDtlsTransport extends SimpleEventTarget {
     super();
     this._pc = peerConnection;
     this.iceTransport = new RTCIceTransport(kInternalConstruct, peerConnection);
-    watchTransportEvents(this, ["statechange", "error"]);
+    watchTransportEvents(this, dtlsTransportEvents);
   }
 
   get state(): RTCDtlsTransportState {
     if (this._pc._closed || this._pc._remoteTransportClosed) return "closed";
-    if (this._pc.connectionState === "connected" || this._pc._sctpTransport?._state === "connected")
-      return "connected";
+    if (this._pc.connectionState === "connected" || this._carriesAssociation) return "connected";
     if (this._pc.connectionState === "failed") return "failed";
     if (!this._pc.localDescription || !this._pc.remoteDescription) return "new";
     return "connecting";
   }
 
+  _dispatchStateChange() {
+    const { state } = this;
+    if (this._pc._closed || state === this.#dispatchedState) return;
+    this.#dispatchedState = state;
+    this.dispatchEvent(makeEvent("statechange"));
+  }
+
   getRemoteCertificates(): ArrayBuffer[] {
-    if (this.state !== "connected") return [];
-    const certificate = this._pc._pairedPeer?._nativeCertificates?.[0];
-    const material = getCertificateMaterial(certificate);
-    if (!material) return [];
-    try {
-      return [certificatePemToArrayBuffer(material.certificatePem)];
-    } catch {
-      return [];
-    }
+    const { remoteCertificate } = this._parameters() ?? {};
+    // Callers own the buffer they get.
+    return remoteCertificate ? [remoteCertificate.slice(0)] : [];
+  }
+
+  // They stay the same for the lifetime of the DTLS connection.
+  _parameters(): NativeDtlsParameters | null {
+    if (this.state !== "connected") return null;
+    this.#parameters ??= this._pc._native?.dtlsParameters() ?? null;
+    return this.#parameters;
   }
 }
 
@@ -227,7 +252,7 @@ export class RTCSctpTransport extends SimpleEventTarget {
     this._state = "connecting";
     this._maxMessageSize = INITIAL_SCTP_MAX_MESSAGE_SIZE;
     this._maxChannels = null;
-    watchTransportEvents(this, ["statechange"]);
+    watchTransportEvents(this, sctpTransportEvents);
   }
 
   get transport(): RTCDtlsTransport {
@@ -266,3 +291,7 @@ export class RTCSctpTransport extends SimpleEventTarget {
     this._maxChannels = maxChannels;
   }
 }
+
+defineEventHandlers(RTCIceTransport, iceTransportEvents);
+defineEventHandlers(RTCDtlsTransport, dtlsTransportEvents);
+defineEventHandlers(RTCSctpTransport, sctpTransportEvents);
