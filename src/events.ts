@@ -173,20 +173,36 @@ export class SimpleEventTarget {
     if (
       !listeners.some((listener) => listener.callback === callback && listener.capture === capture)
     ) {
-      listeners.push({
+      const listener = {
         callback: callback as EventListenerValue,
         once,
         capture,
         removed: false,
         order: ++listenerCount,
-      });
+      };
+      listeners.push(listener);
       added = true;
-      signal?.addEventListener("abort", () => this.removeEventListener(key, callback, capture), {
-        once: true,
-      });
+      if (signal) this._removeOnAbort(signal, key, listener);
     }
     if (added && typeof this._eventListenerAdded === "function") this._eventListenerAdded(key);
     if (added) this._refreshEventInterest?.();
+  }
+
+  // The signal can outlive this target, so it must not keep it in memory.
+  _removeOnAbort(signal: AbortSignal, type: string, listener: ListenerEntry): void {
+    const target = new WeakRef(this);
+    const added = new WeakRef(listener);
+    signal.addEventListener(
+      "abort",
+      () => {
+        const entry = added.deref();
+        // The same callback may have been added again without the signal.
+        if (entry && !entry.removed) {
+          target.deref()?.removeEventListener(type, entry.callback, entry.capture);
+        }
+      },
+      { once: true },
+    );
   }
 
   removeEventListener(type: unknown, callback: unknown, options: unknown = undefined): void {
@@ -217,17 +233,23 @@ export class SimpleEventTarget {
       const key = `on${dispatched.type}`;
       const handlers = this as unknown as Record<string, unknown>;
       // A handler set during the dispatch replaces an earlier one, but isn't added.
-      let handlerOrder = handlers[key] ? (this.#handlerOrder?.[key] ?? Infinity) : null;
+      const currentOrder = () => this.#handlerOrder?.[key] ?? Infinity;
+      let handlerOrder = handlers[key] ? currentOrder() : null;
       const callHandler = () => {
+        const replaced = handlerOrder !== currentOrder();
         handlerOrder = null;
+        if (replaced) return;
         const handler = handlers[key];
         if (typeof handler === "function") {
           callListener(handler as EventListenerValue, this, dispatched);
         }
       };
       for (const listener of listeners) {
-        if (handlerOrder !== null && handlerOrder < listener.order) callHandler();
         if (isStopped(dispatched)) break;
+        if (handlerOrder !== null && handlerOrder < listener.order) {
+          callHandler();
+          if (isStopped(dispatched)) break;
+        }
         if (listener.removed) continue;
         if (listener.once)
           this.removeEventListener(dispatched.type, listener.callback, listener.capture);

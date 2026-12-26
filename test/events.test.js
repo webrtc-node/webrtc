@@ -346,6 +346,52 @@ test("stopImmediatePropagation() skips the remaining listeners", (t) => {
   assert.deepEqual(calls.splice(0), ["listener", "handler"]);
 });
 
+test("no handler runs after a listener that stopped the event", (t) => {
+  const peer = new webrtc.RTCPeerConnection();
+  t.after(() => peer.close());
+  const calls = [];
+  peer.addEventListener("icecandidate", (event) => event.stopImmediatePropagation());
+  peer.onicecandidate = () => calls.push("handler");
+  peer.addEventListener("icecandidate", () => calls.push("listener"));
+  peer.dispatchEvent(new webrtc.RTCPeerConnectionIceEvent("icecandidate"));
+  assert.deepEqual(calls, []);
+});
+
+test("an abort signal keeps a listener that was added again without it", (t) => {
+  const peer = new webrtc.RTCPeerConnection();
+  t.after(() => peer.close());
+  const controller = new AbortController();
+  let calls = 0;
+  const listener = () => {
+    calls += 1;
+  };
+  peer.addEventListener("icecandidate", listener, { signal: controller.signal });
+  peer.removeEventListener("icecandidate", listener);
+  peer.addEventListener("icecandidate", listener);
+  controller.abort();
+  peer.dispatchEvent(new webrtc.RTCPeerConnectionIceEvent("icecandidate"));
+  assert.equal(calls, 1);
+});
+
+test("an abort signal does not keep its targets in memory", async () => {
+  v8.setFlagsFromString("--expose-gc");
+  const gc = vm.runInNewContext("gc");
+  const { signal } = new AbortController();
+  const targets = Array.from({ length: 20 }, () => {
+    const peer = new webrtc.RTCPeerConnection();
+    peer.addEventListener("icecandidate", () => peer, { signal });
+    peer.close();
+    return new WeakRef(peer);
+  });
+  const deadline = Date.now() + 5000;
+  while (targets.some((target) => target.deref()) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    gc();
+  }
+  assert.equal(targets.filter((target) => target.deref()).length, 0);
+  assert.equal(signal.aborted, false);
+});
+
 test("an abort signal removes event listeners", () => {
   const target = new EventTarget();
   const controller = new AbortController();
