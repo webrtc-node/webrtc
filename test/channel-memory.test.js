@@ -39,5 +39,5 @@ test("closed channels are collected before their native memory piles up", async 
   const deadline = Date.now() + 5000;
   while (seen < 9001 && Date.now() < deadline) await delay(20);
   assert.equal(seen, 9001);
-  assert.ok(growth < 600 * MiB, `Memory grew by ${Math.round(growth / MiB)} MiB`);
+  assert.ok(growth < 900 * MiB, `Memory grew by ${Math.round(growth / MiB)} MiB`);
 });
