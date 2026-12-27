@@ -141,6 +141,10 @@ each connection still gets its own certificate.
 
 Certificate generation supports object-form ECDSA P-256 and RSA SHA-256
 algorithms. String-form WebCrypto `AlgorithmIdentifier` values are rejected.
+RSA keys use the public exponent 65537, the only one that WebRTC requires. Any
+other `publicExponent` gives `NotSupportedError`; it may also be left out. Keys
+are generated outside the JavaScript thread. `expires` is limited to about 68
+years, and the certificate reports the limited value.
 
 libdatachannel accepts one certificate/key pair for a peer connection. The W3C
 configuration dictionary allows a sequence of certificates, and WPT has a case

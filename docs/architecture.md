@@ -69,6 +69,8 @@ final libdatachannel environment.
 An explicit `process.exit()` can skip Node-API environment cleanup. The
 binding also joins the default certificate worker synchronously on the
 process `exit` event so signing finishes before OpenSSL shuts down.
+`generateCertificate()` runs on the libuv thread pool. The same event cancels its
+waiting jobs and waits for the running ones.
 
 A lazy native send worker belongs to each environment. It processes each
 channel's string and binary payloads in FIFO order, serves busy channels in
@@ -150,11 +152,13 @@ in [the send-burst latency report](https://github.com/webrtc-node/webrtc/issues/
 Each data channel keeps its accepted payloads in its own backlog, limited to
 64 MiB with a fixed 64-byte charge per message so empty messages stay bounded.
 Deferred Blob reads and messages queued behind them share this limit with the
-native backlog. The facade checks remaining capacity before copying binary
+native backlog. libdatachannel queues what SCTP cannot send yet without a limit,
+so a message stays charged after its handoff until SCTP has sent it. Otherwise a
+stalled network would let the queue grow without end. The facade checks remaining capacity before copying binary
 views and releases its reservation on handoff, failure or cancellation.
 Only payload bytes contribute to the public `bufferedAmount`.
 The send worker runs at most one drain job per busy channel; each turn hands up
-to 256 messages or 1 MiB to SCTP, then re-queues the channel behind other
+to 256 messages or 1 MiB to SCTP (or one larger message), then re-queues the channel behind other
 channels' work. The job count therefore scales with busy channels rather than
 messages, and one channel's backlog cannot make another channel's `send()`
 fail. State, size, and backlog capacity are checked before allocating the native

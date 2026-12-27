@@ -6,6 +6,33 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- `send()` counts what SCTP still has to send towards the limit of 64 MiB for each
+  channel, then throws `OperationError`. A stalled network could make the queue
+  grow past the limit before.
+- `generateCertificate()` no longer blocks JavaScript while it creates an RSA key.
+- `RTCCertificate.expires` is read-only, as in browsers.
+- `generateCertificate()` rejects RSA public exponents other than 65537 with
+  `NotSupportedError`. They were ignored before.
+- `nonstandard.configurePeerConnection()` rejects a `maxMessageSize` of 0. No channel
+  could open with it.
+
+### Fixed
+
+- `addIceCandidate()` and `setRemoteDescription()` reject candidates whose component,
+  priority or port is not a valid number. A malformed candidate added before the
+  answer no longer makes `setLocalDescription()` fail after the answer was applied,
+  or drop the candidates after it.
+- The members of an ICE candidate are read once and converted as in browsers.
+- Changing the `sdp` or `type` of a description that the connection returned no longer
+  changes the connection.
+- `setLocalDescription()` without arguments uses the credentials from
+  `nonstandard.setLocalIceCredentials()`.
+- A certificate reports the expiry that it really has when `expires` is very large.
+- The recovery of a lost `open` event works again after an attempt ran out of time.
+- The `backpressure` and `two-processes` examples fail when nothing is delivered.
+
 ## [1.0.2] - 2026-12-27
 
 ### Fixed

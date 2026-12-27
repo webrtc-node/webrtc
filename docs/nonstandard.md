@@ -62,6 +62,8 @@ With several listeners, the oldest open one is used. Set `iceUdpMuxPort` to the
 `port()` of another listener to use that one. A server needs this for peers that
 reach any listener but the oldest.
 
+`maxMessageSize` must be a positive integer.
+
 `disableFingerprintVerification` defaults to `false`. Set it to `true` only for
 a protocol that authenticates the remote certificate fingerprint through a
 separate, verified identity mechanism. Disabling DTLS fingerprint verification

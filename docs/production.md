@@ -34,7 +34,8 @@ environment to lower that level.
 
 `send()` accepts up to 64 MiB of waiting messages for each channel, then throws
 `OperationError`. Watch `bufferedAmount` and wait for `bufferedamountlow` well
-before that. Very small messages use about three times the memory that is counted
+before that. The limit includes what SCTP still has to send, so it also holds when
+the network stalls. Very small messages use about three times the memory that is counted
 for them.
 
 If your message handlers are slower than the sender, the package stops reading
