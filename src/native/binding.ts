@@ -233,7 +233,7 @@ export interface NativeModule {
     algorithm: string;
     modulusLength?: number;
     expiresMs?: number;
-  }): NativeCertificateMaterial;
+  }): Promise<NativeCertificateMaterial>;
   takeDefaultCertificate(): NativeCertificateMaterial;
   stopCertificatePool?(): void;
   importCertificate(options: { certificatePem: string; keyPem: string }): NativeCertificateMaterial;

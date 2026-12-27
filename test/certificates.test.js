@@ -1,9 +1,13 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const { X509Certificate } = require("node:crypto");
 const { once } = require("node:events");
+const path = require("node:path");
 const test = require("node:test");
 const { RTCPeerConnection, nonstandard } = require("..");
+const { certificateMaterial } = require("../dist/certificate");
 
 const RSA = {
   name: "RSASSA-PKCS1-v1_5",
@@ -68,6 +72,8 @@ test("certificate generation rejects weak and unsupported algorithms", async () 
     { ...RSA, hash: { name: "SHA-1" } },
     { ...RSA, modulusLength: 512 },
     { ...RSA, modulusLength: 2048.5 },
+    { ...RSA, publicExponent: new Uint8Array([3]) },
+    { ...RSA, publicExponent: 65537 },
     { name: "HMAC" },
   ];
   for (const algorithm of unsupported) {
@@ -88,6 +94,84 @@ test("an expired certificate cannot be used", async () => {
     name: "InvalidAccessError",
   });
 });
+
+test("the expiry of a certificate cannot be changed", async () => {
+  const certificate = await RTCPeerConnection.generateCertificate({
+    name: "ECDSA",
+    namedCurve: "P-256",
+    expires: 0,
+  });
+  const { expires } = certificate;
+  assert.throws(() => {
+    certificate.expires = Date.now() + 60_000;
+  }, TypeError);
+  assert.equal(certificate.expires, expires);
+  assert.throws(() => new RTCPeerConnection({ certificates: [certificate] }), {
+    name: "InvalidAccessError",
+  });
+});
+
+test("the reported expiry matches the certificate", async () => {
+  for (const expires of [60_000, Number.MAX_SAFE_INTEGER]) {
+    const certificate = await RTCPeerConnection.generateCertificate({
+      name: "ECDSA",
+      namedCurve: "P-256",
+      expires,
+    });
+    const { validTo } = new X509Certificate(certificateMaterial.get(certificate).certificatePem);
+    assert.ok(Math.abs(Date.parse(validTo) - certificate.expires) < 5000, validTo);
+  }
+});
+
+test("generating an RSA certificate does not block JavaScript", async () => {
+  let settled = false;
+  const generated = RTCPeerConnection.generateCertificate({ ...RSA, modulusLength: 4096 });
+  generated.then(() => {
+    settled = true;
+  });
+  // The key takes far longer than one turn of the event loop.
+  await new Promise(setImmediate);
+  assert.equal(settled, false);
+  await generated;
+});
+
+const exits = {
+  "a process that exits": "generate(); setImmediate(() => process.exit(0));",
+  "a worker that is terminated": `
+    const { Worker } = require("node:worker_threads");
+    const worker = new Worker(
+      'const { RTCPeerConnection } = require(".");' +
+      'const generate = ' + generate + '; generate();' +
+      'require("node:worker_threads").parentPort.postMessage("started");',
+      { eval: true },
+    );
+    worker.once("message", () => worker.terminate().then(() => console.log("terminated")));`,
+};
+for (const [name, script] of Object.entries(exits)) {
+  test(`${name} does not wait for certificates or crash`, () => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "-e",
+        `const { RTCPeerConnection } = require(".");
+        const generate = () => {
+          for (let i = 0; i < 40; i++) {
+            RTCPeerConnection.generateCertificate({
+              name: "RSASSA-PKCS1-v1_5",
+              hash: "SHA-256",
+              modulusLength: 4096,
+              publicExponent: new Uint8Array([1, 0, 1]),
+            }).catch(() => {});
+          }
+        };
+        ${script}`,
+      ],
+      { cwd: path.resolve(__dirname, ".."), encoding: "utf8", timeout: 30000, windowsHide: true },
+    );
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, `${result.signal} ${result.stderr}`);
+  });
+}
 
 test("a peer whose certificate does not match its fingerprint cannot connect", {
   timeout: 30000,

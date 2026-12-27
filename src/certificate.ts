@@ -1,8 +1,9 @@
 import type * as Crypto from "node:crypto";
 
-import { kInternalConstruct, makeDOMException } from "./errors";
+import { defineReadonly, kInternalConstruct, makeDOMException } from "./errors";
 import type { NativeCertificateMaterial } from "./native/binding";
 import { native } from "./native/binding";
+import { typedArrayByteLength } from "./webidl";
 
 export interface CertificateFingerprint {
   algorithm: string;
@@ -28,15 +29,15 @@ export interface RTCCertificateInit extends CertificatePemMaterial {
 }
 
 export class RTCCertificate {
-  // A timestamp in milliseconds.
-  expires: number;
+  // A timestamp in milliseconds, set as a read-only own property.
+  declare readonly expires: number;
   _algorithm: string;
   _fingerprints: CertificateFingerprint[];
 
   // Certificates come from generateCertificate() and importCertificate().
   constructor(token: typeof kInternalConstruct, init: RTCCertificateInit) {
     if (token !== kInternalConstruct) throw new TypeError("Illegal constructor");
-    this.expires = init.expires;
+    defineReadonly(this, "expires", init.expires);
     this._algorithm = init.algorithm;
     this._fingerprints = init.fingerprints.map(({ algorithm, value }) => ({
       algorithm,
@@ -65,13 +66,30 @@ export function sameCertificateSet(
   return left.every((certificate, index) => certificate === right[index]);
 }
 
-export function normalizeCertificateExpiration(value: unknown): number {
-  if (value === undefined) return Date.now() + 30 * 24 * 60 * 60 * 1000;
+const DEFAULT_CERTIFICATE_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+// Matches maxLongSeconds in src/native/certificate.cc.
+const MAX_CERTIFICATE_LIFETIME_MS = 0x7fffffff * 1000;
+
+function normalizeCertificateLifetime(value: unknown): number {
+  if (value === undefined) return DEFAULT_CERTIFICATE_LIFETIME_MS;
   const number = Number(value);
   if (!Number.isFinite(number) || !Number.isInteger(number) || number < 0) {
     throw new TypeError("expires must be a non-negative integer");
   }
-  return Date.now() + number;
+  return Math.min(number, MAX_CERTIFICATE_LIFETIME_MS);
+}
+
+// Generated keys always use 65537, the only exponent that WebRTC requires.
+function isSupportedPublicExponent(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (Object.prototype.toString.call(value) !== "[object Uint8Array]") return false;
+  const bytes = value as Uint8Array;
+  let exponent = 0;
+  for (let i = 0; i < typedArrayByteLength.call(bytes); i++) {
+    exponent = exponent * 256 + bytes[i];
+    if (exponent > 65537) return false;
+  }
+  return exponent === 65537;
 }
 
 export function normalizeCertificateAlgorithm(algorithm: unknown): NormalizedCertificateAlgorithm {
@@ -101,32 +119,12 @@ export function normalizeCertificateAlgorithm(algorithm: unknown): NormalizedCer
     if (!Number.isInteger(modulusLength) || modulusLength < 1024) {
       throw makeDOMException("Unsupported RSA modulus length", "NotSupportedError");
     }
+    if (!isSupportedPublicExponent(input.publicExponent)) {
+      throw makeDOMException("Unsupported RSA public exponent", "NotSupportedError");
+    }
     return { name: "RSASSA-PKCS1-v1_5", modulusLength };
   }
   throw makeDOMException("Unsupported certificate algorithm", "NotSupportedError");
-}
-
-export function createNativeBackedCertificate({
-  normalizedAlgorithm,
-  expires,
-  expiresMs,
-}: {
-  normalizedAlgorithm: NormalizedCertificateAlgorithm;
-  expires: number;
-  expiresMs: number;
-}): RTCCertificate {
-  const material = native.generateCertificate({
-    algorithm: normalizedAlgorithm.name,
-    modulusLength: normalizedAlgorithm.modulusLength,
-    expiresMs,
-  });
-  return new RTCCertificate(kInternalConstruct, {
-    expires,
-    algorithm: normalizedAlgorithm.name,
-    fingerprints: material.fingerprints,
-    certificatePem: material.certificatePem,
-    keyPem: material.keyPem,
-  });
 }
 
 export function importCertificate({
@@ -189,19 +187,16 @@ export function certificatePemToArrayBuffer(pem: string): ArrayBuffer {
   return raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer;
 }
 
-export function generateCertificate(algorithm: unknown): Promise<RTCCertificate> {
-  try {
-    const normalizedAlgorithm = normalizeCertificateAlgorithm(algorithm);
-    const expiresInput =
-      algorithm && typeof algorithm === "object"
-        ? (algorithm as { expires?: unknown }).expires
-        : undefined;
-    const expires = normalizeCertificateExpiration(expiresInput);
-    const expiresMs = expiresInput === undefined ? 30 * 24 * 60 * 60 * 1000 : Number(expiresInput);
-    return Promise.resolve(
-      createNativeBackedCertificate({ normalizedAlgorithm, expires, expiresMs }),
-    );
-  } catch (error) {
-    return Promise.reject(error);
-  }
+export async function generateCertificate(input: unknown): Promise<RTCCertificate> {
+  const { name, modulusLength } = normalizeCertificateAlgorithm(input);
+  const expiresMs = normalizeCertificateLifetime((input as { expires?: unknown }).expires);
+  const expires = Date.now() + expiresMs;
+  const material = await native.generateCertificate({ algorithm: name, modulusLength, expiresMs });
+  return new RTCCertificate(kInternalConstruct, {
+    expires,
+    algorithm: name,
+    fingerprints: material.fingerprints,
+    certificatePem: material.certificatePem,
+    keyPem: material.keyPem,
+  });
 }
