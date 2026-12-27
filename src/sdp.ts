@@ -837,7 +837,7 @@ export function appendRemoteCandidateToDescription<D extends MaybeDescription>(
   let changed = false;
   for (const section of targets) {
     if (section.lines.includes(line)) continue;
-    if (candidateLine !== "" && candidateLineCount(section) >= MAX_REMOTE_ICE_CANDIDATES) continue;
+    if (candidateLine !== "" && candidateLimitReached(section)) continue;
     changed = true;
     // Signaling can deliver a candidate after the marker, as in browsers.
     const marker = section.lines.indexOf(END_OF_CANDIDATES);
@@ -851,10 +851,16 @@ export function appendRemoteCandidateToDescription<D extends MaybeDescription>(
   });
 }
 
-function candidateLineCount(section: SdpMediaSection): number {
-  let count = 0;
-  for (const line of section.lines) if (line.startsWith("a=candidate:")) count += 1;
-  return count;
+function candidateLimitReached(section: SdpMediaSection): boolean {
+  if (section.lines.length < MAX_REMOTE_ICE_CANDIDATES) return false;
+  // The public description still contains duplicates supplied by the remote peer.
+  const distinct = new Set<string>();
+  for (const line of section.lines) {
+    if (!line.startsWith("a=candidate:")) continue;
+    distinct.add(trimCandidate(line));
+    if (distinct.size >= MAX_REMOTE_ICE_CANDIDATES) return true;
+  }
+  return false;
 }
 
 export function isIceCandidateLine(line: string): boolean {
@@ -867,33 +873,31 @@ export function stripIceCandidateLinesFromDescription<D extends MaybeDescription
   return filterDescriptionLines(description, (line) => !isIceCandidateLine(line));
 }
 
-// Keeps the first candidates of each media section.
-export function limitIceCandidateLinesInDescription<D extends MaybeDescription>(
-  description: D,
+// All sections sharing the native transport draw from one candidate budget.
+export function limitIceCandidateLinesInDescription(
+  description: RTCSessionDescription,
   limit: number,
-): D | RTCSessionDescription {
-  let section: SdpMediaSection | null = null;
-  let count = 0;
-  return filterDescriptionLines(description, (line, current) => {
-    if (current !== section) {
-      section = current;
-      count = 0;
-    }
-    if (!line.startsWith("a=candidate:")) return true;
-    count += 1;
-    return count <= limit;
+) {
+  const candidates = new Set<string>();
+  const filtered = filterDescriptionLines(description, (line, section, parsed) => {
+    if (!line.startsWith("a=candidate:") || !sharesDataTransport(parsed, section)) return true;
+    const key = trimCandidate(line);
+    if (candidates.size >= limit || candidates.has(key)) return false;
+    candidates.add(key);
+    return true;
   });
+  return { description: filtered, count: candidates.size };
 }
 
 function filterDescriptionLines<D extends MaybeDescription>(
   description: D,
-  keep: (line: string, section: SdpMediaSection) => boolean,
+  keep: (line: string, section: SdpMediaSection, parsed: ParsedSdp) => boolean,
 ): D | RTCSessionDescription {
   if (!description?.sdp || isNoMediaSdp(description)) return description;
   const parsed = parseSdpMediaSections(description.sdp);
   let changed = false;
   for (const section of parsed.mediaSections) {
-    const lines = section.lines.filter((line) => keep(line, section));
+    const lines = section.lines.filter((line) => keep(line, section, parsed));
     if (lines.length === section.lines.length) continue;
     section.lines = lines;
     changed = true;

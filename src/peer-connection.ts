@@ -573,7 +573,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
     if (options.id !== undefined && isDataChannelIdInUse(this, options.id)) {
       throw makeDOMException("RTCDataChannel id is already in use", "OperationError");
     }
-    this._assertOpenMessageFits(stringLabel, options);
+    if (!options.negotiated && this._openMessageTooLarge(stringLabel, options.protocol)) {
+      throw makeDOMException("The label and protocol exceed maxMessageSize", "OperationError");
+    }
     const nativeChannel = this._createNativeDataChannel(stringLabel, options);
     // A connected SCTP transport can open the native stream before this call returns.
     const channel = RTCDataChannel._fromNative(
@@ -592,15 +594,14 @@ export class RTCPeerConnection extends SimpleEventTarget {
 
   // The message that opens the channel holds the label and the protocol, and it cannot
   // be larger than other messages (RFC 8832, section 5.1).
-  _assertOpenMessageFits(label: string, { negotiated, protocol }: NormalizedDataChannelInit) {
-    const limit = this._nonstandardConfiguration?.maxMessageSize;
-    if (negotiated || limit === undefined) return;
-    if (OPEN_MESSAGE_HEADER_BYTES + byteLength(label) + byteLength(protocol) > limit) {
-      throw makeDOMException(
-        "The label and protocol exceed the configured maxMessageSize",
-        "OperationError",
-      );
-    }
+  _openMessageTooLarge(label: string, protocol: string) {
+    const local = this._nonstandardConfiguration?.maxMessageSize ?? Infinity;
+    const remote = this._isDataNegotiated() ? this._sctpTransport?.maxMessageSize : undefined;
+    const limit = Math.min(local, remote ?? Infinity);
+    return (
+      limit !== Infinity &&
+      OPEN_MESSAGE_HEADER_BYTES + byteLength(label) + byteLength(protocol) > limit
+    );
   }
 
   _createNativeDataChannel(label: string, options: NormalizedDataChannelInit) {
@@ -1257,11 +1258,12 @@ export class RTCPeerConnection extends SimpleEventTarget {
       } else if (suppliedCandidates.length > 0) {
         // An answer keeps its candidates, so that native rejects an invalid one
         // together with the description.
-        nativeRemoteDescription = limitIceCandidateLinesInDescription(
+        const limited = limitIceCandidateLinesInDescription(
           remoteDescription,
           MAX_REMOTE_ICE_CANDIDATES,
         );
-        candidatesForwarded = Math.min(suppliedCandidates.length, MAX_REMOTE_ICE_CANDIDATES);
+        nativeRemoteDescription = limited.description;
+        candidatesForwarded = limited.count;
       }
       const restarted = this._setNativeRemoteDescription(nativeRemoteDescription);
       const replaced = this._supportsNativeIceRestart()
@@ -1946,10 +1948,15 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._pendingNativeDataChannelEvents.clear();
     // Only another channel asks for data again.
     this._localDataChannelCount = 0;
+    // Transport state handlers can create channels on the next association.
+    const retiring = [...this._channels.values()];
     const sctp = this._sctpTransport;
     this._updateSctpTransport();
     sctp?._retire();
-    for (const channel of [...this._channels.values()]) rejectChannel(channel);
+    for (const channel of retiring) {
+      if (this._closed) break;
+      rejectChannel(channel);
+    }
   }
 
   _dispatchDataTransportEnd() {

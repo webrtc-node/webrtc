@@ -11,9 +11,9 @@ import {
 } from "./channel/delivery";
 import {
   announceOpenAfterDataChannelEvent,
+  canAnnounceOpen,
   closeChannel,
   dispatchOpenEvent,
-  exceedsStreamLimit,
   finishRemoteClose,
   handleClose,
   handlePeerConnectionFailure,
@@ -21,6 +21,7 @@ import {
   repairMissedOpenEvent,
 } from "./channel/lifecycle";
 import {
+  type DeferredSend,
   hasPendingSends,
   increaseBufferedAmount,
   nativeReadyForSend,
@@ -140,6 +141,7 @@ export class RTCDataChannel extends SimpleEventTarget {
   _bufferedAmountDrainTimer?: ReturnType<typeof setTimeout>;
   _pairedDeliveryWaiting = false;
   _sendTail: Promise<unknown>;
+  _deferredSends?: (DeferredSend | undefined)[];
   _cancelBlobRead?: () => void;
   _sendsAbandoned = false;
   _pendingSendCount: number;
@@ -163,6 +165,7 @@ export class RTCDataChannel extends SimpleEventTarget {
   _pairedDeliveryHold?: ReturnType<typeof setTimeout>;
   _nativeCloseEventQueued: boolean;
   _peerFailureClosePending: boolean;
+  _dataRejected = false;
   _openEventDeferredForIce: boolean;
   _openEventDeferredForDataChannel: boolean;
   _openEventDataChannelDeferralExpired: boolean;
@@ -375,7 +378,7 @@ export class RTCDataChannel extends SimpleEventTarget {
 
   _handleNativeEvent(event: ChannelEvent, fromQueue = false): void {
     // An early open must not overtake the association's creation-failure task.
-    if (event.type === "open" && this._createdLocally && exceedsStreamLimit(this)) return;
+    if (event.type === "open" && !canAnnounceOpen(this)) return;
     if (!fromQueue && (this._announcementPending || this._nativeEventDrainActive)) {
       if (event.type === "open") {
         this._readyState = "open";

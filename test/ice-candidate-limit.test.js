@@ -240,3 +240,27 @@ test("copies of a candidate before the answer take one place", async (t) => {
     forwarded,
   );
 });
+
+test("a duplicate-filled answer leaves room for inline and trickled candidates", async (t) => {
+  const caller = new RTCPeerConnection();
+  const callee = new RTCPeerConnection();
+  t.after(() => {
+    caller.close();
+    callee.close();
+  });
+  caller.createDataChannel("answer");
+  await caller.setLocalDescription();
+  await callee.setRemoteDescription(caller.localDescription);
+  await callee.setLocalDescription();
+  const { type, sdp } = callee.localDescription;
+  const lines = sdp.replace(/^a=(candidate:.*|end-of-candidates)\r\n/gm, "");
+  const duplicates = `a=${loopback(5000)}\r\n`.repeat(400);
+  const answer = `${lines}${duplicates}a=${loopback(5001)}\r\n`;
+  await caller.setRemoteDescription({ type, sdp: answer });
+  assert.equal(caller.remoteDescription.sdp, answer);
+  assert.equal(caller._remoteCandidatesForwardedToNative, 2);
+  const forwarded = recordNativeCandidates(caller);
+  await caller.addIceCandidate({ sdpMid: "0", candidate: loopback(5002) });
+  assert.deepEqual(forwarded, [loopback(5002)]);
+  assert.ok(caller.remoteDescription.sdp.includes(loopback(5002)));
+});

@@ -498,3 +498,21 @@ test("interfaces extend the global ones", (t) => {
   for (const key in webrtc.RTCDataChannel.prototype) members.push(key);
   for (const key of ["label", "send", "onbufferedamountlow"]) assert.ok(members.includes(key), key);
 });
+
+test("an abort during option conversion prevents registration", () => {
+  for (const key of ["once", "capture"]) {
+    const target = new EventTarget();
+    const controller = new AbortController();
+    let calls = 0;
+    target.addEventListener("test", () => calls++, {
+      signal: controller.signal,
+      get [key]() {
+        controller.abort();
+        return false;
+      },
+    });
+    target.dispatchEvent(new Event("test"));
+    assert.equal(calls, 0);
+    assert.equal(target._hasEventConsumer("test"), false);
+  }
+});

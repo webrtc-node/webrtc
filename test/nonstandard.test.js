@@ -733,3 +733,33 @@ test("garbage-collected UDP mux listener wrappers are safe", async () => {
   });
   assert.deepEqual(await exit, { code: 0, signal: null }, childOutput);
 });
+
+test("an asymmetric OPEN limit fails a pending channel and rejects a later oversized one", async (t) => {
+  const peers = connectedPeers(t);
+  const [a, b] = peers;
+  nonstandard.configurePeerConnection(b, { maxMessageSize: 17 });
+  const ch = a.createDataChannel("abcdef");
+  const events = [];
+  ch.onopen = () => events.push("open");
+  ch.onerror = ({ error }) => events.push(error.errorDetail);
+  const closed = new Promise((resolve) => {
+    ch.onclose = () => {
+      events.push("closed");
+      resolve();
+    };
+  });
+  const control = peers.map((p) =>
+    p.createDataChannel("no header needed", { negotiated: true, id: 4 }),
+  );
+  await exchange(...peers);
+  await opened(control);
+  await closed;
+  assert.deepEqual(events, ["data-channel-failure", "closed"]);
+  assert.throws(() => a.createDataChannel("abcdef"), { name: "OperationError" });
+  assert.throws(() => a.createDataChannel("äö", { protocol: "ab" }), { name: "OperationError" });
+  const received = new Promise((resolve) => {
+    b.ondatachannel = ({ channel }) => resolve(channel);
+  });
+  const ok = a.createDataChannel("äö", { protocol: "a" });
+  await opened([ok, await received]);
+});

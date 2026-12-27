@@ -182,3 +182,125 @@ test("port zero in a bundle-only offer is not a rejection", async (t) => {
   await caller.setRemoteDescription(callee.localDescription);
   await opened(channels);
 });
+
+function replacementPeer(t, local) {
+  const next = new RTCPeerConnection();
+  t.after(() => next.close());
+  local.addEventListener("icecandidate", ({ candidate }) => {
+    if (candidate) next.addIceCandidate(candidate).catch(() => {});
+  });
+  next.onicecandidate = ({ candidate }) => {
+    if (candidate) local.addIceCandidate(candidate).catch(() => {});
+  };
+  return next;
+}
+
+async function rejectRenegotiation(local, remote) {
+  await local.setLocalDescription();
+  await remote.setRemoteDescription(local.localDescription);
+  await remote.setLocalDescription();
+  await local.setRemoteDescription(rejecting(remote.localDescription));
+}
+
+test("rejection preserves unannounced messages and drops empty channels", async (t) => {
+  const [remote, local] = connectedPeers(t);
+  const first = remote.createDataChannel("early");
+  const empty = remote.createDataChannel("empty");
+  await exchange(remote, local);
+  await opened([first, empty]);
+  first.send("hello");
+  const pending = () => [...local._pendingDataChannelEvents.keys()];
+  const deadline = Date.now() + 5000;
+  while (!pending().some((c) => c._queuedNativeEvents.some((e) => e.type === "message"))) {
+    assert.ok(Date.now() < deadline, "message did not reach the receiver");
+    await new Promise(setImmediate);
+  }
+  await rejectRenegotiation(local, remote);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const events = [];
+  local.ondatachannel = ({ channel }) => {
+    events.push([channel.label, channel.readyState]);
+    channel.onmessage = (e) => events.push(e.data);
+    channel.onclosing = () => events.push("closing");
+    channel.onerror = (e) => events.push(e.error.errorDetail);
+    channel.onclose = () => events.push("close");
+  };
+  const end = Date.now() + 2000;
+  while (!events.includes("close") && Date.now() < end)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(events, [
+    ["early", "open"],
+    "hello",
+    "closing",
+    "data-channel-failure",
+    "close",
+  ]);
+  assert.equal(local._channels.size, 0);
+  assert.equal(local._receiveWindow.queuedCost, 0);
+});
+
+test("rejection leaves a replacement channel created by statechange intact", async (t) => {
+  const peers = connectedPeers(t);
+  const [local, remote] = peers;
+  const channels = negotiated(peers);
+  await exchange(...peers);
+  await opened(channels);
+  let retry;
+  local.sctp.onstatechange = () => {
+    retry = local.createDataChannel("retry", { negotiated: true, id: 4 });
+  };
+  await rejectRenegotiation(local, remote);
+  assert.equal(retry.readyState, "connecting");
+  const next = replacementPeer(t, local);
+  const pair = [retry, next.createDataChannel("retry", { negotiated: true, id: 4 })];
+  await exchange(local, next);
+  await opened(pair);
+  await exchangeMessages(pair);
+});
+
+for (const event of ["closing", "error", "close"]) {
+  test(`rejection tolerates peer close from a channel's ${event} handler`, async (t) => {
+    const peers = connectedPeers(t);
+    const [local, remote] = peers;
+    const channels = negotiated(peers);
+    const more = negotiated(peers, 8);
+    await exchange(...peers);
+    await opened([...channels, ...more]);
+    const events = record(more[0], channelEvents);
+    channels[0].addEventListener(event, () => local.close());
+    // Closing a peer can leave the signaling operation pending.
+    await new Promise((resolve, reject) => {
+      more[0].onclose = resolve;
+      rejectRenegotiation(local, remote).catch(reject);
+    });
+    await new Promise(setImmediate);
+    assert.deepEqual(events, ["close"]);
+    assert.equal(more[0].readyState, "closed");
+  });
+}
+
+test("rejection detaches old ICE getters from the next connection", async (t) => {
+  const [local, remote] = connectedPeers(t);
+  local.createDataChannel("first");
+  await local.setLocalDescription();
+  const ice = local.sctp.transport.iceTransport;
+  await remote.setRemoteDescription(local.localDescription);
+  await remote.setLocalDescription();
+  await local.setRemoteDescription(rejecting(remote.localDescription));
+  const snapshot = () => [
+    ice.state,
+    ice.role,
+    ice.gatheringState,
+    ice.getLocalParameters(),
+    ice.getRemoteParameters(),
+    ice.getLocalCandidates(),
+    ice.getRemoteCandidates(),
+  ];
+  const retired = snapshot();
+  const next = replacementPeer(t, local);
+  const pair = negotiated([local, next], 4);
+  await exchange(local, next);
+  await opened(pair);
+  assert.notEqual(ice, local.sctp.transport.iceTransport);
+  assert.deepEqual(snapshot(), retired);
+});

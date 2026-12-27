@@ -70,7 +70,9 @@ export function queueNativeCloseEvent(channel: RTCDataChannel, peerFailure = fal
   channel._nativeCloseEventQueued = true;
   deferRemoteCloseUntilMessagesFlushed(channel, () => {
     channel._nativeCloseEventQueued = false;
-    if (channel._peerFailureClosePending) {
+    if (channel._dataRejected) {
+      finishRejection(channel);
+    } else if (channel._peerFailureClosePending) {
       channel._peerFailureClosePending = false;
       channel._handlePeerConnectionFailure();
     } else {
@@ -112,6 +114,8 @@ function handleNativeCloseEvent(channel: RTCDataChannel) {
     channel._readyState = "closing";
     channel.dispatchEvent(makeEvent("closing"));
     setImmediate(() => channel._finishRemoteClose());
+  } else if (channel._readyState === "connecting" && exceedsOpenLimit(channel)) {
+    handleClose(channel, openSizeError());
   } else if (
     channel._readyState === "connecting" &&
     channel._createdLocally &&
@@ -174,26 +178,61 @@ export function exceedsStreamLimit(
   return id !== null && limit !== null && id >= limit;
 }
 
-export function failChannelCreation(channel: RTCDataChannel) {
+function exceedsOpenLimit(channel: RTCDataChannel) {
+  return (
+    channel._createdLocally &&
+    !channel.negotiated &&
+    channel._pc._openMessageTooLarge(channel.label, channel.protocol)
+  );
+}
+
+function openSizeError() {
+  return new RTCError(
+    { errorDetail: "data-channel-failure" },
+    "The channel OPEN exceeds maxMessageSize",
+  );
+}
+
+// The peer's limit can become known only after the channel was created.
+export function canAnnounceOpen(channel: RTCDataChannel) {
+  if (!channel._createdLocally) return true;
+  if (exceedsStreamLimit(channel)) return false;
+  if (!exceedsOpenLimit(channel)) return true;
+  failChannelCreation(channel, openSizeError());
+  return false;
+}
+
+export function failChannelCreation(channel: RTCDataChannel, error?: RTCError) {
   // Announce the failure in its own task after the transport state change.
   setImmediate(() => {
     if (channel._readyState !== "connecting") return;
     channel._native.close();
-    handleClose(channel, noStreamError());
+    handleClose(channel, error ?? noStreamError());
   });
 }
 
 // The answer did not accept the data section, so nothing carries the channel.
 export function rejectChannel(channel: RTCDataChannel) {
-  if (
-    channel._announcementPending ||
-    channel._nativeEventDrainActive ||
-    channel._queuedMessageEvents.length > 0
-  ) {
-    // Received messages are still delivered.
-    channel._queueNativeCloseEvent(true);
+  if (channel._readyState === "closed" || channel._dataRejected) return;
+  channel._dataRejected = true;
+  if (channel._announcementPending) {
+    // Use the bounded late-listener queue. A timer must not overtake held messages.
+    if (!channel._queuedNativeEvents.some((event) => event.type === "close")) {
+      channel._holdNativeEvents([
+        { target: "datachannel", type: "close", channelId: channel._native.bindingId },
+      ]);
+    }
     return;
   }
+  if (channel._nativeEventDrainActive || channel._queuedMessageEvents.length) {
+    channel._queueNativeCloseEvent();
+    return;
+  }
+  finishRejection(channel);
+}
+
+function finishRejection(channel: RTCDataChannel) {
+  if (channel._readyState === "closed") return;
   if (channel._readyState === "closing") {
     channel._handleClose();
     return;
@@ -295,7 +334,7 @@ function pendingDataChannelAnnouncementPeer(channel: RTCDataChannel) {
 export function repairMissedOpenEvent(channel: RTCDataChannel) {
   if (channel._readyState !== "connecting" || channel._native.isClosed || !channel._native.isOpen)
     return false;
-  if (channel._createdLocally && exceedsStreamLimit(channel)) return false;
+  if (!canAnnounceOpen(channel)) return false;
   // Native can be ahead of the ICE states that still have to reach JavaScript.
   if (channel._pc._hasPendingDeferredIceEvents() || channel._pc._isIceConnecting()) return false;
   channel._readyState = "open";

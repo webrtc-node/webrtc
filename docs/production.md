@@ -35,8 +35,10 @@ environment to lower that level.
 `send()` accepts up to 64 MiB of waiting messages for each channel, then throws
 `OperationError`. Watch `bufferedAmount` and wait for `bufferedamountlow` well
 before that. The limit includes what SCTP still has to send, so it also holds when
-the network stalls. Very small messages use about three times the memory that is counted
-for them.
+the network stalls. The queue charges 64 bytes per message in addition to its
+payload. Actual memory use depends on the payload type and the number of messages.
+A Blob read also delays later sends on that channel. Bound bursts by message count
+as well as bytes because empty messages do not increase `bufferedAmount`.
 
 If your message handlers are slower than the sender, the package stops reading
 from that peer once 16 MiB of messages wait, in either the native or the

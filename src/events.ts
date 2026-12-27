@@ -162,17 +162,18 @@ export class SimpleEventTarget {
     }
     const key = String(type);
     const signal = listenerSignal(options);
+    const once =
+      typeof options === "object" &&
+      options !== null &&
+      Boolean((options as { once?: unknown }).once);
+    const capture = listenerCapture(options);
+    // An options getter can abort the signal during conversion.
     if (signal?.aborted) return;
     let listeners = map.get(key);
     if (!listeners) {
       listeners = [];
       map.set(key, listeners);
     }
-    const once =
-      typeof options === "object" &&
-      options !== null &&
-      Boolean((options as { once?: unknown }).once);
-    const capture = listenerCapture(options);
     let added = false;
     if (
       !listeners.some((listener) => listener.callback === callback && listener.capture === capture)

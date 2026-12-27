@@ -64,7 +64,10 @@ reach any listener but the oldest.
 
 `maxMessageSize` must be a positive integer. It also limits the message that opens a
 channel, which has 12 bytes and the UTF-8 label and protocol. `createDataChannel()`
-throws `OperationError` when they do not fit.
+throws `OperationError` if this exceeds a known local or negotiated limit. If a
+smaller limit becomes known during negotiation, the channel emits an error with
+`data-channel-failure` and closes. Channels with `negotiated: true` skip this
+opening message. The limit still applies to their data.
 
 `disableFingerprintVerification` defaults to `false`. Set it to `true` only for
 a protocol that authenticates the remote certificate fingerprint through a

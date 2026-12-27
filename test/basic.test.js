@@ -2327,3 +2327,27 @@ test("the process exits promptly after the last peer connection closes", () => {
   // Teardown runs off the JavaScript thread; no timer should hold the process.
   assert.ok(Number(result.stdout.trim()) < 500, `exited ${result.stdout.trim()} ms after close`);
 });
+
+test("deferred bursts yield, preserve order and release unsent work on close", async (t) => {
+  const pc = new RTCPeerConnection();
+  t.after(() => pc.close());
+  const native = fakeNativeDataChannel();
+  const sent = [];
+  native.sendBinary = (view) => sent.push(view.byteLength);
+  native.sendString = (text) => sent.push(text);
+  const ch = RTCDataChannel._fromNative(pc, native);
+  ch.send(new Blob(["x"]));
+  for (let i = 0; i < 4096; i++) ch.send(new Uint8Array(0));
+  ch.send("last");
+  const observed = await new Promise((resolve) => setImmediate(() => resolve(sent.length)));
+  await ch._sendTail;
+  assert.ok(observed < 4098);
+  assert.deepEqual(sent, [1, ...Array(4096).fill(0), "last"]);
+  ch.send(new Blob(["another"]));
+  for (let i = 0; i < 4096; i++) ch.send("");
+  pc.close();
+  await ch._sendTail;
+  assert.equal(ch._deferredSendCost, 0);
+  assert.equal(ch._hasPendingSends(), false);
+  assert.equal(sent.length, 4098);
+});

@@ -30,7 +30,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - When the remote peer rejects the data section, the channels close and `sctp` becomes
-  `null`, as in Chrome. They stayed open but could not send before.
+  `null`, as in Chrome. A received message can still reach a late listener.
+  A replacement channel created during teardown belongs to the next connection.
+- Repeated ICE candidates in an answer no longer crowd out new candidates.
+- A channel reports an error if the negotiated message limit cannot fit its OPEN.
+- Sends waiting for a Blob share one queue and yield between batches.
 - `addIceCandidate()` and `setRemoteDescription()` reject candidates whose component,
   priority, port, related port or TCP type is not valid. A malformed candidate added
   before the answer no longer makes `setLocalDescription()` fail after the answer was

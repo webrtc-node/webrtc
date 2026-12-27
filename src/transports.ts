@@ -67,6 +67,7 @@ export class RTCIceTransport extends SimpleEventTarget {
   }
 
   get role(): RTCIceRole {
+    if (this._retired) return "unknown";
     return this._pc._iceRole;
   }
 
@@ -80,6 +81,7 @@ export class RTCIceTransport extends SimpleEventTarget {
   }
 
   get gatheringState(): RTCIceGatheringState {
+    if (this._retired) return "new";
     const state = this._pc.iceGatheringState;
     if (
       state === "new" &&
@@ -93,10 +95,12 @@ export class RTCIceTransport extends SimpleEventTarget {
   }
 
   getLocalCandidates(): RTCIceCandidate[] {
+    if (this._retired) return [];
     return this._pc._localIceCandidates.map((candidate) => new RTCIceCandidate(candidate.toJSON()));
   }
 
   getRemoteCandidates(): RTCIceCandidate[] {
+    if (this._retired) return [];
     return this._pc._remoteIceCandidates
       .map((candidate) => new RTCIceCandidate(candidate.toJSON()))
       .filter((c) => c.type !== "prflx");
@@ -176,10 +180,12 @@ export class RTCIceTransport extends SimpleEventTarget {
   }
 
   getLocalParameters(): ReturnType<typeof firstIceParameters> {
+    if (this._retired) return null;
     return firstIceParameters(this._pc._localDescription);
   }
 
   getRemoteParameters(): ReturnType<typeof firstIceParameters> {
+    if (this._retired) return null;
     return firstIceParameters(this._pc._remoteDescription);
   }
 
