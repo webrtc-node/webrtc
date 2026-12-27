@@ -12,14 +12,12 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - A candidate that the computer cannot reach no longer fails the whole connection
   on macOS.
-- Lost messages are sent again on time on systems where a short sleep takes longer
-  than requested, such as macOS. The SCTP timers ran late there.
 - Parsing a remote description with many `rid` attributes takes much less time.
 
 ### Changed
 
-- Update the pinned libdatachannel revision to `5c2f944`, libjuice to `7116d7d` and
-  usrsctp to `4b3b928`.
+- Update the pinned libdatachannel revision to `203f5c8`, libjuice to `7116d7d` and
+  usrsctp to `a5f15e4`.
 
 ## [1.0.1] - 2026-12-26
 
