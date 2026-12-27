@@ -71,6 +71,10 @@ export function toUnsignedLong(value: unknown): number {
   return (value as number) >>> 0;
 }
 
+export function toUnsignedShort(value: unknown): number {
+  return toUnsignedLong(value) & 0xffff;
+}
+
 export function validateByteLength(value: unknown, name: string): void {
   if (byteLength(value) > 65535) {
     throw new TypeError(`${name} exceeds 65535 bytes`);

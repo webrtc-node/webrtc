@@ -62,6 +62,13 @@ With several listeners, the oldest open one is used. Set `iceUdpMuxPort` to the
 `port()` of another listener to use that one. A server needs this for peers that
 reach any listener but the oldest.
 
+`maxMessageSize` must be a positive integer. It also limits the message that opens a
+channel, which has 12 bytes and the UTF-8 label and protocol. `createDataChannel()`
+throws `OperationError` if this exceeds a known local or negotiated limit. If a
+smaller limit becomes known during negotiation, the channel emits an error with
+`data-channel-failure` and closes. Channels with `negotiated: true` skip this
+opening message. The limit still applies to their data.
+
 `disableFingerprintVerification` defaults to `false`. Set it to `true` only for
 a protocol that authenticates the remote certificate fingerprint through a
 separate, verified identity mechanism. Disabling DTLS fingerprint verification
@@ -80,6 +87,10 @@ nonstandard.setLocalIceCredentials(pc, {
 const offer = await pc.createOffer();
 await pc.setLocalDescription(offer);
 ```
+
+The credentials take effect in `setLocalDescription()`. Until then, another call can
+replace them. A description that was created before that call can no longer be set, so
+create a new one.
 
 The credentials are passed through libdatachannel's `LocalDescriptionInit`.
 libjuice requires at least 4 characters for `iceUfrag`, at least 22 characters

@@ -5,17 +5,13 @@ const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 const test = require("node:test");
 
-function runExample(setup = "") {
-  const result = spawnSync(
-    process.execPath,
-    ["-e", `${setup}\nrequire("./examples/datachannel");`],
-    {
-      cwd: path.resolve(__dirname, ".."),
-      encoding: "utf8",
-      timeout: 20000,
-      windowsHide: true,
-    },
-  );
+function runExample(setup = "", name = "datachannel") {
+  const result = spawnSync(process.execPath, ["-e", `${setup}\nrequire("./examples/${name}");`], {
+    cwd: path.resolve(__dirname, ".."),
+    encoding: "utf8",
+    timeout: 20000,
+    windowsHide: true,
+  });
   assert.ifError(result.error);
   return result;
 }
@@ -51,3 +47,21 @@ test("the install example rejects an incorrect echo", () => {
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /Unexpected data-channel echo/);
 });
+
+// Without a route, the examples used to end with success.
+for (const name of ["backpressure", "two-processes"]) {
+  test(`the ${name} example fails when nothing is delivered`, () => {
+    const result = runExample(
+      `
+      const { RTCPeerConnection } = require(".");
+      RTCPeerConnection.prototype.addIceCandidate = async () => {};
+      RTCPeerConnection.prototype.setRemoteDescription = async () => {};
+      const schedule = setTimeout;
+      global.setTimeout = (callback, ms, ...args) => schedule(callback, Math.min(ms, 500), ...args);
+    `,
+      name,
+    );
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /Timed out/);
+  });
+}

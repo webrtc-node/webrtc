@@ -47,6 +47,15 @@ test("CI combines targeted jobs without expanding documentation-only changes", (
     "wpt-smoke": true,
   });
   assert.deepEqual(selectJobs(["scripts/run-tests.js"]), { ...full, "chrome-e2e": false });
+  assert.deepEqual(selectJobs(["scripts/check-openssl-version.js"]), {
+    ...docs,
+    "package-artifact": true,
+  });
+  const examples = fs.readdirSync(path.resolve(__dirname, "../../examples"));
+  for (const file of examples.filter((name) => name.endsWith(".js"))) {
+    assert.deepEqual(selectJobs([`examples/${file}`]), { ...full, "chrome-e2e": false }, file);
+  }
+  assert.deepEqual(selectJobs(["examples/README.md"]), docs);
   assert.deepEqual(selectJobs(["test/basic.test.js"]), { ...full, "chrome-e2e": false });
   assert.deepEqual(selectJobs(["test/e2e/run-chrome.js"]), full);
 });

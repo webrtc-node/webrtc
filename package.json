@@ -1,6 +1,6 @@
 {
   "name": "@webrtc-node/webrtc",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "WebRTC data channels for Node.js: browser-compatible RTCPeerConnection and RTCDataChannel, with prebuilt binaries for Linux, macOS and Windows.",
   "author": "webrtc-node contributors",
   "homepage": "https://webrtc-node.github.io/webrtc/",
@@ -79,7 +79,7 @@
     "api:check": "node scripts/check-api-surface.js",
     "test": "node scripts/run-tests.js all",
     "test:native": "node scripts/run-tests.js native",
-    "test:tooling": "node scripts/run-tests.js tooling",
+    "test:tooling": "npm run build:ts && node scripts/run-tests.js tooling",
     "types:check": "tsc -p tsconfig.types.json && tsc -p tsconfig.declarations.json",
     "wpt:ensure": "node scripts/ensure-wpt.js",
     "wpt:smoke": "node scripts/run-wpt-smoke.js",

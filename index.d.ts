@@ -185,8 +185,8 @@ export interface RTCCertificateKeygenAlgorithm {
 
 export class RTCSessionDescription {
   constructor(init: RTCSessionDescriptionInit);
-  readonly type: RTCSdpType;
-  readonly sdp: string;
+  type: RTCSdpType;
+  sdp: string;
   toJSON(): RTCSessionDescriptionInit;
 }
 

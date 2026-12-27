@@ -26,6 +26,8 @@ function selectJobs(paths) {
     paths.some(
       (file) =>
         file.startsWith("test/") ||
+        // The native tests run the examples.
+        /^examples\/.+\.js$/.test(file) ||
         [
           "index.d.ts",
           "scripts/check-api-surface.js",
@@ -42,6 +44,7 @@ function selectJobs(paths) {
         (file) =>
           file.startsWith("build-containers/") ||
           [
+            "scripts/check-openssl-version.js",
             "scripts/check-prebuilds.js",
             "scripts/platform-packages.js",
             "scripts/package-prebuild.js",

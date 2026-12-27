@@ -38,6 +38,9 @@ struct EnvironmentState {
 	webrtc_node::CertificatePool certificatePool{[]() {
 		return webrtc_node::GenerateCertificateMaterial("ECDSA", 0, DEFAULT_CERTIFICATE_EXPIRES_MS);
 	}};
+	// Shared with jobs that can outlive this state.
+	std::shared_ptr<webrtc_node::CertificateJobs> certificateJobs =
+	    std::make_shared<webrtc_node::CertificateJobs>();
 	Napi::Env::CleanupHook<decltype(&CleanupEnvironment), EnvironmentState> cleanupHook;
 };
 
@@ -53,6 +56,7 @@ void CleanupNative(EnvironmentState *state) {
 
 void CleanupEnvironment(EnvironmentState *state) {
 	state->certificatePool.Stop();
+	state->certificateJobs->Stop();
 	state->sendQueue->Stop();
 	CleanupNative(state);
 	state->dataChannelConstructor.Reset();

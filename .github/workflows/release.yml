@@ -72,7 +72,7 @@ jobs:
             readelf -d build/Release/webrtc_node.node > /tmp/addon-dependencies
             cat /tmp/addon-dependencies
             readelf --version-info build/Release/webrtc_node.node
-            ! grep -E "Shared library:.*(libssl|libcrypto)" /tmp/addon-dependencies
+            node scripts/check-addon-linkage.js /tmp/addon-dependencies
             test "$(grep -Ec "OPENSSL_(CRYPTO|SSL)_LIBRARY:FILEPATH=.*\.a$" build/CMakeCache.txt)" = 2
             if [ "${{ matrix.libc }}" = glibc ]; then
               test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.31"
@@ -149,8 +149,9 @@ jobs:
 
       - name: Inspect macOS addon linkage
         run: |
-          otool -L build/Release/webrtc_node.node | tee /tmp/addon-dependencies
-          ! grep -Ei '/(libssl|libcrypto)[^/]*\.dylib' /tmp/addon-dependencies
+          otool -L build/Release/webrtc_node.node > /tmp/addon-dependencies
+          cat /tmp/addon-dependencies
+          node scripts/check-addon-linkage.js /tmp/addon-dependencies
 
       - name: Verify OpenSSL version
         run: node scripts/check-openssl-version.js build/Release/webrtc_node.node --expected 3.5.10

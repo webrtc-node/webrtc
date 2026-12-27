@@ -11,6 +11,8 @@ export const DATA_CHANNEL_ANNOUNCEMENT_WAIT_TIMEOUT_MS = 5000;
 export const MAX_LOCAL_DESCRIPTION_PAIRING_KEYS = 4;
 export const INITIAL_SCTP_MAX_MESSAGE_SIZE = 65536;
 export const DEFAULT_SCTP_MAX_MESSAGE_SIZE = 262144;
+// The type, reliability and lengths in front of the label (RFC 8832, section 5.1).
+export const OPEN_MESSAGE_HEADER_BYTES = 12;
 export const LIBDATACHANNEL_SCTP_MAX_CHANNELS = 1024;
 // Only an unreliable or unread message normally outlives this.
 export const PAIRED_DELIVERY_HOLD_TIMEOUT_MS = 1000;

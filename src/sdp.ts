@@ -8,7 +8,7 @@ import type {
   RTCIceTcpCandidateType,
   RTCSdpType,
 } from "./types";
-import { normalizeEnum, toDictionary, toDOMString } from "./webidl";
+import { normalizeEnum, toDictionary, toDOMString, toUnsignedShort } from "./webidl";
 
 // Any object with SDP, such as RTCSessionDescription or a plain description.
 export interface SdpDescriptionLike {
@@ -113,8 +113,22 @@ export function assertValidSdpSyntax(description: SdpDescriptionLike): void {
   );
 }
 
+// Whether the description offers or accepts data channels. A rejected section only
+// keeps its place.
 export function hasDataMediaSection(description: MaybeDescription): boolean {
-  return /\r?\nm=application\b/i.test(description?.sdp || "");
+  const line = /\r?\nm=application\b( 0 )?/i.exec(description?.sdp || "");
+  if (!line?.[1]) return line !== null;
+  const { mediaSections } = parseSdpMediaSections(description?.sdp);
+  return mediaSections.some((section) => isDataSection(section) && !isRejectedSection(section));
+}
+
+export function rejectsDataMediaSection(description: MaybeDescription): boolean {
+  return !hasDataMediaSection(description) && /\r?\nm=application\b/i.test(description?.sdp || "");
+}
+
+// Port zero also marks a section of an offer that only works inside its bundle.
+export function isRejectedSection(section: SdpMediaSection): boolean {
+  return /^m=\S+ 0 /.test(section.startLine) && !section.lines.includes("a=bundle-only");
 }
 
 export function isDataSection(section: SdpMediaSection): boolean {
@@ -365,12 +379,52 @@ export class RTCSessionDescription {
   }
 }
 
+const publicDescriptions = new WeakMap<RTCSessionDescription, RTCSessionDescription>();
+
+// The value can be an accessor of the application, which must not run here.
+function hasOwnValue(target: object, name: string, value: unknown): boolean {
+  const property = Object.getOwnPropertyDescriptor(target, name);
+  return property !== undefined && "value" in property && property.value === value;
+}
+
+// Applications get a copy, because its fields are writable as in browsers. The
+// same copy is returned until the description or the copy changes.
+export function publicDescription(
+  description: RTCSessionDescription | null,
+): RTCSessionDescription | null {
+  if (!description) return null;
+  let copy = publicDescriptions.get(description);
+  if (
+    !copy ||
+    !hasOwnValue(copy, "sdp", description.sdp) ||
+    !hasOwnValue(copy, "type", description.type)
+  ) {
+    copy = new RTCSessionDescription(description);
+    if ((description as SdpDescriptionLike)._webrtcNodeJsOnlyIceRestart) markJsOnlyIceRestart(copy);
+    publicDescriptions.set(description, copy);
+  }
+  return copy;
+}
+
 // Applications can read these fields but not assign them.
 export function setCandidateFields(
   candidate: RTCIceCandidate,
   fields: Partial<Omit<RTCIceCandidate, "toJSON">>,
 ) {
   for (const [name, value] of Object.entries(fields)) defineReadonly(candidate, name, value);
+}
+
+const toNullableString = (value: unknown) => (value == null ? null : toDOMString(value));
+
+// Converts RTCIceCandidateInit: WebIDL gets each member once, in this order.
+function convertCandidateInit(input: Dictionary, nullCandidate = "null") {
+  const { candidate = "", sdpMLineIndex } = input;
+  return {
+    candidate: candidate === null ? nullCandidate : toDOMString(candidate),
+    sdpMLineIndex: sdpMLineIndex == null ? null : toUnsignedShort(sdpMLineIndex),
+    sdpMid: toNullableString(input.sdpMid),
+    usernameFragment: toNullableString(input.usernameFragment),
+  };
 }
 
 export class RTCIceCandidate implements CandidateInitLike, ParsedCandidate {
@@ -396,20 +450,21 @@ export class RTCIceCandidate implements CandidateInitLike, ParsedCandidate {
     if (init == null || typeof init !== "object")
       throw new TypeError("RTCIceCandidateInit required");
     const input = init as Dictionary;
-    const sdpMid = input.sdpMid == null ? null : String(input.sdpMid);
-    const sdpMLineIndex = input.sdpMLineIndex == null ? null : Number(input.sdpMLineIndex);
+    const { candidate, sdpMLineIndex, sdpMid, usernameFragment } = convertCandidateInit(input);
+    // Only the constructor takes these members, after the inherited ones.
+    const relayProtocol = toNullableString(input.relayProtocol);
+    const url = toNullableString(input.url);
     if (sdpMid === null && sdpMLineIndex === null) {
       throw new TypeError("Either sdpMid or sdpMLineIndex must be provided");
     }
 
-    const candidate = input.candidate === undefined ? "" : String(input.candidate);
     setCandidateFields(this, {
       candidate,
       sdpMid,
       sdpMLineIndex,
-      usernameFragment: input.usernameFragment == null ? null : String(input.usernameFragment),
-      relayProtocol: input.relayProtocol == null ? null : String(input.relayProtocol),
-      url: input.url == null ? null : String(input.url),
+      usernameFragment,
+      relayProtocol,
+      url,
       ...parseCandidate(candidate),
     });
   }
@@ -540,10 +595,11 @@ export function normalizeAddIceCandidateInput(init: unknown): NormalizedCandidat
     };
   }
   if (typeof init !== "object") throw new TypeError("RTCIceCandidateInit required");
-  const input = init as Dictionary;
-  const candidate = input.candidate == null ? "" : String(input.candidate);
-  const sdpMid = input.sdpMid == null ? null : String(input.sdpMid);
-  const sdpMLineIndex = input.sdpMLineIndex == null ? null : Number(input.sdpMLineIndex);
+  // Unlike in WebIDL, a null candidate is accepted as the end of candidates.
+  const { candidate, sdpMid, sdpMLineIndex, usernameFragment } = convertCandidateInit(
+    init as Dictionary,
+    "",
+  );
   if (candidate !== "" && sdpMid === null && sdpMLineIndex === null) {
     throw new TypeError("Either sdpMid or sdpMLineIndex must be provided");
   }
@@ -551,7 +607,7 @@ export function normalizeAddIceCandidateInput(init: unknown): NormalizedCandidat
     candidate,
     sdpMid,
     sdpMLineIndex,
-    usernameFragment: input.usernameFragment == null ? null : String(input.usernameFragment),
+    usernameFragment,
     toJSON() {
       return {
         candidate: this.candidate,
@@ -627,8 +683,60 @@ export function validateCandidateSyntax(candidate: unknown): boolean {
   )
     return false;
   const parts = candidate.slice("candidate:".length).trim().split(/\s+/);
-  const typIndex = parts.indexOf("typ");
-  return parts.length >= 8 && typIndex >= 6 && Boolean(parts[typIndex + 1]);
+  // Other transports and types are allowed here, and ignored like in browsers.
+  return (
+    parts.length >= 8 &&
+    parts[6] === "typ" &&
+    isDecimal(parts[1], 0xffff) &&
+    isDecimal(parts[3], 0xffffffff) &&
+    isDecimal(parts[5], 0xffff) &&
+    validCandidateExtensions(parts.slice(8))
+  );
+}
+
+const NUMERIC_CANDIDATE_EXTENSIONS: Record<string, number> = {
+  generation: 0xffffffff,
+  "network-id": 0xffff,
+  "network-cost": 0xffff,
+};
+
+// Chrome checks the same fields. It accepts a name without a value at the end, and a
+// related port only follows the type or the related address.
+function validCandidateExtensions(parts: string[]): boolean {
+  let index = parts[0] === "raddr" ? 2 : 0;
+  if (parts[index] === "rport") {
+    if (index + 1 < parts.length && !isDecimal(parts[index + 1], 0xffff)) return false;
+    index += 2;
+  }
+  for (; index + 1 < parts.length; index += 2) {
+    const [name, value] = [parts[index], parts[index + 1]];
+    if (Object.hasOwn(NUMERIC_CANDIDATE_EXTENSIONS, name)) {
+      if (!isDecimal(value, NUMERIC_CANDIDATE_EXTENSIONS[name])) return false;
+    } else if (name === "tcptype" && !/^(active|passive|so)$/i.test(value)) return false;
+  }
+  return true;
+}
+
+function isDecimal(value: string, max: number): boolean {
+  return /^\d{1,10}$/.test(value) && Number(value) <= max;
+}
+
+// Candidates in the sections that native does not use stay unchecked.
+export function assertValidDescriptionCandidates(description: SdpDescriptionLike): void {
+  const parsed = parseSdpMediaSections(description.sdp);
+  for (const section of parsed.mediaSections) {
+    if (!sharesDataTransport(parsed, section)) continue;
+    for (const line of section.lines) {
+      if (!line.startsWith("a=candidate:") || validateCandidateSyntax(line.slice("a=".length))) {
+        continue;
+      }
+      const sdpLineNumber = splitSdpLines(description.sdp).indexOf(line) + 1;
+      throw new RTCError(
+        { errorDetail: "sdp-syntax-error", sdpLineNumber },
+        "Invalid ICE candidate in SDP",
+      );
+    }
+  }
 }
 
 export function selectCandidateSections(
@@ -683,21 +791,41 @@ function selectSections(parsed: ParsedSdp, candidate: CandidateInitLike): SdpMed
   return targets;
 }
 
+// A candidate can end with spaces and one line break.
+function trimCandidate(candidate: string): string {
+  let end = candidate.length;
+  if (candidate.charCodeAt(end - 1) === 10) {
+    end--;
+    if (candidate.charCodeAt(end - 1) === 13) end--;
+  } else if (candidate.charCodeAt(end - 1) === 13) {
+    end--;
+  }
+  while (end > 0 && candidate.charCodeAt(end - 1) === 32) end--;
+  return candidate.slice(0, end);
+}
+
+// Applications can name the section by its mid, its index or both, and leave out the
+// username fragment. Fills in all of them, so that the same candidate looks the same.
+export function resolveRemoteCandidate(
+  parsed: ParsedSdp,
+  candidate: CandidateInitLike,
+): RTCIceCandidate {
+  const [section] = selectSections(parsed, candidate);
+  return new RTCIceCandidate({
+    candidate: trimCandidate(candidate.candidate),
+    sdpMid: section?.mid ?? candidate.sdpMid,
+    sdpMLineIndex: section ? parsed.mediaSections.indexOf(section) : candidate.sdpMLineIndex,
+    usernameFragment: candidate.usernameFragment ?? section?.iceUfrag ?? null,
+  });
+}
+
 export function appendRemoteCandidateToDescription<D extends MaybeDescription>(
   description: D,
   candidate: CandidateInitLike,
 ): D | RTCSessionDescription {
   if (!description?.sdp || isNoMediaSdp(description)) return description;
   const rawCandidate = candidate.candidate;
-  let end = rawCandidate.length;
-  if (rawCandidate.charCodeAt(end - 1) === 10) {
-    end--;
-    if (rawCandidate.charCodeAt(end - 1) === 13) end--;
-  } else if (rawCandidate.charCodeAt(end - 1) === 13) {
-    end--;
-  }
-  while (end > 0 && rawCandidate.charCodeAt(end - 1) === 32) end--;
-  const candidateLine = rawCandidate.slice(0, end);
+  const candidateLine = trimCandidate(rawCandidate);
   if ((rawCandidate !== "" && candidateLine === "") || !validateCandidateSyntax(candidateLine)) {
     throw makeDOMException("Invalid ICE candidate syntax", "OperationError");
   }
@@ -709,7 +837,7 @@ export function appendRemoteCandidateToDescription<D extends MaybeDescription>(
   let changed = false;
   for (const section of targets) {
     if (section.lines.includes(line)) continue;
-    if (candidateLine !== "" && candidateLineCount(section) >= MAX_REMOTE_ICE_CANDIDATES) continue;
+    if (candidateLine !== "" && candidateLimitReached(section)) continue;
     changed = true;
     // Signaling can deliver a candidate after the marker, as in browsers.
     const marker = section.lines.indexOf(END_OF_CANDIDATES);
@@ -723,10 +851,16 @@ export function appendRemoteCandidateToDescription<D extends MaybeDescription>(
   });
 }
 
-function candidateLineCount(section: SdpMediaSection): number {
-  let count = 0;
-  for (const line of section.lines) if (line.startsWith("a=candidate:")) count += 1;
-  return count;
+function candidateLimitReached(section: SdpMediaSection): boolean {
+  if (section.lines.length < MAX_REMOTE_ICE_CANDIDATES) return false;
+  // The public description still contains duplicates supplied by the remote peer.
+  const distinct = new Set<string>();
+  for (const line of section.lines) {
+    if (!line.startsWith("a=candidate:")) continue;
+    distinct.add(trimCandidate(line));
+    if (distinct.size >= MAX_REMOTE_ICE_CANDIDATES) return true;
+  }
+  return false;
 }
 
 export function isIceCandidateLine(line: string): boolean {
@@ -739,33 +873,31 @@ export function stripIceCandidateLinesFromDescription<D extends MaybeDescription
   return filterDescriptionLines(description, (line) => !isIceCandidateLine(line));
 }
 
-// Keeps the first candidates of each media section.
-export function limitIceCandidateLinesInDescription<D extends MaybeDescription>(
-  description: D,
+// All sections sharing the native transport draw from one candidate budget.
+export function limitIceCandidateLinesInDescription(
+  description: RTCSessionDescription,
   limit: number,
-): D | RTCSessionDescription {
-  let section: SdpMediaSection | null = null;
-  let count = 0;
-  return filterDescriptionLines(description, (line, current) => {
-    if (current !== section) {
-      section = current;
-      count = 0;
-    }
-    if (!line.startsWith("a=candidate:")) return true;
-    count += 1;
-    return count <= limit;
+) {
+  const candidates = new Set<string>();
+  const filtered = filterDescriptionLines(description, (line, section, parsed) => {
+    if (!line.startsWith("a=candidate:") || !sharesDataTransport(parsed, section)) return true;
+    const key = trimCandidate(line);
+    if (candidates.size >= limit || candidates.has(key)) return false;
+    candidates.add(key);
+    return true;
   });
+  return { description: filtered, count: candidates.size };
 }
 
 function filterDescriptionLines<D extends MaybeDescription>(
   description: D,
-  keep: (line: string, section: SdpMediaSection) => boolean,
+  keep: (line: string, section: SdpMediaSection, parsed: ParsedSdp) => boolean,
 ): D | RTCSessionDescription {
   if (!description?.sdp || isNoMediaSdp(description)) return description;
   const parsed = parseSdpMediaSections(description.sdp);
   let changed = false;
   for (const section of parsed.mediaSections) {
-    const lines = section.lines.filter((line) => keep(line, section));
+    const lines = section.lines.filter((line) => keep(line, section, parsed));
     if (lines.length === section.lines.length) continue;
     section.lines = lines;
     changed = true;
@@ -800,17 +932,6 @@ export function extractIceCandidatesFromDescription(
     }
   }
   return candidates;
-}
-
-export function resolveCandidateMid(
-  description: MaybeDescription,
-  candidate: CandidateInitLike,
-): string | null {
-  if (candidate.sdpMid !== null) return candidate.sdpMid;
-  if (candidate.sdpMLineIndex === null) return null;
-  const index = Number(candidate.sdpMLineIndex);
-  const section = parseSdpMediaSections(description?.sdp || "").mediaSections[index];
-  return section?.mid || null;
 }
 
 export function firstIceParameters(

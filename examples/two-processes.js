@@ -9,6 +9,8 @@
 const { fork } = require("node:child_process");
 const { RTCPeerConnection } = require("..");
 
+const TIMEOUT_MS = 30_000;
+
 function connect(peer, signaling) {
   peer.addEventListener("icecandidate", ({ candidate }) => {
     if (candidate) signaling.send({ candidate: candidate.toJSON() });
@@ -38,19 +40,28 @@ if (process.argv[2] === "answerer") {
   const peer = new RTCPeerConnection();
   connect(peer, child);
 
+  const message = "hello from the parent process";
+  const finish = (error) => {
+    clearTimeout(timer);
+    peer.close();
+    if (child.connected) child.disconnect();
+    if (error) {
+      console.error(error);
+      process.exitCode = 1;
+    }
+  };
+  // Without this, a connection that never opens would end the script with success.
+  const timer = setTimeout(() => finish(new Error("Timed out")), TIMEOUT_MS);
+
   const channel = peer.createDataChannel("chat");
-  channel.addEventListener("open", () => channel.send("hello from the parent process"));
+  channel.addEventListener("open", () => channel.send(message));
   channel.addEventListener("message", ({ data }) => {
     console.log(`received: ${data}`);
-    peer.close();
-    child.disconnect();
+    finish(data === `echo: ${message}` ? undefined : new Error("Unexpected echo"));
   });
 
   peer
     .setLocalDescription()
     .then(() => child.send({ description: peer.localDescription.toJSON() }))
-    .catch((error) => {
-      console.error(error);
-      process.exitCode = 1;
-    });
+    .catch(finish);
 }

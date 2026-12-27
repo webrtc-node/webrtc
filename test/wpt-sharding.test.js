@@ -255,6 +255,51 @@ test("cleanup failures reach the report even with an incomplete selection", (t) 
   assert.match(markdown, /fixture failure/);
 });
 
+test("approximate equality fails for values that are not finite", (t) => {
+  const { child, summary } = runWorkerFixture(
+    t,
+    `
+    test(() => assert_approx_equals(NaN, 5, 1), "NaN actual");
+    test(() => assert_approx_equals(5, NaN, 1), "NaN expected");
+    test(() => assert_approx_equals(Infinity, 5, 1), "infinite actual");
+    test(() => assert_approx_equals(Infinity, Infinity, 1), "same infinity");
+    test(() => assert_approx_equals(5.5, 5, 1), "close");
+  `,
+  );
+  assert.equal(child.status, 1);
+  const failed = summary.results.filter(({ status }) => status !== "PASS").map((r) => r.name);
+  assert.deepEqual(failed.sort(), ["NaN actual", "NaN expected", "infinite actual"]);
+});
+
+test("only real exceptions satisfy the exception assertions", (t) => {
+  const { child, summary } = runWorkerFixture(
+    t,
+    `
+    const fake = (name, code) => ({ name, code, constructor: { name } });
+    const raise = (error) => () => { throw error; };
+    const errors = {
+      "plain object": [fake("TypeError"), fake("InvalidStateError", 11)],
+      "wrong class": [new RangeError(), Object.assign(new Error(), { name: "InvalidStateError" })],
+      "renamed error": [Object.assign(new Error(), { name: "TypeError" }), new DOMException("", "AbortError")],
+      "nothing useful": [null, "InvalidStateError"],
+      real: [new TypeError(), new DOMException("", "InvalidStateError")],
+    };
+    for (const [name, [js, dom]] of Object.entries(errors)) {
+      test(() => assert_throws_js(TypeError, raise(js)), name + ", js");
+      test(() => assert_throws_dom("InvalidStateError", raise(dom)), name + ", dom");
+      promise_test((t) => promise_rejects_js(t, TypeError, Promise.reject(js)), name + ", js promise");
+      promise_test((t) => promise_rejects_dom(t, "InvalidStateError", Promise.reject(dom)), name + ", dom promise");
+    }
+    test(() => assert_throws_js(TypeError, () => null.member), "real, thrown by the engine");
+  `,
+  );
+  assert.equal(child.status, 1);
+  assert.equal(summary.results.length, 21, child.stdout + child.stderr);
+  for (const { name, status, message } of summary.results) {
+    assert.equal(status === "PASS", name.startsWith("real"), `${name}: ${status} ${message}`);
+  }
+});
+
 test("one matching selector cannot hide an unknown exact subtest", (t) => {
   const { child } = runWorkerFixture(t, 'test(() => {}, "valid#name");', [
     "webrtc/fixture.html#valid#name",

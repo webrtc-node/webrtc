@@ -127,8 +127,9 @@ export function configurePeerConnection(peerConnection: unknown, options: unknow
   }
   if (Object.hasOwn(input, "maxMessageSize")) {
     const maxMessageSize = Number(input.maxMessageSize);
-    if (!Number.isSafeInteger(maxMessageSize) || maxMessageSize < 0) {
-      throw new TypeError("maxMessageSize must be a non-negative safe integer");
+    // Zero means unlimited in SDP, but native could not even send the open message.
+    if (!Number.isSafeInteger(maxMessageSize) || maxMessageSize < 1) {
+      throw new TypeError("maxMessageSize must be a positive safe integer");
     }
     next.maxMessageSize = maxMessageSize;
   }

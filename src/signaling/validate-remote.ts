@@ -1,7 +1,12 @@
 import { makeDOMException } from "../errors";
 import type { RTCPeerConnection } from "../peer-connection";
 import type { ParsedSdp, SdpDescriptionLike, SdpMediaSection } from "../sdp";
-import { hasDifferentIceCredentials, isDataSection, parseSdpMediaSections } from "../sdp";
+import {
+  hasDifferentIceCredentials,
+  isDataSection,
+  isRejectedSection,
+  parseSdpMediaSections,
+} from "../sdp";
 
 // Digest sizes in bytes.
 const FINGERPRINT_SIZES: Record<string, number> = {
@@ -57,13 +62,10 @@ function transportSection(section: SdpMediaSection, { sessionLines, mediaSection
   return section;
 }
 
-const isRejected = (section: SdpMediaSection) =>
-  /^m=\S+ 0 /.test(section.startLine) && !section.lines.includes("a=bundle-only");
-
 function activeSection({ mediaSections }: ParsedSdp) {
   return (
-    mediaSections.find((section) => isDataSection(section) && !isRejected(section)) ??
-    mediaSections.find((section) => !isRejected(section))
+    mediaSections.find((section) => isDataSection(section) && !isRejectedSection(section)) ??
+    mediaSections.find((section) => !isRejectedSection(section))
   );
 }
 

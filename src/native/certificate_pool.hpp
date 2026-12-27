@@ -5,12 +5,48 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 
 #include "certificate.hpp"
 
 namespace webrtc_node {
+
+// Certificates that the application asks for are generated on the libuv thread pool.
+// OpenSSL shuts down when the process exits, so Stop() waits for the running ones
+// and keeps queued ones from starting.
+class CertificateJobs {
+	std::mutex mutex;
+	std::condition_variable idle;
+	size_t running = 0;
+	bool stopped = false;
+
+public:
+	template <typename Generate> CertificateMaterial Run(Generate generate) {
+		{
+			std::lock_guard lock(mutex);
+			if (stopped)
+				throw std::runtime_error("The environment is shutting down");
+			++running;
+		}
+		struct Done {
+			CertificateJobs &jobs;
+			~Done() {
+				std::lock_guard lock(jobs.mutex);
+				if (--jobs.running == 0)
+					jobs.idle.notify_all();
+			}
+		} done{*this};
+		return generate();
+	}
+
+	void Stop() {
+		std::unique_lock lock(mutex);
+		stopped = true;
+		idle.wait(lock, [&]() { return running == 0; });
+	}
+};
 
 // Keeps a few default certificates ready on a background thread so creating a
 // peer connection does not generate a key on the JavaScript thread. Each spare

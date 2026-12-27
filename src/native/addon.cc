@@ -32,26 +32,52 @@ Napi::Object CertificateMaterialToObject(Napi::Env env,
 	return result;
 }
 
+class CertificateWorker : public Napi::AsyncWorker {
+public:
+	CertificateWorker(Napi::Env env, std::string algorithm_, uint32_t modulusLength_,
+	                  double expiresMs_)
+	    : Napi::AsyncWorker(env), deferred(Napi::Promise::Deferred::New(env)),
+	      jobs(env.GetInstanceData<EnvironmentState>()->certificateJobs),
+	      algorithm(std::move(algorithm_)), modulusLength(modulusLength_), expiresMs(expiresMs_) {}
+
+	Napi::Promise Promise() const { return deferred.Promise(); }
+
+private:
+	void Execute() override {
+		material = jobs->Run([this]() {
+			return webrtc_node::GenerateCertificateMaterial(algorithm, modulusLength, expiresMs);
+		});
+	}
+	void OnOK() override { deferred.Resolve(CertificateMaterialToObject(Env(), material)); }
+	void OnError(const Napi::Error &error) override { deferred.Reject(error.Value()); }
+
+	Napi::Promise::Deferred deferred;
+	std::shared_ptr<webrtc_node::CertificateJobs> jobs;
+	std::string algorithm;
+	uint32_t modulusLength;
+	double expiresMs;
+	webrtc_node::CertificateMaterial material;
+};
+
+// Generating an RSA key can take a long time, so it runs on the libuv thread pool.
 Napi::Value GenerateCertificate(const Napi::CallbackInfo &info) {
 	Napi::Env env = info.Env();
-	try {
-		if (info.Length() == 0 || !info[0].IsObject())
-			throw std::invalid_argument("generateCertificate requires an options object");
-		Napi::Object options = info[0].As<Napi::Object>();
-		std::string algorithm = options.Get("algorithm").ToString().Utf8Value();
-		uint32_t modulusLength = options.Has("modulusLength")
-		                             ? options.Get("modulusLength").ToNumber().Uint32Value()
-		                             : 2048;
-		double expiresMs =
-		    options.Has("expiresMs") ? options.Get("expiresMs").ToNumber().DoubleValue()
-		                             : 30.0 * 24.0 * 60.0 * 60.0 * 1000.0;
-
-		return CertificateMaterialToObject(
-		    env, webrtc_node::GenerateCertificateMaterial(algorithm, modulusLength, expiresMs));
-	} catch (const std::exception &e) {
-		Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
+	if (info.Length() == 0 || !info[0].IsObject()) {
+		Napi::Error::New(env, "generateCertificate requires an options object")
+		    .ThrowAsJavaScriptException();
 		return env.Undefined();
 	}
+	Napi::Object options = info[0].As<Napi::Object>();
+	std::string algorithm = options.Get("algorithm").ToString().Utf8Value();
+	uint32_t modulusLength = options.Has("modulusLength")
+	                             ? options.Get("modulusLength").ToNumber().Uint32Value()
+	                             : 2048;
+	double expiresMs = options.Has("expiresMs") ? options.Get("expiresMs").ToNumber().DoubleValue()
+	                                            : DEFAULT_CERTIFICATE_EXPIRES_MS;
+	auto *worker = new CertificateWorker(env, std::move(algorithm), modulusLength, expiresMs);
+	Napi::Promise promise = worker->Promise();
+	worker->Queue();
+	return promise;
 }
 
 // A peer connection without configured certificates takes a pre-generated one.
@@ -166,7 +192,9 @@ Napi::Object InitAll(Napi::Env env, Napi::Object exports) {
 	exports.Set("generateCertificate", Napi::Function::New(env, GenerateCertificate));
 	exports.Set("takeDefaultCertificate", Napi::Function::New(env, TakeDefaultCertificate));
 	exports.Set("stopCertificatePool", Napi::Function::New(env, [](const Napi::CallbackInfo &info) {
-		            info.Env().GetInstanceData<EnvironmentState>()->certificatePool.Stop();
+		            auto *state = info.Env().GetInstanceData<EnvironmentState>();
+		            state->certificatePool.Stop();
+		            state->certificateJobs->Stop();
 		            return info.Env().Undefined();
 	            }));
 	exports.Set("importCertificate", Napi::Function::New(env, ImportCertificate));

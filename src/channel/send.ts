@@ -2,7 +2,6 @@ import {
   BUFFERED_AMOUNT_NATIVE_DRAIN_POLL_INTERVAL_MS,
   CLOSE_FLUSH_DELAY_MS,
   CLOSE_FLUSH_POLL_INTERVAL_MS,
-  CLOSE_FLUSH_TIMEOUT_MS,
   DATA_CHANNEL_OPEN_REPAIR_INTERVAL_MS,
   DATA_CHANNEL_OPEN_REPAIR_TIMEOUT_MS,
   PAIRED_DELIVERY_HOLD_TIMEOUT_MS,
@@ -69,17 +68,17 @@ export function sendData(channel: RTCDataChannel, data: unknown): void {
 // delivered. Nothing can be sent any more, so the bytes stay counted, as they
 // do for data that is still queued when a channel closes.
 function discardAfterPeerFailure(channel: RTCDataChannel, size: number): boolean {
-  if (!channel._peerFailureClosePending) return false;
+  if (!channel._peerFailureClosePending && !channel._dataRejected) return false;
   channel._bufferedAmount += size;
   return true;
 }
 
 export function increaseBufferedAmount(channel: RTCDataChannel, size: number): void {
-  countSent(channel, size);
   channel._bufferedAmount += size;
   queueBufferedAmountDecrease(channel, size);
 }
 
+// Native accepted the message. Failed and canceled sends are not part of the statistics.
 function countSent(channel: RTCDataChannel, size: number): void {
   channel._messagesSent++;
   channel._bytesSent += size;
@@ -192,6 +191,22 @@ async function readBlob(channel: RTCDataChannel, blob: Blob) {
   }
 }
 
+export interface DeferredSend {
+  payload: string | Uint8Array | Blob;
+  size: number;
+}
+
+const emptyBinary: DeferredSend = { payload: new Uint8Array(0), size: 0 };
+const emptyText: DeferredSend = { payload: "", size: 0 };
+const SEND_BATCH_SIZE = 256;
+
+function snapshot(data: DeferredSend["payload"], size: number): DeferredSend {
+  if (data instanceof Uint8Array)
+    return size ? { payload: new Uint8Array(data), size } : emptyBinary;
+  if (data === "") return emptyText;
+  return { payload: data, size };
+}
+
 function enqueueSend(
   channel: RTCDataChannel,
   data: string | Uint8Array | Blob,
@@ -204,17 +219,29 @@ function enqueueSend(
   }
   // Take the caller's snapshot only after admission. Native can only drain
   // while this channel's sends are serialized behind the current operation.
-  const payload = data instanceof Uint8Array ? new Uint8Array(data) : data;
+  const entry = snapshot(data, size);
+  const queue = (channel._deferredSends ??= []);
+  queue.push(entry);
   channel._deferredSendCost += cost;
   channel._pendingSendCount += 1;
-  if (channel._pendingSendCount === 1) channel._refreshEventInterest?.();
-  countSent(channel, size);
   channel._bufferedAmount += size;
-  const run = async () => {
+  if (channel._pendingSendCount > 1) return;
+  channel._sendTail = Promise.resolve().then(() => drainSends(channel, queue));
+  channel._refreshEventInterest?.();
+}
+
+// A single drain owns the queue, including sends added by an error listener.
+async function drainSends(channel: RTCDataChannel, queue: (DeferredSend | undefined)[]) {
+  let head = 0;
+  while (head < queue.length && !sendCancelled(channel)) {
+    const entry = queue[head];
+    queue[head++] = undefined;
+    if (!entry) continue;
+    const { payload, size } = entry;
     try {
       await sendDeferred(channel, payload, size);
     } catch (error) {
-      if (channel._readyState === "closed") return;
+      if (sendCancelled(channel)) break;
       channel.dispatchEvent(
         new RTCErrorEvent("error", {
           error: new RTCError(
@@ -227,9 +254,26 @@ function enqueueSend(
       channel._pendingSendCount -= 1;
       if (channel._readyState !== "closed") queueBufferedAmountDecrease(channel, size);
     }
-    if (!channel._pendingSendCount) channel._refreshEventInterest?.();
-  };
-  channel._sendTail = channel._sendTail.then(run, run);
+    if (head % SEND_BATCH_SIZE === 0 && head < queue.length && !sendCancelled(channel)) {
+      // Compact only when at least half is spent, even under continuous writes.
+      if (head * 2 >= queue.length) {
+        queue.splice(0, head);
+        head = 0;
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  }
+  // A canceled queue needs no per-entry promise callbacks.
+  if (channel._pendingSendCount && channel._readyState !== "closed") {
+    queueBufferedAmountDecrease(
+      channel,
+      channel._deferredSendCost - channel._pendingSendCount * SEND_MESSAGE_OVERHEAD,
+    );
+  }
+  channel._deferredSends = undefined;
+  channel._pendingSendCount = 0;
+  channel._deferredSendCost = 0;
+  if (channel._readyState !== "closed") channel._refreshEventInterest?.();
 }
 
 export function nativeReadyForSend(channel: RTCDataChannel) {
@@ -239,20 +283,22 @@ export function nativeReadyForSend(channel: RTCDataChannel) {
 async function waitForNativeSendReady(channel: RTCDataChannel) {
   if (channel._nativeReadyForSend()) return;
   const deadline = Date.now() + DATA_CHANNEL_OPEN_REPAIR_TIMEOUT_MS;
-  while (
-    !channel._nativeReadyForSend() &&
-    channel._readyState !== "closed" &&
-    Date.now() < deadline
-  ) {
+  while (!channel._nativeReadyForSend() && !sendCancelled(channel) && Date.now() < deadline) {
     await delay(DATA_CHANNEL_OPEN_REPAIR_INTERVAL_MS);
   }
-  if (!channel._nativeReadyForSend()) {
+  if (!channel._nativeReadyForSend() && !sendCancelled(channel)) {
     throw makeDOMException("RTCDataChannel is not open", "InvalidStateError");
   }
 }
 
 function sendCancelled(channel: RTCDataChannel) {
-  return channel._readyState === "closed";
+  return channel._readyState === "closed" || channel._sendsAbandoned;
+}
+
+// Ends the sends that a closing channel still waits for, such as an unfinished Blob read.
+export function abandonPendingSends(channel: RTCDataChannel) {
+  channel._sendsAbandoned = true;
+  channel._cancelBlobRead?.();
 }
 
 async function sendDeferred(
@@ -302,7 +348,11 @@ function sendNativeString(channel: RTCDataChannel, data: string): boolean {
     } else {
       sent = Boolean(channel._native?.isOpen);
     }
-    if (sent && channel._pairedChannel) channel._pendingPairedDeliveryBytes += byteLength(data);
+    if (sent) {
+      const size = byteLength(data);
+      countSent(channel, size);
+      if (channel._pairedChannel) channel._pendingPairedDeliveryBytes += size;
+    }
     return sent;
   } catch (error) {
     if (channel._native.isClosed) return false;
@@ -319,8 +369,9 @@ export function sendNativeBinary(channel: RTCDataChannel, data: unknown): boolea
     } else {
       sent = Boolean(channel._native?.isOpen);
     }
-    if (sent && channel._pairedChannel && view.byteLength > 0) {
-      channel._pendingPairedDeliveryBytes += view.byteLength;
+    if (sent) {
+      countSent(channel, view.byteLength);
+      if (channel._pairedChannel) channel._pendingPairedDeliveryBytes += view.byteLength;
     }
     return sent;
   } catch (error) {
@@ -344,8 +395,11 @@ function decreaseBufferedAmount(channel: RTCDataChannel, size: number): boolean 
   return false;
 }
 
-export function closeNativeAfterBufferedSends(channel: RTCDataChannel, close: () => void): void {
-  const deadline = Date.now() + CLOSE_FLUSH_TIMEOUT_MS;
+export function closeNativeAfterBufferedSends(
+  channel: RTCDataChannel,
+  deadline: number,
+  close: () => void,
+): void {
   // Messages that a partially reliable channel gives up on are never received.
   const awaitsDelivery = channel.maxRetransmits == null && channel.maxPacketLifeTime == null;
   const poll = () => {

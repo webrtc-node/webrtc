@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
+const { addAbortListener, getEventListeners } = require("node:events");
 const path = require("node:path");
 const test = require("node:test");
 const { inspect } = require("node:util");
@@ -414,6 +415,48 @@ test("an abort signal does not keep its targets in memory", async () => {
   assert.equal(signal.aborted, false);
 });
 
+test("removed listeners leave nothing on their abort signal", async () => {
+  v8.setFlagsFromString("--expose-gc");
+  const gc = vm.runInNewContext("gc");
+  const { signal } = new AbortController();
+  const subscriptions = () => getEventListeners(signal, "abort").length;
+  const target = new EventTarget();
+  const listener = () => {};
+  for (let index = 0; index < 10; index++) {
+    target.addEventListener("event", listener, { signal });
+    target.addEventListener("event", listener, { signal });
+    assert.equal(subscriptions(), 1);
+    target.removeEventListener("event", listener);
+    assert.equal(subscriptions(), 0);
+    target.addEventListener("event", listener, { signal, once: true });
+    target.dispatchEvent({ type: "event" });
+    assert.equal(subscriptions(), 0);
+  }
+
+  (() => {
+    new EventTarget().addEventListener("event", listener, { signal });
+  })();
+  assert.equal(subscriptions(), 1);
+  for (let attempt = 0; attempt < 50 && subscriptions(); attempt++) {
+    gc();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(subscriptions(), 0);
+});
+
+test("an abort listener cannot keep another listener active", {
+  skip: !addAbortListener && "Node.js before 20.5 cannot do this",
+}, () => {
+  const controller = new AbortController();
+  const target = new EventTarget();
+  let calls = 0;
+  controller.signal.addEventListener("abort", (event) => event.stopImmediatePropagation());
+  target.addEventListener("event", () => calls++, { signal: controller.signal });
+  controller.abort();
+  target.dispatchEvent({ type: "event" });
+  assert.equal(calls, 0);
+});
+
 test("an abort signal removes event listeners", () => {
   const target = new EventTarget();
   const controller = new AbortController();
@@ -454,4 +497,22 @@ test("interfaces extend the global ones", (t) => {
   const members = [];
   for (const key in webrtc.RTCDataChannel.prototype) members.push(key);
   for (const key of ["label", "send", "onbufferedamountlow"]) assert.ok(members.includes(key), key);
+});
+
+test("an abort during option conversion prevents registration", () => {
+  for (const key of ["once", "capture"]) {
+    const target = new EventTarget();
+    const controller = new AbortController();
+    let calls = 0;
+    target.addEventListener("test", () => calls++, {
+      signal: controller.signal,
+      get [key]() {
+        controller.abort();
+        return false;
+      },
+    });
+    target.dispatchEvent(new Event("test"));
+    assert.equal(calls, 0);
+    assert.equal(target._hasEventConsumer("test"), false);
+  }
 });

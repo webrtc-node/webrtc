@@ -36,11 +36,18 @@ export function unsupportedIceServerReason(url: string): string | null {
   return null;
 }
 
+// Native only knows the lowercase form of these parts.
+function nativeIceServerUrl(url: string): string {
+  return url.replace(/^[^:]+:|\?.*$/g, (part) => part.toLowerCase());
+}
+
 export function supportedIceServers(iceServers: NormalizedIceServer[]): NormalizedIceServer[] {
   return iceServers
     .map((server) => ({
       ...server,
-      urls: server.urls.filter((url) => unsupportedIceServerReason(url) === null),
+      urls: server.urls
+        .filter((url) => unsupportedIceServerReason(url) === null)
+        .map(nativeIceServerUrl),
     }))
     .filter((server) => server.urls.length > 0);
 }
@@ -203,7 +210,7 @@ export function normalizePeerConnectionConfiguration(
   for (const certificate of certificates) {
     if (
       (certificatesValue !== undefined || previous === null) &&
-      certificate.expires <= Date.now()
+      (certificateMaterial.get(certificate)?.expires ?? 0) <= Date.now()
     ) {
       throw makeDOMException("RTCCertificate has expired", "InvalidAccessError");
     }
