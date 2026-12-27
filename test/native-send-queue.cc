@@ -142,15 +142,50 @@ void ChannelBacklogAdmissionAndHandoff() {
 	Rejects([&]() { backlog.CheckAdmission(0); }, "Native send queue is full");
 	Rejects([&]() { backlog.CheckAdmission(std::numeric_limits<size_t>::max()); },
 	        "Native send queue is full");
+	auto first = backlog.TakeBatch();
 	auto batch = backlog.TakeBatch();
-	Require(batch.messages.size() == 2 && *batch.messages[0].sequence == 1 &&
-	            *batch.messages[1].sequence == 2,
-	        "Channel batch lost FIFO order");
+	Require(first.messages.size() == 1 && *first.messages[0].sequence == 1 &&
+	            batch.messages.size() == 1 && *batch.messages[0].sequence == 2,
+	        "Channel batches lost FIFO order");
 	Require(!backlog.HasQueued() && backlog.HasPending(), "Lost in-flight handoff");
 	Rejects([&]() { backlog.CheckAdmission(1); }, "Native send queue is full");
+	backlog.Complete(first);
 	backlog.Complete(batch);
-	Require(!backlog.HasPending() && backlog.Available() == Backlog::Capacity,
-	        "Handoff did not release its charge");
+	Require(!backlog.HasPending() && backlog.Available() == 0,
+	        "SCTP's queue escaped the channel capacity");
+	backlog.Settle(1);
+	Require(backlog.Available() == 64, "Released a message that SCTP still queues");
+	backlog.Settle(0);
+	Require(backlog.Available() == Backlog::Capacity, "Handoff did not release its charge");
+}
+
+void ChannelBacklogChargesTheTransportQueue() {
+	Backlog backlog;
+	constexpr size_t Size = 256 * 1024;
+	// The oldest messages leave SCTP first.
+	for (size_t i = 0; i < 3; ++i)
+		backlog.CompleteDirect(Size);
+	backlog.Settle(2 * Size + 1);
+	Require(backlog.Available() == Backlog::Capacity - 3 * (Size + 64), "Released a partial send");
+	backlog.Settle(2 * Size);
+	Require(backlog.Available() == Backlog::Capacity - 2 * (Size + 64), "Kept a finished send");
+	backlog.Push({std::make_unique<size_t>(1), Size});
+	Require(backlog.Available() == Backlog::Capacity - 3 * (Size + 64), "Charges do not add up");
+	backlog.Settle(0);
+	backlog.Complete(backlog.TakeBatch());
+	backlog.Settle(0);
+	Require(backlog.Available() == Backlog::Capacity, "Transport charge did not recover");
+
+	// The charge of small messages counts, although they add few bytes.
+	size_t accepted = 0;
+	while (backlog.Available() >= 65) {
+		backlog.CompleteDirect(1);
+		++accepted;
+	}
+	Require(accepted == Backlog::Capacity / 65, "Small messages escaped the capacity");
+	Rejects([&]() { backlog.CheckAdmission(1); }, "Native send queue is full");
+	backlog.Settle(0);
+	Require(backlog.Available() == Backlog::Capacity, "Small messages kept their charge");
 }
 
 void ChannelBacklogTurnLimitsAndDiscard() {
@@ -167,6 +202,7 @@ void ChannelBacklogTurnLimitsAndDiscard() {
 	            *large.messages.back().sequence == 257,
 	        "Byte limit did not yield at the next message boundary");
 	backlog.Complete(large);
+	backlog.Settle(0);
 	Require(backlog.Available() == Backlog::Capacity - 81, "Released a newer send's charge");
 	std::deque<TestSend> discarded;
 	backlog.Discard(discarded);
@@ -175,6 +211,18 @@ void ChannelBacklogTurnLimitsAndDiscard() {
 	Require(!backlog.HasQueued() && !backlog.HasPending(), "Shutdown retained a charge");
 	backlog.Push({std::make_unique<size_t>(259), 1});
 	Require(backlog.Available() == Backlog::Capacity - 65, "Capacity did not recover");
+}
+
+void ChannelBacklogTurnStaysWithinItsBytes() {
+	Backlog backlog;
+	for (size_t i = 0; i < 2; ++i)
+		backlog.Push({std::make_unique<size_t>(i), 768 * 1024});
+	Require(backlog.TakeBatch().messages.size() == 1, "Two messages exceeded the turn");
+	Require(backlog.TakeBatch().messages.size() == 1, "The next turn lost its message");
+	// A message larger than a turn still has to go out, alone.
+	backlog.Push({std::make_unique<size_t>(2), 2 * 1024 * 1024});
+	backlog.Push({std::make_unique<size_t>(3), 1});
+	Require(backlog.TakeBatch().messages.size() == 1, "A large message did not get its own turn");
 }
 
 void ByteLimitAndPayloadAdmission() {
@@ -502,6 +550,8 @@ int main() {
 		constexpr void (*cases[])() = {
 		    ChannelBacklogAdmissionAndHandoff,
 		    ChannelBacklogTurnLimitsAndDiscard,
+		    ChannelBacklogTurnStaysWithinItsBytes,
+		    ChannelBacklogChargesTheTransportQueue,
 		    ByteLimitAndPayloadAdmission,
 		    EmptyMessagesRespectJobLimit,
 		    ShutdownDiscardsAndJoins,

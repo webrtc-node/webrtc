@@ -100,19 +100,24 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 			throw std::invalid_argument("Message size exceeds limit");
 		{
 			std::lock_guard lock(sendMutex);
+			backlog.Settle(dataChannel->bufferedAmount());
 			backlog.CheckAdmission(size);
 		}
 		// Only this channel's JavaScript thread admits payloads, so capacity cannot shrink here.
 		auto data = produce();
-		if (CanSendDirectly(size))
+		if (CanSendDirectly(size)) {
 			HandOff(std::move(data));
-		else
+			std::lock_guard lock(sendMutex);
+			backlog.CompleteDirect(size);
+		} else {
 			Queue({std::move(data), size});
+		}
 		return true;
 	}
 
 	size_t AvailableSendBytes() {
 		std::lock_guard lock(sendMutex);
+		backlog.Settle(dataChannel->bufferedAmount());
 		return backlog.Available();
 	}
 
