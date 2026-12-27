@@ -6,6 +6,19 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-27
+
+### Fixed
+
+- A candidate that the computer cannot reach no longer fails the whole connection
+  on macOS.
+- Parsing a remote description with many `rid` attributes takes much less time.
+
+### Changed
+
+- Update the pinned libdatachannel revision to `203f5c8`, libjuice to `7116d7d` and
+  usrsctp to `a5f15e4`.
+
 ## [1.0.1] - 2026-12-26
 
 ### Fixed
@@ -602,6 +615,7 @@ for (const candidate of pendingCandidates) {
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[1.0.2]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.2
 [1.0.1]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.1
 [1.0.0]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.0
 [1.0.0-rc.1]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.0-rc.1
