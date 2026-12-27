@@ -16,6 +16,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { parseArgs } = require("node:util");
 const { PREBUILT_TARGETS, platformPackageName } = require("../dist/native/target");
+const { moduleName } = require("./prebuild-integrity");
 
 const root = path.resolve(__dirname, "..");
 const { values } = parseArgs({
@@ -44,12 +45,30 @@ function runNpm(args, options = {}) {
   });
 }
 
+function packedFiles(manifest) {
+  const entries = [manifest.main, manifest.types, ...(manifest.files ?? [])];
+  const collect = (value) => {
+    if (typeof value === "string") entries.push(value);
+    else Object.values(value ?? {}).forEach(collect);
+  };
+  collect(manifest.exports);
+  return entries.filter(Boolean).map((entry) => path.posix.normalize(entry));
+}
+
+// Installs load what the manifest names, so all of it has to be in the tarball.
 function localShasum(directory) {
   // Scripts are skipped so lifecycle output cannot mix into the JSON; the
   // release job has already built dist/.
   const [entry] = JSON.parse(
     runNpm(["pack", directory, "--dry-run", "--json", "--ignore-scripts"]),
   );
+  const packed = entry.files.filter(({ size }) => size > 0).map((file) => file.path);
+  const missing = packedFiles(readManifest(directory)).filter(
+    (name) => !packed.some((file) => file === name || file.startsWith(`${name}/`)),
+  );
+  if (missing.length > 0) {
+    throw new Error(`${entry.name} would be published without ${missing.join(", ")}`);
+  }
   return entry.shasum;
 }
 
@@ -90,12 +109,20 @@ function platformPackages() {
     throw new Error("optionalDependencies do not match the platform packages");
   }
   for (const [index, target] of targets.entries()) {
+    const { os, cpu, libc } = PREBUILT_TARGETS.find((entry) => entry.target === target);
     const manifest = readManifest(path.join(packages, target));
     const name = names[index];
     if (manifest.name !== name || manifest.version !== version) {
       throw new Error(
         `${target} contains ${manifest.name}@${manifest.version}, not ${name}@${version}`,
       );
+    }
+    const expected = { main: moduleName, files: [moduleName], os: [os], cpu: [cpu] };
+    if (libc) expected.libc = [libc];
+    const { main, files, os: osList, cpu: cpuList, libc: libcList } = manifest;
+    const actual = { main, files, os: osList, cpu: cpuList, libc: libcList };
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+      throw new Error(`${target} describes another platform or addon: ${JSON.stringify(actual)}`);
     }
     if (optionalDependencies[name] !== version) {
       throw new Error(`package.json links ${name}@${optionalDependencies[name]}, not ${version}`);
@@ -106,9 +133,12 @@ function platformPackages() {
 
 async function main() {
   const plan = [];
-  for (const directory of [...platformPackages(), root]) {
+  const packages = [...platformPackages(), root].map((directory) => ({
+    directory,
+    local: localShasum(directory),
+  }));
+  for (const { directory, local } of packages) {
     const { name, version } = readManifest(directory);
-    const local = localShasum(directory);
     const remote = await remoteShasum(name, version);
     if (remote !== null && remote !== local) {
       if (values["ignore-mismatch"]) {

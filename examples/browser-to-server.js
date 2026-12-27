@@ -8,11 +8,13 @@
 //   node examples/browser-to-server.js
 //   open http://localhost:8080
 
+const { once } = require("node:events");
 const http = require("node:http");
 const { RTCPeerConnection } = require("..");
 
 const PORT = Number(process.env.PORT ?? 8080);
 const MAX_OFFER_BYTES = 64 * 1024;
+const CONNECT_TIMEOUT_MS = 30_000;
 
 const PAGE = `<!doctype html>
 <title>WebRTC data channel to Node.js</title>
@@ -32,28 +34,31 @@ const PAGE = `<!doctype html>
 </script>
 `;
 
-async function answer(offer) {
+// Aborting the setup closes the peer, for browsers that leave before they connect.
+async function answer(offer, setup) {
   const peer = new RTCPeerConnection();
+  const timeout = setTimeout(() => setup.abort(), CONNECT_TIMEOUT_MS);
+  setup.signal.addEventListener("abort", () => peer.close());
   peer.addEventListener("connectionstatechange", () => {
-    if (peer.connectionState === "failed") peer.close();
+    if (peer.connectionState === "connected") clearTimeout(timeout);
+    if (peer.connectionState === "failed") setup.abort();
   });
   peer.addEventListener("datachannel", ({ channel }) => {
     channel.addEventListener("message", ({ data }) => channel.send(data));
   });
 
   try {
-    // Wait for every candidate, so that the answer carries them all.
-    const gathered = new Promise((resolve) => {
-      peer.addEventListener("icegatheringstatechange", () => {
-        if (peer.iceGatheringState === "complete") resolve();
-      });
-    });
     await peer.setRemoteDescription(offer);
     await peer.setLocalDescription();
-    await gathered;
+    if (!peer.sctp) throw new Error("The offer has no data channel");
+    // Wait for every candidate, so that the answer carries them all.
+    while (peer.iceGatheringState !== "complete") {
+      await once(peer, "icegatheringstatechange", { signal: setup.signal });
+    }
     return peer.localDescription;
   } catch (error) {
-    peer.close();
+    clearTimeout(timeout);
+    setup.abort();
     throw error;
   }
 }
@@ -74,8 +79,12 @@ http
       response.end(PAGE);
       return;
     }
+    const setup = new AbortController();
+    response.on("close", () => {
+      if (!response.writableFinished) setup.abort();
+    });
     try {
-      const description = await answer(JSON.parse(await readBody(request)));
+      const description = await answer(JSON.parse(await readBody(request)), setup);
       response.setHeader("Content-Type", "application/json");
       response.end(JSON.stringify(description));
     } catch (error) {
@@ -83,4 +92,6 @@ http
       response.end(error.message);
     }
   })
-  .listen(PORT, "localhost", () => console.log(`Open http://localhost:${PORT}`));
+  .listen(PORT, "localhost", function () {
+    console.log(`Open http://localhost:${this.address().port}`);
+  });

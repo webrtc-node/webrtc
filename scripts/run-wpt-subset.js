@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { types } = require("node:util");
 const vm = require("node:vm");
 const webrtc = require("..");
 const { SimpleEventTarget } = require("../dist/events");
@@ -507,8 +508,21 @@ function extractJsScripts(relativePath, seen = new Set()) {
   return scripts;
 }
 
-function sameException(error, ctor) {
-  return error instanceof ctor || error?.name === ctor.name;
+// Errors of the harness and of the context that runs the scripts are both valid,
+// but an object that only has the right name is not.
+function isJsError(error, ctor) {
+  return (
+    types.isNativeError(error) && error.name === ctor.name && error.constructor?.name === ctor.name
+  );
+}
+
+function isDomError(error, name) {
+  return (
+    error instanceof DOMException &&
+    error.constructor === DOMException &&
+    error.name === name &&
+    error.code === new DOMException("", name).code
+  );
 }
 
 function delay(ms) {
@@ -697,6 +711,7 @@ async function runFile(spec) {
     clearTimeout,
     Promise,
     TypeError,
+    RangeError,
     Error,
     Array,
     ArrayBuffer,
@@ -751,7 +766,7 @@ async function runFile(spec) {
     try {
       fn();
     } catch (error) {
-      if (sameException(error, ctor)) return;
+      if (isJsError(error, ctor)) return;
       throw new Error(`${message} expected ${ctor.name}, got ${error?.name || error}`.trim());
     }
     throw new Error(`${message} expected ${ctor.name} to be thrown`.trim());
@@ -760,7 +775,7 @@ async function runFile(spec) {
     try {
       fn();
     } catch (error) {
-      if (error?.name === name) return;
+      if (isDomError(error, name)) return;
       throw new Error(`${message} expected ${name}, got ${error?.name || error}`.trim());
     }
     throw new Error(`${message} expected ${name} to be thrown`.trim());
@@ -769,7 +784,7 @@ async function runFile(spec) {
     try {
       await promise;
     } catch (error) {
-      if (error?.name === name) return;
+      if (isDomError(error, name)) return;
       throw new Error(`${message} expected ${name}, got ${error?.name || error}`.trim());
     }
     throw new Error(`${message} expected ${name} rejection`.trim());
@@ -778,7 +793,7 @@ async function runFile(spec) {
     try {
       await promise;
     } catch (error) {
-      if (sameException(error, ctor)) return;
+      if (isJsError(error, ctor)) return;
       throw new Error(`${message} expected ${ctor.name}, got ${error?.name || error}`.trim());
     }
     throw new Error(`${message} expected ${ctor.name} rejection`.trim());

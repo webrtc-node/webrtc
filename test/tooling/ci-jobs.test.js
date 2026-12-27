@@ -51,7 +51,11 @@ test("CI combines targeted jobs without expanding documentation-only changes", (
     ...docs,
     "package-artifact": true,
   });
-  assert.deepEqual(selectJobs(["examples/datachannel.js"]), { ...full, "chrome-e2e": false });
+  const examples = fs.readdirSync(path.resolve(__dirname, "../../examples"));
+  for (const file of examples.filter((name) => name.endsWith(".js"))) {
+    assert.deepEqual(selectJobs([`examples/${file}`]), { ...full, "chrome-e2e": false }, file);
+  }
+  assert.deepEqual(selectJobs(["examples/README.md"]), docs);
   assert.deepEqual(selectJobs(["test/basic.test.js"]), { ...full, "chrome-e2e": false });
   assert.deepEqual(selectJobs(["test/e2e/run-chrome.js"]), full);
 });

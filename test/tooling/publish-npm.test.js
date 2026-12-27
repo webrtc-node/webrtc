@@ -14,8 +14,15 @@ const script = path.resolve(__dirname, "../../scripts/publish-npm.js");
 // Stands in for npm: records its arguments and never publishes.
 const FAKE_NPM = `#!/usr/bin/env node
 const args = process.argv.slice(2);
-if (args[0] === "pack") console.log(JSON.stringify([{ shasum: "local" }]));
-else require("node:fs").appendFileSync(process.env.PUBLISH_LOG, JSON.stringify(args) + "\\n");
+const fs = require("node:fs");
+const path = require("node:path");
+if (args[0] === "pack") {
+  const { name } = JSON.parse(fs.readFileSync(path.join(args[1], "package.json"), "utf8"));
+  const files = ["webrtc_node.node", "dist/index.js", "index.d.ts"]
+    .filter((file) => fs.existsSync(path.join(args[1], file)))
+    .map((file) => ({ path: file, size: fs.statSync(path.join(args[1], file)).size }));
+  console.log(JSON.stringify([{ name, files, shasum: "local" }]));
+} else require("node:fs").appendFileSync(process.env.PUBLISH_LOG, JSON.stringify(args) + "\\n");
 `;
 
 const targetModule = path.resolve(__dirname, "../../dist/native/target.js");
@@ -47,18 +54,42 @@ async function publish(t, change = () => {}) {
     main: {
       name: "@webrtc-node/webrtc",
       version,
+      main: "dist/index.js",
+      types: "index.d.ts",
+      exports: { ".": { types: "./index.d.ts", require: "./dist/index.js" } },
+      files: ["dist", "index.d.ts"],
       optionalDependencies: Object.fromEntries(
         targets.map((target) => [platformPackageName(target), version]),
       ),
     },
     platforms: Object.fromEntries(
-      targets.map((target) => [target, { name: platformPackageName(target), version }]),
+      PREBUILT_TARGETS.map(({ target, os, cpu, libc }) => [
+        target,
+        {
+          name: platformPackageName(target),
+          version,
+          os: [os],
+          cpu: [cpu],
+          ...(libc ? { libc: [libc] } : {}),
+          main: "webrtc_node.node",
+          files: ["webrtc_node.node"],
+        },
+      ]),
     ),
+    contents: {
+      "dist/index.js": "main",
+      "index.d.ts": "types",
+      ...Object.fromEntries(
+        targets.map((target) => [`npm-packages/${target}/webrtc_node.node`, "addon"]),
+      ),
+    },
   };
   change(release);
   write("scripts/publish-npm.js", fs.readFileSync(script));
   write("bin/npm", FAKE_NPM, { mode: 0o755 });
   write("dist/native/target.js", `module.exports = require(${JSON.stringify(targetModule)});`);
+  write("scripts/prebuild-integrity.js", 'exports.moduleName = "webrtc_node.node";');
+  for (const [file, contents] of Object.entries(release.contents)) write(file, contents);
   write("package.json", JSON.stringify(release.main));
   for (const [target, manifest] of Object.entries(release.platforms)) {
     write(`npm-packages/${target}/package.json`, JSON.stringify(manifest));
@@ -105,7 +136,10 @@ test("packages are published to the registry that was checked", options, async (
 const [target] = targets;
 const incomplete = {
   "a missing platform package": [
-    ({ platforms }) => delete platforms[target],
+    ({ platforms, contents }) => {
+      delete platforms[target];
+      delete contents[`npm-packages/${target}/webrtc_node.node`];
+    },
     /missing platform packages/,
   ],
   "an unexpected platform package": [
@@ -125,6 +159,26 @@ const incomplete = {
       platforms[target].name = platformPackageName(targets[1]);
     },
     /contains @webrtc-node/,
+  ],
+  "a platform package for another system": [
+    ({ platforms }) => {
+      platforms[target].os = ["aix"];
+    },
+    /describes another platform/,
+  ],
+  "a platform package that does not contain the addon": [
+    ({ contents }) => delete contents[`npm-packages/${target}/webrtc_node.node`],
+    /would be published without webrtc_node\.node/,
+  ],
+  "a platform package with an empty addon": [
+    ({ contents }) => {
+      contents[`npm-packages/${target}/webrtc_node.node`] = "";
+    },
+    /would be published without webrtc_node\.node/,
+  ],
+  "a main package that was not built": [
+    ({ contents }) => delete contents["dist/index.js"],
+    /webrtc would be published without dist\/index\.js/,
   ],
   "a platform package that is not linked": [
     ({ main }) => delete main.optionalDependencies[platformPackageName(target)],

@@ -9,6 +9,7 @@
 //   npm run benchmark:compare -- --library=node-datachannel --scenario=rate
 
 const { fork } = require("node:child_process");
+const { once } = require("node:events");
 const { performance } = require("node:perf_hooks");
 const { parseArgs } = require("node:util");
 
@@ -28,8 +29,18 @@ const SCENARIOS = {
 };
 const scenario = SCENARIOS[options.scenario];
 if (!scenario) throw new Error(`--scenario must be one of ${Object.keys(SCENARIOS).join(", ")}`);
-const size = Number(options.size ?? scenario.size);
-const messages = Number(options.messages ?? scenario.messages);
+
+function positiveInteger(name, max) {
+  const value = Number(options[name] ?? scenario[name]);
+  if (!Number.isInteger(value) || value < 1 || value > max) {
+    throw new Error(`--${name} must be an integer from 1 to ${max}`);
+  }
+  return value;
+}
+const size = positiveInteger("size", 256 * 1024);
+const messages = positiveInteger("messages", 100_000_000);
+// The benchmark fails when nothing moves for this long.
+const STALL_TIMEOUT_MS = 30_000;
 const HIGH_WATER = 1024 * 1024;
 const LOW_WATER = 256 * 1024;
 
@@ -98,6 +109,7 @@ function receiver() {
       if (received === expected) finish();
     };
   };
+  process.on("disconnect", () => process.exit());
   process.on("message", async (message) => {
     if (message.kind === "offer") {
       await peer.setRemoteDescription(message.description);
@@ -108,19 +120,45 @@ function receiver() {
     } else if (message.kind === "expect") {
       expected = message.count;
       if (received === expected) finish();
-    } else if (message.kind === "exit") {
-      peer.close();
-      setTimeout(() => process.exit(0), 50);
     }
   });
 }
 
 async function sender() {
+  const peer = new RTCPeerConnection();
   const child = fork(__filename, process.argv.slice(2), {
     env: { ...process.env, BENCHMARK_COMPARE_ROLE: "receiver" },
   });
+  const exited = once(child, "exit");
+  exited.catch(() => {});
+  let phase = "connecting";
+  let watchdog;
+  const failed = new Promise((_, reject) => {
+    watchdog = setTimeout(
+      () => reject(new Error(`No progress for ${STALL_TIMEOUT_MS} ms while ${phase}`)),
+      STALL_TIMEOUT_MS,
+    );
+    child.on("error", reject);
+    child.on("exit", (code, signal) =>
+      reject(new Error(`The receiver exited while ${phase} (${signal ?? code})`)),
+    );
+  });
+  const progress = (next = phase) => {
+    phase = next;
+    watchdog.refresh();
+  };
+  try {
+    return await Promise.race([measure(peer, child, progress), failed]);
+  } finally {
+    clearTimeout(watchdog);
+    peer.close();
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await Promise.allSettled([exited]);
+  }
+}
+
+async function measure(peer, child, progress) {
   const waiting = new Map();
-  const peer = new RTCPeerConnection();
   child.on("message", (message) => {
     if (message.kind === "candidate") {
       peer.addIceCandidate(message.candidate).catch(() => {});
@@ -143,6 +181,7 @@ async function sender() {
   child.send({ kind: "offer", description: peer.localDescription.toJSON() });
   await peer.setRemoteDescription((await answered).description);
   await opened;
+  progress("sending");
 
   let result;
   if (options.scenario === "pingpong") {
@@ -156,6 +195,7 @@ async function sender() {
       });
       channel.send(payload);
       await echoed;
+      progress();
       samples.push(performance.now() - start);
     }
     const usage = stop();
@@ -182,10 +222,12 @@ async function sender() {
         await new Promise((resolve) => {
           channel.onbufferedamountlow = resolve;
         });
+        progress();
       }
     }
     // The native worker still sends after the last send() call returns.
     const queued = stop.sample();
+    progress("waiting for the last messages");
     const remote = await done;
     const usage = stop();
     const seconds = remote.wallMs / 1000;
@@ -204,25 +246,17 @@ async function sender() {
   const rounded = Object.fromEntries(
     Object.entries(result).map(([key, value]) => [key, Number(value.toFixed(3))]),
   );
-  console.log(
-    JSON.stringify({
-      library: options.library,
-      scenario: options.scenario,
-      size,
-      messages,
-      ...rounded,
-    }),
-  );
-  child.send({ kind: "exit" });
-  peer.close();
-  setTimeout(() => process.exit(0), 100);
+  return { library: options.library, scenario: options.scenario, size, messages, ...rounded };
 }
 
 if (process.env.BENCHMARK_COMPARE_ROLE === "receiver") {
   receiver();
 } else {
-  sender().catch((error) => {
-    console.error(error);
-    process.exit(1);
-  });
+  sender().then(
+    (result) => console.log(JSON.stringify(result)),
+    (error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    },
+  );
 }

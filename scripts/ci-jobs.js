@@ -26,8 +26,8 @@ function selectJobs(paths) {
     paths.some(
       (file) =>
         file.startsWith("test/") ||
-        // The native tests run the example that also checks published installs.
-        file === "examples/datachannel.js" ||
+        // The native tests run the examples.
+        /^examples\/.+\.js$/.test(file) ||
         [
           "index.d.ts",
           "scripts/check-api-surface.js",
