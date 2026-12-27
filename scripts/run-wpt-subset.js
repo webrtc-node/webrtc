@@ -812,7 +812,12 @@ async function runFile(spec) {
       throw new Error(`${message} expected ${actual} <= ${expected}`.trim());
   };
   sandbox.assert_approx_equals = (actual, expected, epsilon, message = "") => {
-    if (Math.abs(actual - expected) > epsilon) {
+    // As in testharness.js, the tolerance only applies to finite numbers.
+    const close =
+      Number.isFinite(actual) || Number.isFinite(expected)
+        ? Math.abs(actual - expected) <= epsilon
+        : Object.is(actual, expected);
+    if (typeof actual !== "number" || !close) {
       throw new Error(`${message} expected ${actual} within ${epsilon} of ${expected}`.trim());
     }
   };

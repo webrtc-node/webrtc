@@ -15,6 +15,7 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { parseArgs } = require("node:util");
+const { PREBUILT_TARGETS, platformPackageName } = require("../dist/native/target");
 
 const root = path.resolve(__dirname, "..");
 const { values } = parseArgs({
@@ -60,23 +61,53 @@ async function remoteShasum(name, version) {
   return (await response.json()).dist.shasum;
 }
 
-async function main() {
-  const platformDirectories = fs
-    .readdirSync(path.resolve(values.packages), { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => path.join(path.resolve(values.packages), entry.name))
-    .sort();
-  if (platformDirectories.length === 0) throw new Error(`no packages under ${values.packages}`);
-  const rootManifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  if (!rootManifest.optionalDependencies) {
+const readManifest = (directory) =>
+  JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
+
+// A stale, missing or extra platform package would leave some users without a
+// binary, so the set has to match this release before the registry is contacted.
+function platformPackages() {
+  const packages = path.resolve(values.packages);
+  const { version, optionalDependencies } = readManifest(root);
+  if (!optionalDependencies) {
     throw new Error("package.json has no optionalDependencies; run platform-packages.js link");
   }
+  const targets = PREBUILT_TARGETS.map(({ target }) => target).sort();
+  const directories = fs
+    .readdirSync(packages, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name);
+  const missing = targets.filter((target) => !directories.includes(target));
+  const unexpected = directories.filter((name) => !targets.includes(name));
+  if (missing.length > 0) throw new Error(`missing platform packages: ${missing.join(", ")}`);
+  if (unexpected.length > 0) {
+    throw new Error(`unexpected platform packages: ${unexpected.join(", ")}`);
+  }
 
+  const names = targets.map(platformPackageName);
+  const linked = Object.keys(optionalDependencies).sort();
+  if (linked.join() !== [...names].sort().join()) {
+    throw new Error("optionalDependencies do not match the platform packages");
+  }
+  for (const [index, target] of targets.entries()) {
+    const manifest = readManifest(path.join(packages, target));
+    const name = names[index];
+    if (manifest.name !== name || manifest.version !== version) {
+      throw new Error(
+        `${target} contains ${manifest.name}@${manifest.version}, not ${name}@${version}`,
+      );
+    }
+    if (optionalDependencies[name] !== version) {
+      throw new Error(`package.json links ${name}@${optionalDependencies[name]}, not ${version}`);
+    }
+  }
+  return targets.map((target) => path.join(packages, target));
+}
+
+async function main() {
   const plan = [];
-  for (const directory of [...platformDirectories, root]) {
-    const { name, version } = JSON.parse(
-      fs.readFileSync(path.join(directory, "package.json"), "utf8"),
-    );
+  for (const directory of [...platformPackages(), root]) {
+    const { name, version } = readManifest(directory);
     const local = localShasum(directory);
     const remote = await remoteShasum(name, version);
     if (remote !== null && remote !== local) {

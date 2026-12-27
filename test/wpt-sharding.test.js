@@ -255,6 +255,22 @@ test("cleanup failures reach the report even with an incomplete selection", (t) 
   assert.match(markdown, /fixture failure/);
 });
 
+test("approximate equality fails for values that are not finite", (t) => {
+  const { child, summary } = runWorkerFixture(
+    t,
+    `
+    test(() => assert_approx_equals(NaN, 5, 1), "NaN actual");
+    test(() => assert_approx_equals(5, NaN, 1), "NaN expected");
+    test(() => assert_approx_equals(Infinity, 5, 1), "infinite actual");
+    test(() => assert_approx_equals(Infinity, Infinity, 1), "same infinity");
+    test(() => assert_approx_equals(5.5, 5, 1), "close");
+  `,
+  );
+  assert.equal(child.status, 1);
+  const failed = summary.results.filter(({ status }) => status !== "PASS").map((r) => r.name);
+  assert.deepEqual(failed.sort(), ["NaN actual", "NaN expected", "infinite actual"]);
+});
+
 test("one matching selector cannot hide an unknown exact subtest", (t) => {
   const { child } = runWorkerFixture(t, 'test(() => {}, "valid#name");', [
     "webrtc/fixture.html#valid#name",

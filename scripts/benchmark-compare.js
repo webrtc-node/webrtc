@@ -56,8 +56,7 @@ function meter() {
     peakRss = Math.max(peakRss, process.memoryUsage().rss);
   }, 20);
   timer.unref();
-  return () => {
-    clearInterval(timer);
+  const sample = () => {
     const used = process.cpuUsage(cpu);
     return {
       wallMs: performance.now() - start,
@@ -66,6 +65,12 @@ function meter() {
       peakRssMiB: Math.max(peakRss, process.memoryUsage().rss) / 1048576,
     };
   };
+  const stop = () => {
+    clearInterval(timer);
+    return sample();
+  };
+  stop.sample = sample;
+  return stop;
 }
 
 function forwardCandidates(peer, send) {
@@ -179,13 +184,17 @@ async function sender() {
         });
       }
     }
-    const usage = stop();
+    // The native worker still sends after the last send() call returns.
+    const queued = stop.sample();
     const remote = await done;
+    const usage = stop();
     const seconds = remote.wallMs / 1000;
     result = {
       messagesPerSecond: messages / seconds,
       mibPerSecond: (messages * size) / 1048576 / seconds,
+      // Until every message arrived. The second value stops at the last send() call.
       senderCpuUsPerMessage: (usage.cpuMs * 1000) / messages,
+      senderCpuUsPerMessageUntilQueued: (queued.cpuMs * 1000) / messages,
       receiverCpuUsPerMessage: (remote.cpuMs * 1000) / messages,
       senderEventLoopUtilization: usage.elu,
       receiverEventLoopUtilization: remote.elu,
