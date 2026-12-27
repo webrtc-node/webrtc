@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <ctime>
 #include <iomanip>
 #include <limits>
 #include <memory>
@@ -90,14 +91,16 @@ EvpPkeyPtr GenerateRsaKey(uint32_t modulusLength) {
 	return EvpPkeyPtr(keyRaw, EVP_PKEY_free);
 }
 
-long ExpirationSecondsFromMilliseconds(double expiresMs) {
+// Certificates store whole seconds. The lifetime starts now, after the key was generated.
+time_t ExpirationTime(double expiresMs) {
+	const auto now = std::chrono::system_clock::now().time_since_epoch();
+	const double nowMs =
+	    static_cast<double>(std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
 	if (expiresMs <= 0)
-		return 0;
-	double seconds = std::ceil(expiresMs / 1000.0);
-	constexpr double maxLongSeconds = 2147483647.0;
-	if (seconds > maxLongSeconds)
-		seconds = maxLongSeconds;
-	return static_cast<long>(seconds);
+		return static_cast<time_t>(std::floor(nowMs / 1000.0));
+	const double seconds = (nowMs + expiresMs) / 1000.0;
+	// The nearest second could already be over for a very short lifetime.
+	return static_cast<time_t>(expiresMs < 1000 ? std::ceil(seconds) : std::round(seconds));
 }
 
 std::string FingerprintForCertificate(X509 *certificate) {
@@ -117,15 +120,14 @@ std::string FingerprintForCertificate(X509 *certificate) {
 }
 
 double CertificateExpirationMilliseconds(X509 *certificate) {
+	std::unique_ptr<ASN1_TIME, decltype(&ASN1_TIME_free)> epoch(ASN1_TIME_set(nullptr, 0),
+	                                                            ASN1_TIME_free);
 	int days = 0;
 	int seconds = 0;
-	if (ASN1_TIME_diff(&days, &seconds, nullptr, X509_get0_notAfter(certificate)) != 1)
+	if (!epoch ||
+	    ASN1_TIME_diff(&days, &seconds, epoch.get(), X509_get0_notAfter(certificate)) != 1)
 		throw std::runtime_error("Failed to read certificate expiration");
-
-	const auto now = std::chrono::system_clock::now().time_since_epoch();
-	const auto remaining = std::chrono::hours(days * 24LL) + std::chrono::seconds(seconds);
-	return static_cast<double>(
-	    std::chrono::duration_cast<std::chrono::milliseconds>(now + remaining).count());
+	return (days * 86400.0 + seconds) * 1000.0;
 }
 
 X509Ptr ReadCertificate(const std::string &certificatePem) {
@@ -176,8 +178,8 @@ CertificateMaterial GenerateCertificateMaterial(const std::string &algorithm, ui
 	auto serial = std::chrono::system_clock::now().time_since_epoch().count();
 	ASN1_INTEGER_set(X509_get_serialNumber(certificate.get()), static_cast<long>(serial & 0x7fffffff));
 	X509_gmtime_adj(X509_get_notBefore(certificate.get()), -3600);
-	X509_gmtime_adj(X509_get_notAfter(certificate.get()),
-	                ExpirationSecondsFromMilliseconds(expiresMs));
+	if (!ASN1_TIME_set(X509_get_notAfter(certificate.get()), ExpirationTime(expiresMs)))
+		throw std::runtime_error("Failed to set certificate expiration");
 	CheckOpenSsl(X509_set_pubkey(certificate.get(), key.get()), "Failed to set certificate public key");
 
 	X509_NAME *name = X509_get_subject_name(certificate.get());

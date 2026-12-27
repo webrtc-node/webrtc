@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+
 import type { RTCDataChannel } from "./data-channel";
 import type { RTCError } from "./errors";
 import { extendGlobalInterface, makeDOMException } from "./errors";
@@ -14,6 +16,7 @@ interface ListenerEntry {
   capture: boolean;
   removed: boolean;
   order: number;
+  ignoreSignal?: () => void;
 }
 
 // Any object with a string type can be dispatched, not only SimpleEvent.
@@ -174,7 +177,7 @@ export class SimpleEventTarget {
     if (
       !listeners.some((listener) => listener.callback === callback && listener.capture === capture)
     ) {
-      const listener = {
+      const listener: ListenerEntry = {
         callback: callback as EventListenerValue,
         once,
         capture,
@@ -183,27 +186,10 @@ export class SimpleEventTarget {
       };
       listeners.push(listener);
       added = true;
-      if (signal) this._removeOnAbort(signal, key, listener);
+      if (signal) listener.ignoreSignal = removeOnAbort(signal, this, key, listener);
     }
     if (added && typeof this._eventListenerAdded === "function") this._eventListenerAdded(key);
     if (added) this._refreshEventInterest?.();
-  }
-
-  // The signal can outlive this target, so it must not keep it in memory.
-  _removeOnAbort(signal: AbortSignal, type: string, listener: ListenerEntry): void {
-    const target = new WeakRef(this);
-    const added = new WeakRef(listener);
-    signal.addEventListener(
-      "abort",
-      () => {
-        const entry = added.deref();
-        // The same callback may have been added again without the signal.
-        if (entry && !entry.removed) {
-          target.deref()?.removeEventListener(type, entry.callback, entry.capture);
-        }
-      },
-      { once: true },
-    );
   }
 
   removeEventListener(type: unknown, callback: unknown, options: unknown = undefined): void {
@@ -215,8 +201,9 @@ export class SimpleEventTarget {
       (listener) => listener.callback === callback && listener.capture === capture,
     );
     if (index !== -1) {
-      listeners[index].removed = true;
-      listeners.splice(index, 1);
+      const [listener] = listeners.splice(index, 1);
+      listener.removed = true;
+      listener.ignoreSignal?.();
       if (typeof this._eventListenerRemoved === "function") this._eventListenerRemoved(key);
       this._refreshEventInterest?.();
     }
@@ -270,6 +257,29 @@ export class SimpleEventTarget {
         typeof (this as unknown as Record<string, unknown>)[`on${type}`] === "function",
     );
   }
+}
+
+const collectedListeners = new FinalizationRegistry((ignoreSignal: () => void) => ignoreSignal());
+
+// The signal can outlive the target, so it must not keep it in memory.
+function removeOnAbort(
+  signal: AbortSignal,
+  target: SimpleEventTarget,
+  type: string,
+  listener: ListenerEntry,
+): () => void {
+  const targetRef = new WeakRef(target);
+  const listenerRef = new WeakRef(listener);
+  const onAbort = () => {
+    const entry = listenerRef.deref();
+    if (entry) targetRef.deref()?.removeEventListener(type, entry.callback, entry.capture);
+  };
+  // Other abort listeners can't stop this one. Node.js before 20.5 doesn't have it.
+  if (EventEmitter.addAbortListener) EventEmitter.addAbortListener(signal, onAbort);
+  else signal.addEventListener("abort", onAbort, { once: true });
+  const ignoreSignal = () => signal.removeEventListener("abort", onAbort);
+  collectedListeners.register(listener, ignoreSignal);
+  return ignoreSignal;
 }
 
 function listenerSignal(options: unknown): AbortSignal | undefined {

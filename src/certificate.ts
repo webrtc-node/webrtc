@@ -10,9 +10,11 @@ export interface CertificateFingerprint {
   value: string;
 }
 
-export interface CertificatePemMaterial {
+export interface CertificateMaterial {
   certificatePem: string;
   keyPem: string;
+  // Applications can delete the public property.
+  expires: number;
 }
 
 export interface NormalizedCertificateAlgorithm {
@@ -20,10 +22,9 @@ export interface NormalizedCertificateAlgorithm {
   modulusLength?: number;
 }
 
-export const certificateMaterial = new WeakMap<RTCCertificate, CertificatePemMaterial>();
+export const certificateMaterial = new WeakMap<RTCCertificate, CertificateMaterial>();
 
-export interface RTCCertificateInit extends CertificatePemMaterial {
-  expires: number;
+export interface RTCCertificateInit extends CertificateMaterial {
   algorithm: string;
   fingerprints: readonly CertificateFingerprint[];
 }
@@ -46,6 +47,7 @@ export class RTCCertificate {
     certificateMaterial.set(this, {
       certificatePem: init.certificatePem,
       keyPem: init.keyPem,
+      expires: init.expires,
     });
   }
 
@@ -54,7 +56,7 @@ export class RTCCertificate {
   }
 }
 
-export function getCertificateMaterial(certificate: unknown): CertificatePemMaterial | undefined {
+export function getCertificateMaterial(certificate: unknown): CertificateMaterial | undefined {
   return certificate instanceof RTCCertificate ? certificateMaterial.get(certificate) : undefined;
 }
 
@@ -67,7 +69,7 @@ export function sameCertificateSet(
 }
 
 const DEFAULT_CERTIFICATE_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
-// Matches maxLongSeconds in src/native/certificate.cc.
+// About 68 years, which fits every platform's certificate dates.
 const MAX_CERTIFICATE_LIFETIME_MS = 0x7fffffff * 1000;
 
 function normalizeCertificateLifetime(value: unknown): number {
@@ -190,10 +192,9 @@ export function certificatePemToArrayBuffer(pem: string): ArrayBuffer {
 export async function generateCertificate(input: unknown): Promise<RTCCertificate> {
   const { name, modulusLength } = normalizeCertificateAlgorithm(input);
   const expiresMs = normalizeCertificateLifetime((input as { expires?: unknown }).expires);
-  const expires = Date.now() + expiresMs;
   const material = await native.generateCertificate({ algorithm: name, modulusLength, expiresMs });
   return new RTCCertificate(kInternalConstruct, {
-    expires,
+    expires: material.expires,
     algorithm: name,
     fingerprints: material.fingerprints,
     certificatePem: material.certificatePem,

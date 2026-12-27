@@ -54,6 +54,8 @@ void webrtc.Event;
 void webrtc.EventTarget;
 
 const description = new RTCSessionDescription({ type: "offer", sdp: "v=0\r\n" });
+description.sdp = `${description.sdp}s=-\r\n`;
+description.type = "answer";
 const candidate = new RTCIceCandidate({
   candidate: "candidate:1 1 UDP 1 127.0.0.1 9 typ host",
   sdpMid: "0",

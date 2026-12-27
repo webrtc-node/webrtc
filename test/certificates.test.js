@@ -111,16 +111,62 @@ test("the expiry of a certificate cannot be changed", async () => {
   });
 });
 
+test("the expiry is checked without the public property", async () => {
+  const generated = await RTCPeerConnection.generateCertificate({
+    name: "ECDSA",
+    namedCurve: "P-256",
+  });
+  const { certificatePem, keyPem } = certificateMaterial.get(generated);
+  const expired = [
+    await RTCPeerConnection.generateCertificate({ name: "ECDSA", namedCurve: "P-256", expires: 0 }),
+    nonstandard.importCertificate({ certificatePem, privateKeyPem: keyPem, expires: Date.now() }),
+  ];
+  for (const certificate of expired) {
+    for (const change of [
+      () => Object.defineProperty(certificate, "expires", { value: Date.now() + 60_000 }),
+      () => delete certificate.expires,
+    ]) {
+      change();
+      assert.throws(() => new RTCPeerConnection({ certificates: [certificate] }), {
+        name: "InvalidAccessError",
+      });
+    }
+  }
+  delete generated.expires;
+  new RTCPeerConnection({ certificates: [generated] }).close();
+});
+
 test("the reported expiry matches the certificate", async () => {
-  for (const expires of [60_000, Number.MAX_SAFE_INTEGER]) {
+  for (const expires of [0, 1, 60_000, Number.MAX_SAFE_INTEGER]) {
     const certificate = await RTCPeerConnection.generateCertificate({
       name: "ECDSA",
       namedCurve: "P-256",
       expires,
     });
     const { validTo } = new X509Certificate(certificateMaterial.get(certificate).certificatePem);
-    assert.ok(Math.abs(Date.parse(validTo) - certificate.expires) < 5000, validTo);
+    assert.equal(certificate.expires, Date.parse(validTo));
   }
+});
+
+test("a certificate that waited for a worker keeps its lifetime", () => {
+  const script = `
+    const { RTCPeerConnection } = require(${JSON.stringify(path.resolve(__dirname, ".."))});
+    const rsa = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256", modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]) };
+    const queue = Array.from({ length: 40 }, () => RTCPeerConnection.generateCertificate(rsa));
+    let queueDone;
+    Promise.all(queue).then(() => { queueDone = Date.now(); });
+    RTCPeerConnection.generateCertificate({ name: "ECDSA", namedCurve: "P-256", expires: 1000 })
+      .then(({ expires }) => console.log(expires - queueDone));
+  `;
+  const result = spawnSync(process.execPath, ["-e", script], {
+    encoding: "utf8",
+    env: { ...process.env, UV_THREADPOOL_SIZE: "1" },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  // Certificates store whole seconds, and the queue is reported with some delay.
+  const lifetime = Number(result.stdout);
+  assert.ok(lifetime > 0 && lifetime < 2500, `${lifetime} ms`);
 });
 
 test("generating an RSA certificate does not block JavaScript", async () => {

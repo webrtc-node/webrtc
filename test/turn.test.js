@@ -51,6 +51,45 @@ test("peers that only use relays exchange data through a TURN server", {
   assert.ok(stats.relayed > 200, `${stats.relayed} datagrams were relayed`);
 });
 
+test("the case of a server URL does not matter", { timeout: 60000 }, async (t) => {
+  const { url, stats } = await createTurnServer(t);
+  const mixed = `${url.replace("turn:", "TuRn:").split("?")[0]}?TransPort=UDP`;
+  const servers = { iceServers: [{ urls: mixed, ...account }], iceTransportPolicy: "relay" };
+  const relayed = async (peer) => /typ relay/.test((await describe(peer)).sdp);
+
+  const constructed = createPeer(t, mixed);
+  constructed.createDataChannel("constructor");
+  assert.equal(await relayed(constructed), true);
+  assert.equal(constructed.getConfiguration().iceServers[0].urls[0], mixed);
+
+  const configured = new RTCPeerConnection();
+  t.after(() => configured.close());
+  configured.setConfiguration(servers);
+  configured.createDataChannel("configuration");
+  assert.equal(await relayed(configured), true);
+  assert.equal(stats.allocations, 2);
+
+  // A restart gathers with the servers of the time.
+  const restarted = new RTCPeerConnection();
+  t.after(() => restarted.close());
+  const answerer = new RTCPeerConnection();
+  t.after(() => answerer.close());
+  const channel = restarted.createDataChannel("restart");
+  const opened = once(channel, "open");
+  await answerer.setRemoteDescription(await describe(restarted));
+  await restarted.setRemoteDescription(await describe(answerer));
+  await opened;
+  restarted.setConfiguration(servers);
+  restarted.restartIce();
+  const relay = new Promise((resolve) => {
+    restarted.addEventListener("icecandidate", ({ candidate }) => {
+      if (candidate?.type === "relay") resolve();
+    });
+  });
+  await restarted.setLocalDescription();
+  await relay;
+});
+
 test("a TURN server that rejects the password yields no candidates", {
   timeout: 60000,
 }, async (t) => {
