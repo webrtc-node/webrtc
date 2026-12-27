@@ -131,19 +131,21 @@ TURN UDP endpoint before native candidate gathering starts.
 
 `RTCPeerConnection.generateCertificate()` and `RTCCertificate` are implemented
 as native-backed WebRTC objects with generated PEM/key material, expiration,
-and fingerprint accessors. `RTCPeerConnection` validates expired certificates,
+and fingerprint accessors. The lifetime starts when the key has been generated, and
+`expires` is the end of the X.509 certificate, in whole seconds. `RTCPeerConnection` validates expired certificates,
 rejects `setConfiguration()` calls that change the certificate set, and passes
 the first configured certificate into libdatachannel's `rtc::Configuration` so
 the generated DTLS fingerprint appears in local SDP. A peer connection created
-without certificates takes an ECDSA certificate that native code pre-generates
-on a background thread, so key generation does not run on the JavaScript thread;
-each connection still gets its own certificate.
+without certificates takes its own ECDSA certificate from a small stock that a
+background thread fills. The first connection starts that thread, and a burst can
+use up the stock. The certificate is then generated on the JavaScript thread, which
+took about 2 ms the first time and 0.2 ms after that on Linux x64.
 
 Certificate generation supports object-form ECDSA P-256 and RSA SHA-256
 algorithms. String-form WebCrypto `AlgorithmIdentifier` values are rejected.
 RSA keys use the public exponent 65537, the only one that WebRTC requires. Any
-other `publicExponent` gives `NotSupportedError`; it may also be left out. Keys
-are generated outside the JavaScript thread. `expires` is limited to about 68
+other `publicExponent` gives `NotSupportedError`; it may also be left out.
+`generateCertificate()` always creates its keys outside the JavaScript thread. `expires` is limited to about 68
 years, and the certificate reports the limited value.
 
 libdatachannel accepts one certificate/key pair for a peer connection. The W3C
@@ -224,6 +226,16 @@ the terminal states as soon as the channels have closed, instead of reproducing
 those timers. State change events fire only when the reported value changes, and
 `close()` fires no state change events.
 
+## Rejected data sections
+
+A peer that answers with port 0 for the data section, or offers that later, ends the
+data transport. As in Chrome, every channel fires `closing`, `error` and `close`,
+`sctp` becomes `null`, and an offer without a usable data section gives an answer
+without one. A new channel can be negotiated afterwards.
+
+Impact: `negotiationneeded` fires when a new channel is created. Chrome also fires it
+right after the rejection, although nothing is left to negotiate.
+
 ## Data channel closing
 
 libdatachannel does not expose a native `closing` ready state. Calling
@@ -279,7 +291,8 @@ listeners are not implemented, and events have no `timeStamp`, `eventPhase` or
 `isTrusted`.
 
 `dispatchEvent()` accepts events created with the global `Event` and
-`MessageEvent` classes, but `stopImmediatePropagation()` has no effect on these.
+`MessageEvent` classes. `stopImmediatePropagation()` stops these too, unless it was
+called before the dispatch.
 The events that this package fires are its own classes. `instanceof` accepts them
 as `Event`, but not as `MessageEvent`. The peer connection, its channels and its
 transports are `EventTarget` instances, and `RTCError` is a `DOMException`. The

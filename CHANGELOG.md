@@ -10,28 +10,47 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `send()` counts what SCTP still has to send towards the limit of 64 MiB for each
   channel, then throws `OperationError`. A stalled network could make the queue
-  grow past the limit before.
+  grow past the limit before. Empty messages count too.
 - `generateCertificate()` no longer blocks JavaScript while it creates an RSA key.
 - `RTCCertificate.expires` is read-only, as in browsers.
 - `generateCertificate()` rejects RSA public exponents other than 65537 with
   `NotSupportedError`. They were ignored before.
 - `nonstandard.configurePeerConnection()` rejects a `maxMessageSize` of 0. No channel
-  could open with it.
+  could open with it. `createDataChannel()` throws `OperationError` when the label and
+  protocol do not fit in that size.
+- `nonstandard.setLocalIceCredentials()` can be called again until
+  `setLocalDescription()` applies the credentials. Descriptions created before the
+  last call are rejected.
+- `send()` statistics count a message when it is handed to the transport, so a Blob
+  that cannot be read is not counted.
+- Update the pinned libdatachannel revision to `724d78c` and usrsctp to `483df45`.
 
 ### Fixed
 
+- When the remote peer rejects the data section, the channels close and `sctp` becomes
+  `null`, as in Chrome. They stayed open but could not send before.
 - `addIceCandidate()` and `setRemoteDescription()` reject candidates whose component,
-  priority or port is not a valid number. A malformed candidate added before the
-  answer no longer makes `setLocalDescription()` fail after the answer was applied,
-  or drop the candidates after it.
+  priority, port, related port or TCP type is not valid. A malformed candidate added
+  before the answer no longer makes `setLocalDescription()` fail after the answer was
+  applied, or drop the candidates after it.
 - The members of an ICE candidate are read once and converted as in browsers.
+- Rolling back an offer keeps the candidates of the connection that exists, and removes
+  those of the offer. Copies of a candidate count once towards the limit, whichever
+  way they name their section.
 - Changing the `sdp` or `type` of a description that the connection returned no longer
-  changes the connection.
+  changes the connection. The TypeScript declarations allow the change.
 - `setLocalDescription()` without arguments uses the credentials from
   `nonstandard.setLocalIceCredentials()`.
-- A certificate reports the expiry that it really has when `expires` is very large.
+- A certificate reports the expiry that it really has, and its lifetime starts when the
+  key is ready. The expiry is checked even if the property was deleted.
+- `close()` of a channel ends within 60 seconds, even when a Blob is never read.
+- ICE server URLs work with any mix of upper and lower case.
+- Listeners with an abort signal are removed when another abort listener stops the
+  event, and leave nothing on the signal once they are removed.
 - The recovery of a lost `open` event works again after an attempt ran out of time.
-- The `backpressure` and `two-processes` examples fail when nothing is delivered.
+- The `backpressure` and `two-processes` examples fail when nothing is delivered. The
+  browser example rejects offers without a data channel, and closes peers that never
+  connect.
 
 ## [1.0.2] - 2026-12-27
 
