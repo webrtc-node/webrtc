@@ -181,6 +181,7 @@ test("generating an RSA certificate does not block JavaScript", async () => {
   await generated;
 });
 
+// Far more keys than can be generated before the timeout.
 const exits = {
   "a process that exits": "generate(); setImmediate(() => process.exit(0));",
   "a worker that is terminated": `
@@ -201,7 +202,7 @@ for (const [name, script] of Object.entries(exits)) {
         "-e",
         `const { RTCPeerConnection } = require(".");
         const generate = () => {
-          for (let i = 0; i < 40; i++) {
+          for (let i = 0; i < 200; i++) {
             RTCPeerConnection.generateCertificate({
               name: "RSASSA-PKCS1-v1_5",
               hash: "SHA-256",

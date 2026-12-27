@@ -189,10 +189,31 @@ export function certificatePemToArrayBuffer(pem: string): ArrayBuffer {
   return raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer;
 }
 
+// A worker thread that is terminated waits for every key that was handed to the libuv
+// thread pool, so only a few are. This also leaves threads for files and DNS.
+const MAX_RUNNING_GENERATIONS = 2;
+let runningGenerations = 0;
+const waitingGenerations: (() => void)[] = [];
+
+async function generateMaterial(
+  options: Parameters<typeof native.generateCertificate>[0],
+): Promise<NativeCertificateMaterial> {
+  if (runningGenerations < MAX_RUNNING_GENERATIONS) runningGenerations += 1;
+  else await new Promise<void>((resolve) => waitingGenerations.push(resolve));
+  try {
+    return await native.generateCertificate(options);
+  } finally {
+    // The next one takes over the place of this one.
+    const next = waitingGenerations.shift();
+    if (next) next();
+    else runningGenerations -= 1;
+  }
+}
+
 export async function generateCertificate(input: unknown): Promise<RTCCertificate> {
   const { name, modulusLength } = normalizeCertificateAlgorithm(input);
   const expiresMs = normalizeCertificateLifetime((input as { expires?: unknown }).expires);
-  const material = await native.generateCertificate({ algorithm: name, modulusLength, expiresMs });
+  const material = await generateMaterial({ algorithm: name, modulusLength, expiresMs });
   return new RTCCertificate(kInternalConstruct, {
     expires: material.expires,
     algorithm: name,
