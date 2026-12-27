@@ -92,6 +92,6 @@ http
       response.end(error.message);
     }
   })
-  .listen(PORT, "localhost", function () {
+  .listen(PORT, "127.0.0.1", function () {
     console.log(`Open http://localhost:${this.address().port}`);
   });
