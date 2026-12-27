@@ -74,9 +74,7 @@ export function rollbackCandidateGathering(pc: RTCPeerConnection, nativeBacked: 
 export function restoreLocalTransportAfterRollback(pc: RTCPeerConnection) {
   // An established data transport keeps its ICE generation when an offer is
   // rolled back. Discard the offer's registration, not that generation.
-  const established =
-    hasDataMediaSection(pc._currentLocalDescription) &&
-    hasDataMediaSection(pc._currentRemoteDescription);
+  const established = pc._isDataNegotiated();
   if (!established) pc._localIceCandidates = [];
   unregisterLocalDescriptionsForPairing(pc, { keepPeer: established });
   if (established) registerLocalDescriptionForPairing(pc);
@@ -109,7 +107,7 @@ export function rollbackRemoteDescription(pc: RTCPeerConnection) {
 
 export async function implicitRollbackLocalDescription(pc: RTCPeerConnection) {
   const previousState = pc._signalingState;
-  const rollingBackInitialOffer = !hasDataMediaSection(pc._currentLocalDescription);
+  const rollingBackInitialOffer = !pc._isDataNegotiated();
   const nativeBackedRollback =
     !pc._jsOnlyIceRestartOfferPending &&
     (hasDataMediaSection(pc._localDescription) ||

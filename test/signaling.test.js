@@ -694,6 +694,45 @@ test("a lost peer keeps the failed ICE state when native closes the transport", 
   assert.deepEqual(states, ["checking", "connected", "failed"]);
 });
 
+test("an accessor on a returned description is never called", async (t) => {
+  const peers = [new RTCPeerConnection(), new RTCPeerConnection()];
+  t.after(() => {
+    for (const peer of peers) peer.close();
+  });
+  const [offerer, answerer] = peers;
+  let calls = 0;
+  const replaceFields = (description) => {
+    for (const name of ["sdp", "type"]) {
+      Object.defineProperty(description, name, {
+        get() {
+          calls++;
+          throw new Error("called");
+        },
+      });
+    }
+  };
+  const channel = offerer.createDataChannel("accessors");
+  const opened = once(channel, "open");
+  await offerer.setLocalDescription();
+  replaceFields(offerer.localDescription);
+  while (offerer.iceGatheringState !== "complete") await once(offerer, "icegatheringstatechange");
+  const offer = offerer.localDescription.toJSON();
+  replaceFields(offerer.localDescription);
+  await offerer.setLocalDescription();
+  await answerer.setRemoteDescription(offer);
+  replaceFields(answerer.remoteDescription);
+  await answerer.setLocalDescription();
+  while (answerer.iceGatheringState !== "complete") await once(answerer, "icegatheringstatechange");
+  const answer = answerer.localDescription.toJSON();
+  replaceFields(answerer.currentLocalDescription);
+  await offerer.setRemoteDescription(answer);
+  replaceFields(offerer.currentRemoteDescription);
+  if (channel.readyState !== "open") await opened;
+  const { iceTransport } = offerer.sctp.transport;
+  assert.ok(iceTransport.getLocalParameters() && iceTransport.getRemoteParameters());
+  assert.equal(calls, 0);
+});
+
 test("changing a returned description does not change the connection", async (t) => {
   const peers = [new RTCPeerConnection(), new RTCPeerConnection()];
   t.after(() => {

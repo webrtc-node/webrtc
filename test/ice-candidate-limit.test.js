@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const test = require("node:test");
 const { RTCPeerConnection } = require("..");
+const { connectedPeers, exchange, gathered, negotiated, opened } = require("./fixtures/peers");
 
 async function offerWithCandidates(t, line) {
   const offerer = new RTCPeerConnection();
@@ -142,4 +143,100 @@ test("repeated candidates do not use up the limit", async (t) => {
   for (let i = 0; i < 400; i += 1) await answerer.addIceCandidate(candidate(1));
   await answerer.addIceCandidate(candidate(2));
   assert.equal(answerer._remoteCandidatesForwardedToNative, before + 2);
+});
+
+const loopback = (port) => `candidate:${port} 1 udp 1 127.0.0.1 ${port} typ host`;
+
+// Records what reaches the native peer from now on.
+function recordNativeCandidates(peer) {
+  const forwarded = [];
+  const native = peer._native;
+  const { addRemoteCandidate } = native;
+  Object.defineProperty(native, "addRemoteCandidate", {
+    value(candidate) {
+      forwarded.push(candidate.candidate);
+      return addRemoteCandidate.call(native, candidate);
+    },
+  });
+  return forwarded;
+}
+
+test("rolling back an offer keeps the candidates of the connected generation", async (t) => {
+  const peers = connectedPeers(t);
+  const [local, remote] = peers;
+  const channels = negotiated(peers);
+  await exchange(remote, local);
+  await opened(channels);
+  await Promise.all(peers.map(gathered));
+  // The end of candidates follows the last one through the signaling of this test.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const forwarded = recordNativeCandidates(local);
+  const ice = local.sctp.transport.iceTransport;
+  const limit = 400;
+  for (let round = 0; round < 2; round++) {
+    for (let index = 0; index < limit; index++)
+      await local.addIceCandidate({
+        candidate: loopback(10_000 + round * limit + index),
+        sdpMid: "0",
+      });
+    await remote.setLocalDescription();
+    await local.setRemoteDescription(remote.localDescription);
+    await local.setRemoteDescription({ type: "rollback" });
+    await remote.setLocalDescription({ type: "rollback" });
+    assert.ok(forwarded.length < limit, `${forwarded.length} candidates reached native`);
+    assert.equal(ice.getRemoteCandidates().length, limit);
+  }
+
+  // A rolled-back restart leaves none of its candidates behind.
+  const before = ice.getRemoteCandidates().map(({ candidate }) => candidate);
+  remote.restartIce();
+  await remote.setLocalDescription();
+  await local.setRemoteDescription(remote.localDescription);
+  await local.addIceCandidate({ candidate: loopback(9), sdpMid: "0" });
+  assert.ok(ice.getRemoteCandidates().length < limit);
+  await local.setRemoteDescription({ type: "rollback" });
+  assert.deepEqual(
+    ice.getRemoteCandidates().map(({ candidate }) => candidate),
+    before,
+  );
+  await local.addIceCandidate({ candidate: loopback(8), sdpMid: "0" });
+  assert.ok(forwarded.length < limit, `${forwarded.length} candidates reached native`);
+});
+
+test("copies of a candidate before the answer take one place", async (t) => {
+  const [caller, callee] = [new RTCPeerConnection(), new RTCPeerConnection()];
+  t.after(() => {
+    caller.close();
+    callee.close();
+  });
+  caller.createDataChannel("copies");
+  await caller.setLocalDescription();
+  const { type, sdp } = await caller.createOffer();
+  const [, usernameFragment] = /^a=ice-ufrag:(\S+)/m.exec(sdp);
+  const inline = loopback(5000);
+  const lines = sdp.replace(/^a=(candidate:.*|end-of-candidates)\r\n/gm, "");
+  await callee.setRemoteDescription({ type, sdp: `${lines}a=${inline}\r\n` });
+  const forwarded = recordNativeCandidates(callee);
+
+  const copies = [
+    { sdpMid: "0" },
+    { sdpMLineIndex: 0 },
+    { sdpMid: "0", sdpMLineIndex: 0 },
+    { sdpMid: "0", usernameFragment },
+  ];
+  for (const candidate of [inline, loopback(5001), `${loopback(5001)}\r\n`]) {
+    for (const copy of copies) await callee.addIceCandidate({ candidate, ...copy });
+  }
+  // With a valid mid, the index does not matter.
+  for (let sdpMLineIndex = 0; sdpMLineIndex < 400; sdpMLineIndex++) {
+    await callee.addIceCandidate({ candidate: loopback(5001), sdpMid: "0", sdpMLineIndex });
+  }
+  await callee.addIceCandidate({ candidate: loopback(5002), sdpMid: "0" });
+  await callee.setLocalDescription();
+  assert.deepEqual(forwarded, [inline, loopback(5001), loopback(5002)]);
+  const known = callee.sctp.transport.iceTransport.getRemoteCandidates();
+  assert.deepEqual(
+    known.map(({ candidate }) => candidate),
+    forwarded,
+  );
 });

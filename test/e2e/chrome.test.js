@@ -830,6 +830,58 @@ test("a page with audio and data connects through the candidates of either peer"
   }
 });
 
+// Runs in both environments.
+async function probeRejectedData() {
+  const results = [];
+  const describe = async (peer) => {
+    await peer.setLocalDescription();
+    // Chrome does not always finish gathering.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const { type, sdp } = peer.localDescription;
+    return { type, sdp };
+  };
+  const reject = ({ type, sdp }) => ({
+    type,
+    sdp: sdp
+      .replace(/^a=group:BUNDLE .*\r\n/m, "")
+      .replace(/^m=application \d+ /m, "m=application 0 "),
+  });
+  for (const side of ["first answer", "answer", "offer"]) {
+    const local = new RTCPeerConnection();
+    const remote = new RTCPeerConnection();
+    const channel = local.createDataChannel("rejected");
+    const events = [];
+    for (const type of ["closing", "error", "close"])
+      channel.addEventListener(type, () => events.push(type));
+    if (side !== "first answer") {
+      const opened = new Promise((resolve) => channel.addEventListener("open", resolve));
+      await remote.setRemoteDescription(await describe(local));
+      await local.setRemoteDescription(await describe(remote));
+      await opened;
+    }
+    if (side === "offer") {
+      await local.setRemoteDescription(reject(await describe(remote)));
+      await local.setLocalDescription();
+    } else {
+      await remote.setRemoteDescription(await describe(local));
+      await local.setRemoteDescription(reject(await describe(remote)));
+    }
+    results.push([side, local.signalingState, local.sctp, channel.readyState]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    results.push([events, local.connectionState, local.iceConnectionState]);
+    local.close();
+    remote.close();
+  }
+  return results;
+}
+
+test("a rejected data section ends the channels as in Chrome", async () => {
+  await withPage(async (page) => {
+    const browser = await page.evaluate(probeRejectedData);
+    assert.deepEqual(await probeRejectedData(), browser);
+  });
+});
+
 test("Chrome closure propagates to Node", async () => {
   await withPage(async (page) => {
     const { channel, peerConnection } = await connectNodeOfferer(page, "close");

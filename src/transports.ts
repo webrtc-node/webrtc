@@ -54,6 +54,7 @@ export class RTCIceTransport extends SimpleEventTarget {
   } | null = null;
   #signaled = new Map<string, Set<string>>();
   _selectedPairChanges = 0;
+  _retired = false;
   declare onstatechange: EventHandler;
   declare ongatheringstatechange: EventHandler;
   declare onselectedcandidatepairchange: EventHandler;
@@ -74,7 +75,7 @@ export class RTCIceTransport extends SimpleEventTarget {
   }
 
   get state(): RTCIceTransportState {
-    if (this._pc._closed) return "closed";
+    if (this._pc._closed || this._retired) return "closed";
     return this._pc.iceConnectionState;
   }
 
@@ -143,7 +144,7 @@ export class RTCIceTransport extends SimpleEventTarget {
   _retainRemoteGeneration() {
     const generations = [
       this.getRemoteParameters()?.usernameFragment,
-      firstIceParameters(this._pc.currentRemoteDescription)?.usernameFragment,
+      firstIceParameters(this._pc._currentRemoteDescription)?.usernameFragment,
     ];
     for (const key of this.#signaled.keys())
       if (!generations.includes(key)) this.#signaled.delete(key);
@@ -175,11 +176,11 @@ export class RTCIceTransport extends SimpleEventTarget {
   }
 
   getLocalParameters(): ReturnType<typeof firstIceParameters> {
-    return firstIceParameters(this._pc.localDescription);
+    return firstIceParameters(this._pc._localDescription);
   }
 
   getRemoteParameters(): ReturnType<typeof firstIceParameters> {
-    return firstIceParameters(this._pc.remoteDescription);
+    return firstIceParameters(this._pc._remoteDescription);
   }
 
   _dispatchChanges(pairChanged: boolean, stateChanged: boolean) {
@@ -194,6 +195,7 @@ export class RTCDtlsTransport extends SimpleEventTarget {
   iceTransport: RTCIceTransport;
   // The association can be known before the connection state is reported.
   _carriesAssociation = false;
+  _retired = false;
   #dispatchedState: RTCDtlsTransportState = "new";
   #parameters: NativeDtlsParameters | null = null;
   declare onstatechange: EventHandler;
@@ -208,10 +210,10 @@ export class RTCDtlsTransport extends SimpleEventTarget {
   }
 
   get state(): RTCDtlsTransportState {
-    if (this._pc._closed || this._pc._remoteTransportClosed) return "closed";
+    if (this._pc._closed || this._retired || this._pc._remoteTransportClosed) return "closed";
     if (this._pc.connectionState === "connected" || this._carriesAssociation) return "connected";
     if (this._pc.connectionState === "failed") return "failed";
-    if (!this._pc.localDescription || !this._pc.remoteDescription) return "new";
+    if (!this._pc._localDescription || !this._pc._remoteDescription) return "new";
     return "connecting";
   }
 
@@ -278,6 +280,16 @@ export class RTCSctpTransport extends SimpleEventTarget {
     if (this._state === state) return;
     this._state = state;
     this.dispatchEvent(makeEvent("statechange"));
+  }
+
+  // The peer connection can negotiate another transport, so this one no longer follows it.
+  _retire(): void {
+    const { transport } = this;
+    transport._retired = true;
+    transport.iceTransport._retired = true;
+    this._setState("closed");
+    transport._dispatchStateChange();
+    transport.iceTransport._dispatchChanges(false, true);
   }
 
   _setLimits({

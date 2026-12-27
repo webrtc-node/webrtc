@@ -141,6 +141,7 @@ export class RTCDataChannel extends SimpleEventTarget {
   _pairedDeliveryWaiting = false;
   _sendTail: Promise<unknown>;
   _cancelBlobRead?: () => void;
+  _sendsAbandoned = false;
   _pendingSendCount: number;
   _deferredSendCost = 0;
   _nativeCloseScheduled: boolean;

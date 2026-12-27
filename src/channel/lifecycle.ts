@@ -1,9 +1,13 @@
-import { REMOTE_CLOSE_MESSAGE_GRACE_MS } from "../constants";
+import { CLOSE_FLUSH_TIMEOUT_MS, REMOTE_CLOSE_MESSAGE_GRACE_MS } from "../constants";
 import type { RTCDataChannel } from "../data-channel";
 import { RTCError } from "../errors";
 import { makeEvent, RTCErrorEvent } from "../events";
 import type { RTCPeerConnection } from "../peer-connection";
-import { closeNativeAfterBufferedSends, releasePairedDeliveryHold } from "./send";
+import {
+  abandonPendingSends,
+  closeNativeAfterBufferedSends,
+  releasePairedDeliveryHold,
+} from "./send";
 
 export function closeChannel(channel: RTCDataChannel) {
   if (channel._readyState === "closing" || channel._readyState === "closed") return;
@@ -17,6 +21,8 @@ export function closeChannel(channel: RTCDataChannel) {
     channel._pendingPairedDeliveryBytes > 0;
   if (!channel._nativeCloseScheduled) {
     channel._nativeCloseScheduled = true;
+    // One deadline covers the sends that are not finished and the buffered data.
+    const deadline = Date.now() + CLOSE_FLUSH_TIMEOUT_MS;
     const closeNative = () => {
       if (channel._readyState === "closed") return;
       const close = () => {
@@ -27,13 +33,18 @@ export function closeChannel(channel: RTCDataChannel) {
         }, 0);
       };
       if (shouldDrainBeforeClose) {
-        closeNativeAfterBufferedSends(channel, close);
+        closeNativeAfterBufferedSends(channel, deadline, close);
       } else {
         setImmediate(close);
       }
     };
     if (channel._hasPendingSends()) {
-      channel._sendTail.then(closeNative, closeNative);
+      const timer = setTimeout(() => abandonPendingSends(channel), CLOSE_FLUSH_TIMEOUT_MS);
+      const finish = () => {
+        clearTimeout(timer);
+        closeNative();
+      };
+      channel._sendTail.then(finish, finish);
     } else {
       closeNative();
     }
@@ -170,6 +181,27 @@ export function failChannelCreation(channel: RTCDataChannel) {
     channel._native.close();
     handleClose(channel, noStreamError());
   });
+}
+
+// The answer did not accept the data section, so nothing carries the channel.
+export function rejectChannel(channel: RTCDataChannel) {
+  if (
+    channel._announcementPending ||
+    channel._nativeEventDrainActive ||
+    channel._queuedMessageEvents.length > 0
+  ) {
+    // Received messages are still delivered.
+    channel._queueNativeCloseEvent(true);
+    return;
+  }
+  if (channel._readyState === "closing") {
+    channel._handleClose();
+    return;
+  }
+  channel._readyState = "closing";
+  channel.dispatchEvent(makeEvent("closing"));
+  const message = "The data channels were rejected";
+  handleClose(channel, new RTCError({ errorDetail: "data-channel-failure" }, message));
 }
 
 function noStreamError() {

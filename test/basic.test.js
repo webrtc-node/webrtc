@@ -679,6 +679,53 @@ test("channel close drains mixed sends in order and reports a failed Blob read",
   assert.equal(channel.bufferedAmount, 0);
 });
 
+test("channel close stops waiting for a Blob read after a minute", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const peer = new RTCPeerConnection();
+  t.after(() => peer.close());
+  const native = fakeNativeDataChannel();
+  const sent = [];
+  native.sendString = (value) => sent.push(value);
+  native.sendBinary = (value) => sent.push(value);
+  let closes = 0;
+  const { close } = native;
+  native.close = function () {
+    closes += 1;
+    close.call(this);
+  };
+  const channel = RTCDataChannel._fromNative(peer, native);
+  const events = [];
+  for (const type of ["error", "close"]) channel.addEventListener(type, () => events.push(type));
+  const blob = new Blob(["x"]);
+  let finishRead;
+  blob.arrayBuffer = () =>
+    new Promise((resolve) => {
+      finishRead = resolve;
+    });
+  channel.send(blob);
+  channel.send("behind the Blob");
+  channel.close();
+  const settle = async () => {
+    for (let turn = 0; turn < 10; turn++) await new Promise(setImmediate);
+  };
+  await settle();
+  t.mock.timers.tick(59_000);
+  await settle();
+  assert.equal(channel.readyState, "closing");
+  t.mock.timers.tick(1_000);
+  await settle();
+  t.mock.timers.tick(100);
+  await settle();
+  t.mock.timers.tick(1);
+  assert.equal(channel.readyState, "closed");
+  finishRead(new ArrayBuffer(1));
+  await settle();
+  assert.deepEqual(sent, []);
+  assert.deepEqual(events, ["close"]);
+  assert.equal(closes, 1);
+  assert.equal(channel._deferredSendCost, 0);
+});
+
 test("RTCDataChannel bufferedAmount waits for native queue drain", async (t) => {
   const pc = new RTCPeerConnection();
   const dc = pc.createDataChannel("native-buffered");

@@ -7,6 +7,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { RTCCertificate, RTCPeerConnection, nonstandard } = require("..");
 const { native } = require("../dist/native/binding");
+const { connectedPeers, exchange, opened } = require("./fixtures/peers");
 
 test("the native binding is not public", () => {
   assert.equal("native" in nonstandard, false);
@@ -374,6 +375,60 @@ test("explicit local ICE credentials apply to implicit descriptions", async (t) 
   assert.match(answerer.localDescription.sdp, /^a=ice-pwd:implicitAnswerPassword12345\r?$/m);
 });
 
+test("explicit local ICE credentials survive the rollback of a remote offer", async (t) => {
+  const peers = connectedPeers(t);
+  const [local, remote] = peers;
+  const channels = peers.map((peer) => peer.createDataChannel("", { negotiated: true, id: 0 }));
+  nonstandard.setLocalIceCredentials(local, {
+    iceUfrag: "keptUfrag",
+    icePwd: "keptPassword123456789012",
+  });
+  await remote.setLocalDescription();
+  await local.setRemoteDescription(remote.localDescription);
+  const answer = await local.createAnswer();
+  assert.match(answer.sdp, /^a=ice-ufrag:keptUfrag\r?$/m);
+  assert.equal(local._native.signalingState, "have-remote-offer");
+  await local.setRemoteDescription({ type: "rollback" });
+  await remote.setLocalDescription({ type: "rollback" });
+
+  await exchange(local, remote);
+  assert.match(local.localDescription.sdp, /^a=ice-ufrag:keptUfrag\r?$/m);
+  await opened(channels);
+});
+
+test("explicit local ICE credentials can change until they are applied", async (t) => {
+  const peers = connectedPeers(t);
+  const [local, remote] = peers;
+  const channels = peers.map((peer) => peer.createDataChannel("", { negotiated: true, id: 0 }));
+  const credentials = (name) => ({ iceUfrag: name, icePwd: `${name}Password123456789012` });
+  nonstandard.setLocalIceCredentials(local, credentials("first"));
+  const outdated = await local.createOffer();
+  nonstandard.setLocalIceCredentials(local, credentials("second"));
+  await assert.rejects(local.setLocalDescription(outdated), { name: "InvalidModificationError" });
+  await exchange(local, remote);
+  assert.match(local.localDescription.sdp, /^a=ice-ufrag:second\r?$/m);
+  assert.throws(() => nonstandard.setLocalIceCredentials(local, credentials("third")), {
+    name: "InvalidStateError",
+  });
+  await opened(channels);
+});
+
+test("explicit local ICE credentials apply to a provisional answer", async (t) => {
+  const [caller, callee] = connectedPeers(t);
+  const channel = caller.createDataChannel("provisional");
+  nonstandard.setLocalIceCredentials(callee, {
+    iceUfrag: "provisionalUfrag",
+    icePwd: "provisionalPassword12345",
+  });
+  await caller.setLocalDescription();
+  await callee.setRemoteDescription(caller.localDescription);
+  const { sdp } = await callee.createAnswer();
+  await callee.setLocalDescription({ type: "pranswer", sdp });
+  assert.match(callee.localDescription.sdp, /^a=ice-ufrag:provisionalUfrag\r?$/m);
+  await caller.setRemoteDescription(callee.localDescription);
+  await opened([channel]);
+});
+
 test("maxMessageSize must be a positive integer", (t) => {
   const peerConnection = new RTCPeerConnection();
   t.after(() => peerConnection.close());
@@ -383,6 +438,34 @@ test("maxMessageSize must be a positive integer", (t) => {
       TypeError,
     );
   }
+});
+
+test("maxMessageSize also limits the message that opens a channel", async (t) => {
+  const peers = connectedPeers(t);
+  for (const peer of peers) nonstandard.configurePeerConnection(peer, { maxMessageSize: 18 });
+  const [caller, callee] = peers;
+  const tooLong = { name: "OperationError" };
+  assert.throws(() => caller.createDataChannel("abcdefg"), tooLong);
+  assert.throws(() => caller.createDataChannel("äöüa"), tooLong);
+  assert.throws(() => caller.createDataChannel("abc", { protocol: "defg" }), tooLong);
+  // A negotiated channel sends no such message.
+  const negotiated = peers.map((peer) =>
+    peer.createDataChannel("a negotiated channel", { negotiated: true, id: 0 }),
+  );
+  const channels = [
+    caller.createDataChannel("äöü"),
+    caller.createDataChannel("abc", { protocol: "def" }),
+  ];
+  const labels = [];
+  const announced = new Promise((resolve) => {
+    callee.ondatachannel = ({ channel }) => {
+      if (labels.push(channel.label) === channels.length) resolve();
+    };
+  });
+  await exchange(caller, callee);
+  await opened([...negotiated, ...channels]);
+  await announced;
+  assert.deepEqual(labels.sort(), ["abc", "äöü"]);
 });
 
 test("standard setLocalDescription remains unchanged without extensions", async (t) => {

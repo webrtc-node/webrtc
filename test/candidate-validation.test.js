@@ -12,6 +12,11 @@ const malformed = {
   "a priority above 32 bits": GOOD.replace("udp 1", "udp 99999999999"),
   "a port that is not a number": GOOD.replace("9 typ", "xyz typ"),
   "a port above 65535": GOOD.replace("9 typ", "99999 typ"),
+  "a related port that is not a number": `${GOOD} raddr 127.0.0.1 rport nope`,
+  "a related port above 65535": `${GOOD.replace("host", "srflx")} raddr 127.0.0.1 rport 99999`,
+  "a related port without an address": `${GOOD} rport -1`,
+  "a generation that is not a number": `${GOOD} foo bar generation nope`,
+  "an unknown TCP type": `${GOOD} tcptype nope`,
 };
 
 function peers(t) {
@@ -86,6 +91,24 @@ test("candidates with an unknown transport or type are ignored", async (t) => {
   for (const candidate of [GOOD.replace("udp", "ssltcp"), GOOD.replace("host", "other")]) {
     await b.addIceCandidate({ candidate, sdpMid: "0" });
   }
+});
+
+test("incomplete candidate extensions are accepted, as in Chrome", async (t) => {
+  const [a, b] = peers(t);
+  await b.setRemoteDescription((await offer(a)).description);
+  for (const extension of [
+    "raddr 127.0.0.1 rport 0",
+    "raddr 127.0.0.1 rport",
+    "raddr 127.0.0.1",
+    "raddr",
+    "generation 0 raddr 127.0.0.1 rport nope",
+    "foo generation nope",
+    "generation 4294967295 network-id 1 network-cost 65535",
+  ]) {
+    await b.addIceCandidate({ candidate: `${GOOD} ${extension}`, sdpMid: "0" });
+  }
+  await b.setLocalDescription();
+  assert.equal(b.signalingState, "stable");
 });
 
 test("candidate members are read once and converted as in WebIDL", async (t) => {

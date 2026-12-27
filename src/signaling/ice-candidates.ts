@@ -4,6 +4,7 @@ import type { RTCPeerConnection } from "../peer-connection";
 import type {
   CandidateInitLike,
   NormalizedCandidateInit,
+  RTCIceCandidate,
   RTCSessionDescription as SessionDescriptionType,
 } from "../sdp";
 import {
@@ -14,15 +15,14 @@ import {
   hasDataMediaSection,
   isDataTransportCandidate,
   parseSdpMediaSections,
-  RTCIceCandidate,
-  resolveCandidateMid,
+  resolveRemoteCandidate,
   sameCandidate,
 } from "../sdp";
 import { nextTask } from "../timing";
 import { refreshCurrentOrPendingRemoteDescription } from "./descriptions";
 
 export async function addIceCandidate(pc: RTCPeerConnection, normalized: NormalizedCandidateInit) {
-  if (!pc.remoteDescription) {
+  if (!pc._remoteDescription) {
     throw makeDOMException("Remote description is not set", "InvalidStateError");
   }
   try {
@@ -33,21 +33,20 @@ export async function addIceCandidate(pc: RTCPeerConnection, normalized: Normali
       refreshCurrentOrPendingRemoteDescription(pc, remoteDescription);
       return;
     }
-    const nativeCandidate = normalized.toJSON();
-    if (nativeCandidate.sdpMid === null) {
-      nativeCandidate.sdpMid = resolveCandidateMid(pc._remoteDescription, normalized);
-    }
     const parsedDescription = parseSdpMediaSections(pc._remoteDescription?.sdp);
-    if (!isDataTransportCandidate(parsedDescription, normalized)) {
+    if (
+      !hasDataMediaSection(pc._remoteDescription) ||
+      !isDataTransportCandidate(parsedDescription, normalized)
+    ) {
       refreshCurrentOrPendingRemoteDescription(pc, remoteDescription);
       return;
     }
+    const accepted = resolveRemoteCandidate(parsedDescription, normalized);
     if (shouldDeferRemoteCandidateUntilLocalAnswer(pc)) {
-      queuePendingRemoteCandidatesForNative(pc, [normalized]);
-    } else if (!isKnownRemoteCandidate(pc, nativeCandidate) && !remoteCandidateBudgetReached(pc)) {
-      addNativeRemoteCandidate(pc, nativeCandidate);
+      queuePendingRemoteCandidatesForNative(pc, [accepted]);
+    } else if (!isKnownRemoteCandidate(pc, accepted) && !remoteCandidateBudgetReached(pc)) {
+      addNativeRemoteCandidate(pc, accepted);
     }
-    const accepted = new RTCIceCandidate(nativeCandidate);
     rememberRemoteIceCandidate(pc, accepted);
     pc._iceTransport()?._rememberSignaledAddress(accepted);
     refreshCurrentOrPendingRemoteDescription(pc, remoteDescription);
@@ -79,22 +78,14 @@ export function rememberRemoteIceCandidate(
   }
 }
 
-// A trickled copy of an SDP candidate may omit its index and username
-// fragment. Keep distinct ICE generations and distinct media sections.
+// Every section of the data transport reaches the same ICE agent, so only the ICE
+// generation tells equal candidates apart.
+function sameRemoteCandidate(left: CandidateInitLike, right: CandidateInitLike) {
+  return left.candidate === right.candidate && left.usernameFragment === right.usernameFragment;
+}
+
 function isKnownRemoteCandidate(pc: RTCPeerConnection, candidate: CandidateInitLike) {
-  return pc._remoteIceCandidates.some(
-    (entry) =>
-      sameCandidate(entry, candidate) ||
-      (entry.candidate === candidate.candidate &&
-        entry.sdpMid != null &&
-        entry.sdpMid === candidate.sdpMid &&
-        (entry.sdpMLineIndex == null ||
-          candidate.sdpMLineIndex == null ||
-          entry.sdpMLineIndex === candidate.sdpMLineIndex) &&
-        (entry.usernameFragment == null ||
-          candidate.usernameFragment == null ||
-          entry.usernameFragment === candidate.usernameFragment)),
-  );
+  return pc._remoteIceCandidates.some((entry) => sameRemoteCandidate(entry, candidate));
 }
 
 function addNativeRemoteCandidate(pc: RTCPeerConnection, candidate: CandidateInitLike) {
@@ -118,12 +109,7 @@ function nativeUsesRemoteGeneration(
   pc: RTCPeerConnection,
   description: SessionDescriptionType | null,
 ) {
-  if (
-    pc._previousIceGeneration ||
-    (!pc._provisionalAnswerApplied &&
-      (!hasDataMediaSection(pc._currentLocalDescription) ||
-        !hasDataMediaSection(pc._currentRemoteDescription)))
-  ) {
+  if (pc._previousIceGeneration || (!pc._provisionalAnswerApplied && !pc._isDataNegotiated())) {
     return false;
   }
   const credentials = pc._nativeRemoteIceCredentials;
@@ -165,7 +151,10 @@ export function queuePendingRemoteCandidatesForNative(
     ) {
       break;
     }
-    if (!pc._pendingRemoteCandidatesForNative.some((entry) => sameCandidate(entry, candidate))) {
+    if (
+      !isKnownRemoteCandidate(pc, candidate) &&
+      !pc._pendingRemoteCandidatesForNative.some((entry) => sameRemoteCandidate(entry, candidate))
+    ) {
       pc._pendingRemoteCandidatesForNative.push(candidate);
     }
   }

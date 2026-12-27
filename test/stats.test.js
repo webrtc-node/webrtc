@@ -1,8 +1,10 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { once } = require("node:events");
 const test = require("node:test");
 const { RTCPeerConnection, RTCStatsReport } = require("..");
+const { connectedPeers, exchange, negotiated, opened } = require("./fixtures/peers");
 const { connectRemotePeer, waitFor } = require("./fixtures/remote-datachannel");
 
 const byType = (report, type) => [...report.values()].filter((stats) => stats.type === type);
@@ -93,6 +95,27 @@ test("getStats() describes a connected data channel and its path", async (t) => 
   const [peer] = byType(await peerConnection.getStats(), "peer-connection");
   assert.equal(peer.dataChannelsOpened, 1);
   assert.equal(peer.dataChannelsClosed, 1);
+});
+
+test("getStats() leaves out messages that were not sent", async (t) => {
+  const peers = connectedPeers(t);
+  const channels = negotiated(peers);
+  await exchange(...peers);
+  await opened(channels);
+  const [channel] = channels;
+  const failed = new Blob(["123456789"]);
+  failed.arrayBuffer = async () => {
+    throw new Error("read failed");
+  };
+  const error = once(channel, "error");
+  channel.send(failed);
+  channel.send("a");
+  await error;
+  await channel._sendTail;
+  const stats = [...(await peers[0].getStats()).values()].find(
+    ({ type }) => type === "data-channel",
+  );
+  assert.deepEqual([stats.messagesSent, stats.bytesSent], [1, 1]);
 });
 
 test("getStats() works before connecting and after close()", async () => {
