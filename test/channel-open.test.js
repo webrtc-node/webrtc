@@ -142,3 +142,30 @@ test("channels without a stream report an error and close, and the others open",
     answerer.close();
   }
 });
+
+test("a channel can recover its open event after an earlier attempt expired", async (t) => {
+  const peers = [new RTCPeerConnection(), new RTCPeerConnection()];
+  t.after(() => {
+    for (const peer of peers) peer.close();
+  });
+  const [offerer, answerer] = peers;
+  offerer.onicecandidate = ({ candidate }) => answerer.addIceCandidate(candidate);
+  answerer.onicecandidate = ({ candidate }) => offerer.addIceCandidate(candidate);
+  const first = offerer.createDataChannel("first");
+  const opened = new Promise((resolve) => {
+    first.onopen = resolve;
+  });
+  await offerer.setLocalDescription();
+  await answerer.setRemoteDescription(offerer.localDescription);
+  await answerer.setLocalDescription();
+  await offerer.setRemoteDescription(answerer.localDescription);
+  await opened;
+  while (offerer._dataChannelOpenRepairScheduled) await delay(5);
+
+  // An attempt that ran out of time while some channel stayed connecting.
+  offerer._dataChannelOpenRepairDeadline = Date.now() - 1;
+  offerer._scheduleDataChannelOpenRepair();
+  assert.equal(offerer._dataChannelOpenRepairScheduled, false);
+  offerer.createDataChannel("second");
+  assert.equal(offerer._dataChannelOpenRepairScheduled, true);
+});

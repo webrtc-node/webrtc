@@ -81,6 +81,7 @@ import type {
 import {
   alignMediaSections,
   appendRemoteCandidateToDescription,
+  assertValidDescriptionCandidates,
   assertValidSdpSyntax,
   createIceRestartCredentials,
   dataOnlyDescription,
@@ -100,6 +101,7 @@ import {
   normalizeDescription,
   normalizeLocalDescriptionInit,
   parseSdpMediaSections,
+  publicDescription,
   RTCIceCandidate,
   RTCSessionDescription,
   rewriteIceCredentials,
@@ -476,27 +478,27 @@ export class RTCPeerConnection extends SimpleEventTarget {
   }
 
   get localDescription() {
-    return this._pendingLocalDescription || this._currentLocalDescription;
+    return publicDescription(this._pendingLocalDescription || this._currentLocalDescription);
   }
 
   get currentLocalDescription() {
-    return this._currentLocalDescription;
+    return publicDescription(this._currentLocalDescription);
   }
 
   get pendingLocalDescription() {
-    return this._pendingLocalDescription;
+    return publicDescription(this._pendingLocalDescription);
   }
 
   get remoteDescription() {
-    return this._pendingRemoteDescription || this._currentRemoteDescription;
+    return publicDescription(this._pendingRemoteDescription || this._currentRemoteDescription);
   }
 
   get currentRemoteDescription() {
-    return this._currentRemoteDescription;
+    return publicDescription(this._currentRemoteDescription);
   }
 
   get pendingRemoteDescription() {
-    return this._pendingRemoteDescription;
+    return publicDescription(this._pendingRemoteDescription);
   }
 
   get signalingState() {
@@ -884,6 +886,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
       const previousIceGatheringState = this._iceGatheringState;
       const previousSignalingState = this._signalingState;
       let appliedIceRestart = false;
+      // createOffer() and createAnswer() did this for an explicit description.
+      if (!normalized) this._prepareNonstandardLocalDescription(type);
       if (
         this._localDescription?.type === type &&
         type !== "offer" &&
@@ -1031,7 +1035,10 @@ export class RTCPeerConnection extends SimpleEventTarget {
         if (this._closed) return new Promise<never>(() => {});
       }
       assertValidSdpSyntax(normalized);
-      if (normalized.type !== "rollback") assertValidRemoteDescription(this, normalized);
+      if (normalized.type !== "rollback") {
+        assertValidRemoteDescription(this, normalized);
+        assertValidDescriptionCandidates(normalized);
+      }
       if (normalized.type === "rollback") {
         if (this._signalingState !== "have-remote-offer") {
           throw makeDOMException(
@@ -1581,7 +1588,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
     if (!this._dataChannelOpenRepairDeadline) {
       this._dataChannelOpenRepairDeadline = now + DATA_CHANNEL_OPEN_REPAIR_TIMEOUT_MS;
     }
-    if (now >= this._dataChannelOpenRepairDeadline) return;
+    if (now >= this._dataChannelOpenRepairDeadline) {
+      // The next channel or state change starts a new round.
+      this._dataChannelOpenRepairDeadline = 0;
+      return;
+    }
     this._dataChannelOpenRepairScheduled = true;
     setTimeout(() => {
       this._dataChannelOpenRepairScheduled = false;

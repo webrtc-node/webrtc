@@ -174,12 +174,15 @@ export function queuePendingRemoteCandidatesForNative(
 export function flushPendingRemoteCandidatesForNative(pc: RTCPeerConnection) {
   if (!pc._remoteDescription || shouldDeferRemoteCandidateUntilLocalAnswer(pc)) return;
   const candidates = pc._pendingRemoteCandidatesForNative.splice(0);
+  let failure: unknown;
   for (const candidate of candidates) {
     if (remoteCandidateBudgetReached(pc)) break;
     try {
       addNativeRemoteCandidate(pc, candidate.toJSON());
     } catch (error) {
-      throw mapNativeError(error, "OperationError");
+      // The other candidates can still connect.
+      failure ??= error;
     }
   }
+  if (failure) throw mapNativeError(failure, "OperationError");
 }

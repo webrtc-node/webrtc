@@ -352,6 +352,39 @@ test("explicit local ICE credentials are applied to generated answers", async (t
   assert.equal(answerer.signalingState, "stable");
 });
 
+test("explicit local ICE credentials apply to implicit descriptions", async (t) => {
+  const offerer = new RTCPeerConnection({ iceServers: [] });
+  const answerer = new RTCPeerConnection({ iceServers: [] });
+  t.after(() => closeAll(offerer, answerer));
+  offerer.createDataChannel("implicit");
+  nonstandard.setLocalIceCredentials(offerer, {
+    iceUfrag: "implicitOfferUfrag",
+    icePwd: "implicitOfferPassword12345",
+  });
+  nonstandard.setLocalIceCredentials(answerer, {
+    iceUfrag: "implicitAnswerUfrag",
+    icePwd: "implicitAnswerPassword12345",
+  });
+  await offerer.setLocalDescription();
+  assert.match(offerer.localDescription.sdp, /^a=ice-ufrag:implicitOfferUfrag\r?$/m);
+  assert.match(offerer.localDescription.sdp, /^a=ice-pwd:implicitOfferPassword12345\r?$/m);
+  await answerer.setRemoteDescription(offerer.localDescription);
+  await answerer.setLocalDescription();
+  assert.match(answerer.localDescription.sdp, /^a=ice-ufrag:implicitAnswerUfrag\r?$/m);
+  assert.match(answerer.localDescription.sdp, /^a=ice-pwd:implicitAnswerPassword12345\r?$/m);
+});
+
+test("maxMessageSize must be a positive integer", (t) => {
+  const peerConnection = new RTCPeerConnection();
+  t.after(() => peerConnection.close());
+  for (const maxMessageSize of [0, -1, 1.5, NaN, Infinity]) {
+    assert.throws(
+      () => nonstandard.configurePeerConnection(peerConnection, { maxMessageSize }),
+      TypeError,
+    );
+  }
+});
+
 test("standard setLocalDescription remains unchanged without extensions", async (t) => {
   const peerConnection = new RTCPeerConnection({ iceServers: [] });
   t.after(() => peerConnection.close());
@@ -423,8 +456,8 @@ test("iceUdpMuxPort selects one of several listeners", async (t) => {
 });
 
 test("imported certificates are private, validated, and used in local SDP", async (t) => {
-  const first = generatedCertificateMaterial();
-  const second = generatedCertificateMaterial();
+  const first = await generatedCertificateMaterial();
+  const second = await generatedCertificateMaterial();
   const certificate = nonstandard.importCertificate({
     certificatePem: first.certificatePem,
     privateKeyPem: first.keyPem,
@@ -471,7 +504,7 @@ test("imported certificates are private, validated, and used in local SDP", asyn
 });
 
 test("getRemoteFingerprint returns the connected peer certificate", async (t) => {
-  const material = generatedCertificateMaterial();
+  const material = await generatedCertificateMaterial();
   const answererCertificate = nonstandard.importCertificate({
     certificatePem: material.certificatePem,
     privateKeyPem: material.keyPem,

@@ -8,7 +8,7 @@ import type {
   RTCIceTcpCandidateType,
   RTCSdpType,
 } from "./types";
-import { normalizeEnum, toDictionary, toDOMString } from "./webidl";
+import { normalizeEnum, toDictionary, toDOMString, toUnsignedShort } from "./webidl";
 
 // Any object with SDP, such as RTCSessionDescription or a plain description.
 export interface SdpDescriptionLike {
@@ -365,12 +365,42 @@ export class RTCSessionDescription {
   }
 }
 
+const publicDescriptions = new WeakMap<RTCSessionDescription, RTCSessionDescription>();
+
+// Applications get a copy, because its fields are writable as in browsers. The
+// same copy is returned until the description or the copy changes.
+export function publicDescription(
+  description: RTCSessionDescription | null,
+): RTCSessionDescription | null {
+  if (!description) return null;
+  let copy = publicDescriptions.get(description);
+  if (!copy || copy.sdp !== description.sdp || copy.type !== description.type) {
+    copy = new RTCSessionDescription(description);
+    if ((description as SdpDescriptionLike)._webrtcNodeJsOnlyIceRestart) markJsOnlyIceRestart(copy);
+    publicDescriptions.set(description, copy);
+  }
+  return copy;
+}
+
 // Applications can read these fields but not assign them.
 export function setCandidateFields(
   candidate: RTCIceCandidate,
   fields: Partial<Omit<RTCIceCandidate, "toJSON">>,
 ) {
   for (const [name, value] of Object.entries(fields)) defineReadonly(candidate, name, value);
+}
+
+const toNullableString = (value: unknown) => (value == null ? null : toDOMString(value));
+
+// Converts RTCIceCandidateInit: WebIDL gets each member once, in this order.
+function convertCandidateInit(input: Dictionary, nullCandidate = "null") {
+  const { candidate = "", sdpMLineIndex } = input;
+  return {
+    candidate: candidate === null ? nullCandidate : toDOMString(candidate),
+    sdpMLineIndex: sdpMLineIndex == null ? null : toUnsignedShort(sdpMLineIndex),
+    sdpMid: toNullableString(input.sdpMid),
+    usernameFragment: toNullableString(input.usernameFragment),
+  };
 }
 
 export class RTCIceCandidate implements CandidateInitLike, ParsedCandidate {
@@ -396,20 +426,21 @@ export class RTCIceCandidate implements CandidateInitLike, ParsedCandidate {
     if (init == null || typeof init !== "object")
       throw new TypeError("RTCIceCandidateInit required");
     const input = init as Dictionary;
-    const sdpMid = input.sdpMid == null ? null : String(input.sdpMid);
-    const sdpMLineIndex = input.sdpMLineIndex == null ? null : Number(input.sdpMLineIndex);
+    const { candidate, sdpMLineIndex, sdpMid, usernameFragment } = convertCandidateInit(input);
+    // Only the constructor takes these members, after the inherited ones.
+    const relayProtocol = toNullableString(input.relayProtocol);
+    const url = toNullableString(input.url);
     if (sdpMid === null && sdpMLineIndex === null) {
       throw new TypeError("Either sdpMid or sdpMLineIndex must be provided");
     }
 
-    const candidate = input.candidate === undefined ? "" : String(input.candidate);
     setCandidateFields(this, {
       candidate,
       sdpMid,
       sdpMLineIndex,
-      usernameFragment: input.usernameFragment == null ? null : String(input.usernameFragment),
-      relayProtocol: input.relayProtocol == null ? null : String(input.relayProtocol),
-      url: input.url == null ? null : String(input.url),
+      usernameFragment,
+      relayProtocol,
+      url,
       ...parseCandidate(candidate),
     });
   }
@@ -540,10 +571,11 @@ export function normalizeAddIceCandidateInput(init: unknown): NormalizedCandidat
     };
   }
   if (typeof init !== "object") throw new TypeError("RTCIceCandidateInit required");
-  const input = init as Dictionary;
-  const candidate = input.candidate == null ? "" : String(input.candidate);
-  const sdpMid = input.sdpMid == null ? null : String(input.sdpMid);
-  const sdpMLineIndex = input.sdpMLineIndex == null ? null : Number(input.sdpMLineIndex);
+  // Unlike in WebIDL, a null candidate is accepted as the end of candidates.
+  const { candidate, sdpMid, sdpMLineIndex, usernameFragment } = convertCandidateInit(
+    init as Dictionary,
+    "",
+  );
   if (candidate !== "" && sdpMid === null && sdpMLineIndex === null) {
     throw new TypeError("Either sdpMid or sdpMLineIndex must be provided");
   }
@@ -551,7 +583,7 @@ export function normalizeAddIceCandidateInput(init: unknown): NormalizedCandidat
     candidate,
     sdpMid,
     sdpMLineIndex,
-    usernameFragment: input.usernameFragment == null ? null : String(input.usernameFragment),
+    usernameFragment,
     toJSON() {
       return {
         candidate: this.candidate,
@@ -627,8 +659,36 @@ export function validateCandidateSyntax(candidate: unknown): boolean {
   )
     return false;
   const parts = candidate.slice("candidate:".length).trim().split(/\s+/);
-  const typIndex = parts.indexOf("typ");
-  return parts.length >= 8 && typIndex >= 6 && Boolean(parts[typIndex + 1]);
+  // Other transports and types are allowed here, and ignored like in browsers.
+  return (
+    parts.length >= 8 &&
+    parts[6] === "typ" &&
+    isDecimal(parts[1], 0xffff) &&
+    isDecimal(parts[3], 0xffffffff) &&
+    isDecimal(parts[5], 0xffff)
+  );
+}
+
+function isDecimal(value: string, max: number): boolean {
+  return /^\d{1,10}$/.test(value) && Number(value) <= max;
+}
+
+// Candidates in the sections that native does not use stay unchecked.
+export function assertValidDescriptionCandidates(description: SdpDescriptionLike): void {
+  const parsed = parseSdpMediaSections(description.sdp);
+  for (const section of parsed.mediaSections) {
+    if (!sharesDataTransport(parsed, section)) continue;
+    for (const line of section.lines) {
+      if (!line.startsWith("a=candidate:") || validateCandidateSyntax(line.slice("a=".length))) {
+        continue;
+      }
+      const sdpLineNumber = splitSdpLines(description.sdp).indexOf(line) + 1;
+      throw new RTCError(
+        { errorDetail: "sdp-syntax-error", sdpLineNumber },
+        "Invalid ICE candidate in SDP",
+      );
+    }
+  }
 }
 
 export function selectCandidateSections(

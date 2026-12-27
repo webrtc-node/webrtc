@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { once } = require("node:events");
 const { setTimeout: delay } = require("node:timers/promises");
 const test = require("node:test");
 const { RTCPeerConnection, RTCSessionDescription, RTCIceCandidate, nonstandard } = require("..");
@@ -691,4 +692,32 @@ test("a lost peer keeps the failed ICE state when native closes the transport", 
     peer._handleNativeEvent({ type: "iceconnectionstatechange", state });
   }
   assert.deepEqual(states, ["checking", "connected", "failed"]);
+});
+
+test("changing a returned description does not change the connection", async (t) => {
+  const peers = [new RTCPeerConnection(), new RTCPeerConnection()];
+  t.after(() => {
+    for (const peer of peers) peer.close();
+  });
+  const [offerer, answerer] = peers;
+  const channel = offerer.createDataChannel("copies");
+  const opened = once(channel, "open");
+  await offerer.setLocalDescription();
+  const { sdp } = offerer.localDescription;
+  assert.equal(offerer.localDescription, offerer.localDescription);
+  assert.equal(offerer.localDescription, offerer.pendingLocalDescription);
+  offerer.localDescription.sdp = "changed";
+  offerer.pendingLocalDescription.type = "answer";
+  assert.equal(offerer.localDescription.type, "offer");
+  assert.ok(offerer.localDescription.sdp.startsWith(sdp.slice(0, 40)));
+
+  await answerer.setRemoteDescription(offerer.localDescription);
+  answerer.remoteDescription.sdp = "changed";
+  await answerer.setLocalDescription();
+  assert.notEqual(answerer.remoteDescription.sdp, "changed");
+  while (answerer.iceGatheringState !== "complete") {
+    await once(answerer, "icegatheringstatechange");
+  }
+  await offerer.setRemoteDescription(answerer.localDescription);
+  if (channel.readyState !== "open") await opened;
 });
