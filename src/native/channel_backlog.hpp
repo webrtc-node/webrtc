@@ -60,15 +60,17 @@ public:
 
 	void Complete(const Batch &batch) {
 		charged -= std::min(charged, batch.charge);
-		TrackHandoff(batch.bytes, batch.charge);
+		TrackHandoff(batch.messages.size(), batch.bytes, batch.charge);
 	}
 
-	void CompleteDirect(size_t bytes) { TrackHandoff(bytes, bytes + Overhead); }
+	void CompleteDirect(size_t bytes) { TrackHandoff(1, bytes, bytes + Overhead); }
 
-	// SCTP sends in order, so the bytes it still buffers belong to the newest messages.
-	// Empty messages are released together with the message bytes before them.
-	void Settle(size_t transportBytes) {
-		while (!handedOff.empty() && handedOffBytes - handedOff.front().bytes >= transportBytes) {
+	// SCTP sends in order, so what it still buffers belongs to the newest messages.
+	// Empty messages add no bytes, so the messages are counted as well.
+	void Settle(size_t transportBytes, size_t transportMessages) {
+		while (!handedOff.empty() && handedOffBytes - handedOff.front().bytes >= transportBytes &&
+		       handedOffMessages - handedOff.front().messages >= transportMessages) {
+			handedOffMessages -= handedOff.front().messages;
 			handedOffBytes -= handedOff.front().bytes;
 			handedOffCharge -= handedOff.front().charge;
 			handedOff.pop_front();
@@ -87,26 +89,30 @@ private:
 	static constexpr size_t HandoffGroupCharge = 64 * 1024;
 
 	struct Handoff {
+		size_t messages;
 		size_t bytes;
 		size_t charge;
 	};
 
-	void TrackHandoff(size_t bytes, size_t charge) {
-		if (!charge)
+	void TrackHandoff(size_t messages, size_t bytes, size_t charge) {
+		if (!messages)
 			return;
+		handedOffMessages += messages;
 		handedOffBytes += bytes;
 		handedOffCharge += charge;
 		if (!handedOff.empty() && handedOff.back().charge + charge <= HandoffGroupCharge) {
+			handedOff.back().messages += messages;
 			handedOff.back().bytes += bytes;
 			handedOff.back().charge += charge;
 		} else {
-			handedOff.push_back({bytes, charge});
+			handedOff.push_back({messages, bytes, charge});
 		}
 	}
 
 	std::deque<Message> queued;
 	size_t charged = 0;
 	std::deque<Handoff> handedOff;
+	size_t handedOffMessages = 0;
 	size_t handedOffBytes = 0;
 	size_t handedOffCharge = 0;
 };

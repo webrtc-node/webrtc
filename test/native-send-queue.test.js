@@ -32,5 +32,5 @@ test("native send queue enforces admission, preserves close order, and joins dur
   const run = spawnSync(executable, [], { encoding: "utf8", timeout: 30000, windowsHide: true });
   assert.equal(run.error, undefined, `${run.error}\n${run.stderr}`);
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.match(run.stdout, /16 cases passed/);
+  assert.match(run.stdout, /17 cases passed/);
 });

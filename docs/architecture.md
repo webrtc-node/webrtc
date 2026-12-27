@@ -154,8 +154,10 @@ Each data channel keeps its accepted payloads in its own backlog, limited to
 Deferred Blob reads and messages queued behind them share this limit with the
 native backlog. libdatachannel queues what SCTP cannot send yet without a limit,
 so a message stays charged after its handoff until SCTP has sent it. Otherwise a
-stalled network would let the queue grow without end. The facade checks remaining capacity before copying binary
-views and releases its reservation on handoff, failure or cancellation.
+stalled network would let the queue grow without end. libdatachannel reports both the
+bytes and the number of messages that wait, because empty messages have no bytes to
+count. The facade checks remaining capacity before copying binary views and releases
+its reservation on handoff, failure or cancellation.
 Only payload bytes contribute to the public `bufferedAmount`.
 The send worker runs at most one drain job per busy channel; each turn hands up
 to 256 messages or 1 MiB to SCTP (or one larger message), then re-queues the channel behind other

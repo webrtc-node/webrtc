@@ -100,7 +100,7 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 			throw std::invalid_argument("Message size exceeds limit");
 		{
 			std::lock_guard lock(sendMutex);
-			backlog.Settle(dataChannel->bufferedAmount());
+			SettleLocked();
 			backlog.CheckAdmission(size);
 		}
 		// Only this channel's JavaScript thread admits payloads, so capacity cannot shrink here.
@@ -117,7 +117,7 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 
 	size_t AvailableSendBytes() {
 		std::lock_guard lock(sendMutex);
-		backlog.Settle(dataChannel->bufferedAmount());
+		SettleLocked();
 		return backlog.Available();
 	}
 
@@ -171,6 +171,10 @@ private:
 
 	// Larger messages take more than one packet, which would hold up JavaScript.
 	static constexpr size_t MAX_DIRECT_SEND = 1024;
+
+	void SettleLocked() {
+		backlog.Settle(dataChannel->bufferedAmount(), dataChannel->bufferedMessages());
+	}
 
 	// A busy channel holds one peer handoff token until its backlog is handed
 	// to SCTP, so peer teardown still waits for every accepted send.
@@ -284,7 +288,6 @@ private:
 			pendingSendBytes.fetch_sub(pending.size);
 			sentBytes += pending.size;
 		}
-		batch.messages.clear();
 
 		if (closeNow) {
 			try {

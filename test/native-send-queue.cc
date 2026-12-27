@@ -153,9 +153,9 @@ void ChannelBacklogAdmissionAndHandoff() {
 	backlog.Complete(batch);
 	Require(!backlog.HasPending() && backlog.Available() == 0,
 	        "SCTP's queue escaped the channel capacity");
-	backlog.Settle(1);
+	backlog.Settle(1, 1);
 	Require(backlog.Available() == 64, "Released a message that SCTP still queues");
-	backlog.Settle(0);
+	backlog.Settle(0, 0);
 	Require(backlog.Available() == Backlog::Capacity, "Handoff did not release its charge");
 }
 
@@ -165,15 +165,15 @@ void ChannelBacklogChargesTheTransportQueue() {
 	// The oldest messages leave SCTP first.
 	for (size_t i = 0; i < 3; ++i)
 		backlog.CompleteDirect(Size);
-	backlog.Settle(2 * Size + 1);
+	backlog.Settle(2 * Size + 1, 3);
 	Require(backlog.Available() == Backlog::Capacity - 3 * (Size + 64), "Released a partial send");
-	backlog.Settle(2 * Size);
+	backlog.Settle(2 * Size, 2);
 	Require(backlog.Available() == Backlog::Capacity - 2 * (Size + 64), "Kept a finished send");
 	backlog.Push({std::make_unique<size_t>(1), Size});
 	Require(backlog.Available() == Backlog::Capacity - 3 * (Size + 64), "Charges do not add up");
-	backlog.Settle(0);
+	backlog.Settle(0, 0);
 	backlog.Complete(backlog.TakeBatch());
-	backlog.Settle(0);
+	backlog.Settle(0, 0);
 	Require(backlog.Available() == Backlog::Capacity, "Transport charge did not recover");
 
 	// The charge of small messages counts, although they add few bytes.
@@ -184,8 +184,30 @@ void ChannelBacklogChargesTheTransportQueue() {
 	}
 	Require(accepted == Backlog::Capacity / 65, "Small messages escaped the capacity");
 	Rejects([&]() { backlog.CheckAdmission(1); }, "Native send queue is full");
-	backlog.Settle(0);
+	backlog.Settle(0, 0);
 	Require(backlog.Available() == Backlog::Capacity, "Small messages kept their charge");
+}
+
+void ChannelBacklogChargesEmptyMessages() {
+	Backlog backlog;
+	constexpr size_t Groups = 1024;
+	constexpr size_t Messages = Backlog::Capacity / 64;
+	for (size_t i = 0; i < Messages; ++i)
+		backlog.CompleteDirect(0);
+	backlog.Settle(0, Messages);
+	Require(backlog.Available() == 0, "Released empty messages that SCTP still queues");
+	backlog.Settle(0, Messages - 1);
+	Require(backlog.Available() == 0, "Released a part of a group");
+	backlog.Settle(0, Messages - Messages / Groups);
+	Require(backlog.Available() == Backlog::Capacity / Groups, "Kept the oldest empty messages");
+	// Neither count alone is enough when both kinds wait.
+	backlog.CompleteDirect(64 * 1024);
+	backlog.Settle(64 * 1024, 1);
+	Require(backlog.Available() == Backlog::Capacity - 64 * 1024 - 64, "Released a queued message");
+	backlog.Settle(0, 1);
+	Require(backlog.Available() == Backlog::Capacity - 64 * 1024 - 64, "Ignored a queued message");
+	backlog.Settle(0, 0);
+	Require(backlog.Available() == Backlog::Capacity, "Empty messages kept their charge");
 }
 
 void ChannelBacklogTurnLimitsAndDiscard() {
@@ -202,7 +224,7 @@ void ChannelBacklogTurnLimitsAndDiscard() {
 	            *large.messages.back().sequence == 257,
 	        "Byte limit did not yield at the next message boundary");
 	backlog.Complete(large);
-	backlog.Settle(0);
+	backlog.Settle(0, 0);
 	Require(backlog.Available() == Backlog::Capacity - 81, "Released a newer send's charge");
 	std::deque<TestSend> discarded;
 	backlog.Discard(discarded);
@@ -552,6 +574,7 @@ int main() {
 		    ChannelBacklogTurnLimitsAndDiscard,
 		    ChannelBacklogTurnStaysWithinItsBytes,
 		    ChannelBacklogChargesTheTransportQueue,
+		    ChannelBacklogChargesEmptyMessages,
 		    ByteLimitAndPayloadAdmission,
 		    EmptyMessagesRespectJobLimit,
 		    ShutdownDiscardsAndJoins,
