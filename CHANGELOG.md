@@ -6,6 +6,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-27
+
 ### Changed
 
 - `send()` counts what SCTP still has to send towards the limit of 64 MiB for each
@@ -661,6 +663,7 @@ for (const candidate of pendingCandidates) {
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[1.0.3]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.3
 [1.0.2]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.2
 [1.0.1]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.1
 [1.0.0]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.0
