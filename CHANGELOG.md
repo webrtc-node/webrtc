@@ -6,6 +6,23 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
+### Added
+
+- Use `bindAddress` and `portRange` in `nonstandard.configurePeerConnection()` to
+  bind a dedicated ICE socket to a local IP address and limit its UDP ports.
+  Equal endpoints select a fixed port. With UDP mux, set the address on the
+  listener. A port range replaces automatic listener selection and cannot be
+  combined with `iceUdpMuxPort`.
+
+### Fixed
+
+- When a local UDP socket cannot bind, gathering finishes and reports an
+  `icecandidateerror` with code 701 and an empty URL. A first connection fails.
+  During an ICE restart the existing pair keeps carrying data. Free a port and
+  restart again to select a new pair.
+
 ## [1.0.3] - 2026-12-27
 
 ### Changed
@@ -667,6 +684,7 @@ for (const candidate of pendingCandidates) {
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[1.1.0]: https://github.com/webrtc-node/webrtc/releases/tag/v1.1.0
 [1.0.3]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.3
 [1.0.2]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.2
 [1.0.1]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.1
