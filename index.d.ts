@@ -555,6 +555,10 @@ export namespace nonstandard {
     enableIceUdpMux?: boolean;
     /** Port of the listener to use with `enableIceUdpMux`. Defaults to the oldest open listener. */
     iceUdpMuxPort?: number;
+    /** Numeric local IP for a dedicated ICE socket. For UDP mux, bind the listener instead. */
+    bindAddress?: string;
+    /** Inclusive UDP port range. Mutually exclusive with iceUdpMuxPort. */
+    portRange?: { min: number; max: number };
     disableFingerprintVerification?: boolean;
     maxMessageSize?: number;
   }

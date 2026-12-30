@@ -3,11 +3,20 @@
 const assert = require("node:assert/strict");
 const { spawn, spawnSync } = require("node:child_process");
 const dgram = require("node:dgram");
+const { once } = require("node:events");
 const path = require("node:path");
 const test = require("node:test");
 const { RTCCertificate, RTCPeerConnection, nonstandard } = require("..");
 const { native } = require("../dist/native/binding");
-const { connectedPeers, exchange, opened } = require("./fixtures/peers");
+const {
+  connectedPeers,
+  exchange,
+  exchangeMessages,
+  gathered,
+  negotiated,
+  opened,
+  ufrag,
+} = require("./fixtures/peers");
 
 test("the native binding is not public", () => {
   assert.equal("native" in nonstandard, false);
@@ -481,6 +490,233 @@ test("standard setLocalDescription remains unchanged without extensions", async 
   assert.equal(peerConnection.signalingState, "have-local-offer");
 });
 
+test("ICE socket options validate before native initialization and merge atomically", (t) => {
+  const pc = new RTCPeerConnection();
+  t.after(() => pc.close());
+  const configure = (options) => nonstandard.configurePeerConnection(pc, options);
+  for (const bindAddress of [null, 1, "", "localhost", "127.0.0.1:5000", "127.0.0.1\0bad"]) {
+    assert.throws(() => configure({ bindAddress }), TypeError);
+  }
+  for (const portRange of [null, 5, {}, { min: 2 }, { max: 3 }, { min: 5, max: 4 }]) {
+    assert.throws(() => configure({ portRange }), TypeError);
+  }
+  for (const port of [0, -1, 65536, 1.5, "80", Infinity, NaN, null]) {
+    assert.throws(() => configure({ portRange: { min: port, max: 65535 } }), TypeError);
+    assert.throws(() => configure({ portRange: { min: 1, max: port } }), TypeError);
+  }
+  configure({ bindAddress: "::1" });
+  assert.throws(() => configure({ enableIceUdpMux: true }), /IceUdpMuxListener/);
+  configure({ portRange: { min: 1, max: 65535 } });
+  assert.throws(() => configure({ iceUdpMuxPort: 5000 }), /portRange/);
+  assert.equal(pc._nonstandardConfiguration.enableIceUdpMux, false);
+  assert.equal(pc._nonstandardConfiguration.iceUdpMuxPort, undefined);
+  assert.equal(pc._nonstandardConfiguration.bindAddress, "::1");
+  assert.equal("bindAddress" in pc.getConfiguration(), false);
+  assert.equal("portRange" in pc.getConfiguration(), false);
+});
+
+function hostSockets(pc) {
+  return [...pc.localDescription.sdp.matchAll(/^a=candidate:.* UDP .* (\S+) (\d+) typ host/gm)].map(
+    ([, address, port]) => ({ address, port: Number(port) }),
+  );
+}
+
+test("a dedicated socket keeps its address and fixed port across negotiation", {
+  timeout: 15000,
+}, async (t) => {
+  const peers = connectedPeers(t);
+  const bindAddress = "127.0.0.1";
+  const port = await unusedUdpPort(bindAddress);
+  const portRange = { min: port, max: port };
+  nonstandard.configurePeerConnection(peers[0], { portRange });
+  portRange.min = 0;
+  portRange.max = 0;
+  for (const pc of peers) nonstandard.configurePeerConnection(pc, { bindAddress });
+  const channels = negotiated(peers);
+  await exchange(...peers);
+  await opened(channels);
+  await gathered(peers[0]);
+  assert.deepEqual(hostSockets(peers[0]), [{ address: bindAddress, port }]);
+  await exchangeMessages(channels);
+  peers[0].restartIce();
+  await exchange(...peers);
+  await exchangeMessages(channels);
+});
+
+test("a dedicated ICE socket gathers within an inclusive range", async (t) => {
+  const pc = new RTCPeerConnection();
+  t.after(() => pc.close());
+  const port = await unusedUdpPort();
+  const min = Math.max(1, port - 4);
+  const max = Math.min(65535, port + 4);
+  nonstandard.configurePeerConnection(pc, { bindAddress: "127.0.0.1", portRange: { min, max } });
+  pc.createDataChannel("range");
+  await pc.setLocalDescription();
+  await gathered(pc);
+  const sockets = hostSockets(pc);
+  assert.equal(sockets.length, 1);
+  assert.equal(sockets[0].address, "127.0.0.1");
+  assert.ok(sockets[0].port >= min && sockets[0].port <= max);
+});
+
+async function occupyUdpPort(t, port = 0) {
+  const socket = dgram.createSocket("udp4");
+  socket.bind(port, "127.0.0.1");
+  await once(socket, "listening");
+  let held = true;
+  async function release() {
+    if (!held) return;
+    held = false;
+    await new Promise((resolve) => socket.close(resolve));
+  }
+  t.after(release);
+  return { port: socket.address().port, release };
+}
+
+// Check the adjacent port before relying on it for the first connection.
+async function twoPortRange(t) {
+  for (let attempt = 0; ; attempt++) {
+    const held = await occupyUdpPort(t);
+    const adjacent = held.port === 65535 ? held.port - 1 : held.port + 1;
+    try {
+      const spare = await occupyUdpPort(t, adjacent);
+      await spare.release();
+      const min = Math.min(held.port, adjacent);
+      return { ...held, portRange: { min, max: min + 1 } };
+    } catch (error) {
+      await held.release();
+      if (error.code !== "EADDRINUSE" || attempt >= 9) throw error;
+    }
+  }
+}
+
+for (const staleState of [false, true]) {
+  const suffix = staleState ? " while the native state is still new" : "";
+  test(`a busy initial ICE port reports a bind error and finishes gathering${suffix}`, {
+    timeout: 10000,
+  }, async (t) => {
+    const { port } = await occupyUdpPort(t);
+    const pc = new RTCPeerConnection();
+    t.after(() => pc.close());
+    nonstandard.configurePeerConnection(pc, {
+      bindAddress: "127.0.0.1",
+      portRange: { min: port, max: port },
+    });
+    pc.createDataChannel("busy");
+    // Exercise both callback timings with the same real socket failure.
+    if (staleState) Object.defineProperty(pc._native, "iceGatheringState", { value: "new" });
+    const events = [];
+    let error;
+    pc.onicegatheringstatechange = () => events.push(pc.iceGatheringState);
+    pc.onicecandidateerror = (event) => {
+      error = event;
+      events.push("error");
+    };
+    pc.onicecandidate = ({ candidate }) => events.push(candidate?.candidate ?? null);
+    const failed = once(pc, "connectionstatechange");
+    await pc.setLocalDescription();
+    await failed;
+    assert.deepEqual(events, ["gathering", "error", "", "complete", null]);
+    assert.equal(error.errorCode, 701);
+    assert.equal(error.url, "");
+    assert.match(error.errorText, /bind.*UDP/);
+    assert.equal(pc.iceConnectionState, "failed");
+    assert.equal(pc.connectionState, "failed");
+  });
+}
+
+test("rolling back a busy port offer discards the queued ICE failure", {
+  timeout: 10000,
+}, async (t) => {
+  const { port, release } = await occupyUdpPort(t);
+  const pc = new RTCPeerConnection();
+  t.after(() => pc.close());
+  const bindAddress = "127.0.0.1";
+  nonstandard.configurePeerConnection(pc, { bindAddress, portRange: { min: port, max: port } });
+  pc.createDataChannel("retry");
+  const error = once(pc, "icecandidateerror");
+  await pc.setLocalDescription();
+  await error;
+  await pc.setLocalDescription({ type: "rollback" });
+  await release();
+  await pc.setLocalDescription();
+  await gathered(pc);
+  assert.deepEqual(hostSockets(pc), [{ address: bindAddress, port }]);
+  assert.equal(pc.connectionState, "new");
+  assert.equal(pc.iceConnectionState, "new");
+});
+
+for (const role of ["offerer", "answerer"]) {
+  test(`a full ICE range preserves the ${role}'s selected pair and allows a later restart`, {
+    timeout: 15000,
+  }, async (t) => {
+    const { port, release, portRange } = await twoPortRange(t);
+    const [pc, other] = connectedPeers(t);
+    const bindAddress = "127.0.0.1";
+    nonstandard.configurePeerConnection(pc, { bindAddress, portRange });
+    nonstandard.configurePeerConnection(other, { bindAddress });
+    const channels = negotiated([pc, other]);
+    await exchange(pc, other);
+    await opened(channels);
+    await gathered(pc);
+    const ice = pc.sctp.transport.iceTransport;
+    const original = ice.getSelectedCandidatePair();
+    const errors = [];
+    const states = [];
+    pc.onicecandidateerror = (event) => errors.push(event.errorText);
+    pc.onconnectionstatechange = () => states.push(pc.connectionState);
+    const peers = role === "offerer" ? [pc, other] : [other, pc];
+    const gathering = once(pc, "icegatheringstatechange");
+    peers[0].restartIce();
+    await exchange(...peers);
+    await gathering;
+    await gathered(pc);
+    await exchangeMessages(channels);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /bind.*UDP/);
+    assert.equal(pc.connectionState, "connected");
+    // A peer-reflexive remote address can be hidden after renegotiation.
+    const selected = ice.getSelectedCandidatePair();
+    assert.deepEqual(selected.local, original.local);
+    assert.equal(selected.remote.port, original.remote.port);
+    assert.equal(selected.remote.usernameFragment, original.remote.usernameFragment);
+
+    await release();
+    peers[0].restartIce();
+    await exchange(...peers);
+    const next = ufrag(pc.localDescription);
+    assert.notEqual(next, original.local.usernameFragment);
+    while (ice.getSelectedCandidatePair()?.local.usernameFragment !== next) {
+      await once(ice, "selectedcandidatepairchange");
+    }
+    await gathered(pc);
+    assert.equal(ice.getSelectedCandidatePair().local.port, port);
+    assert.deepEqual(hostSockets(pc), [{ address: bindAddress, port }]);
+    await exchangeMessages(channels);
+    assert.equal(pc.connectionState, "connected");
+    assert.equal(states.includes("failed"), false);
+    assert.equal(errors.length, 1);
+  });
+}
+
+test("a mux port range takes precedence over the oldest listener", async (t) => {
+  const first = new nonstandard.IceUdpMuxListener(0);
+  t.after(() => first.close());
+  const second = new nonstandard.IceUdpMuxListener(0, "127.0.0.1");
+  t.after(() => second.close());
+  const pc = new RTCPeerConnection();
+  t.after(() => pc.close());
+  const port = second.port();
+  nonstandard.configurePeerConnection(pc, {
+    enableIceUdpMux: true,
+    portRange: { min: port, max: port },
+  });
+  pc.createDataChannel("mux");
+  await pc.setLocalDescription();
+  await gathered(pc);
+  assert.deepEqual(hostSockets(pc), [{ address: "127.0.0.1", port }]);
+});
+
 test("enableIceUdpMux gathers on the listener port", async (t) => {
   // A free loopback port can already be in use on another interface.
   const port = await unusedUdpPort("0.0.0.0");
@@ -496,11 +732,7 @@ test("enableIceUdpMux gathers on the listener port", async (t) => {
   });
   await peerConnection.setLocalDescription(await peerConnection.createOffer());
   await waitForIceGatheringComplete(peerConnection);
-  const candidatePorts = [
-    ...(peerConnection.localDescription?.sdp ?? "").matchAll(
-      /^a=candidate:.* UDP .* \S+ (\d+) typ host\r?$/gm,
-    ),
-  ].map((match) => Number(match[1]));
+  const candidatePorts = hostSockets(peerConnection).map((socket) => socket.port);
   assert.notEqual(candidatePorts.length, 0);
   assert.equal(
     candidatePorts.every((candidatePort) => candidatePort === port),
@@ -521,9 +753,7 @@ test("iceUdpMuxPort selects one of several listeners", async (t) => {
     peerConnection.createDataChannel("mux", { negotiated: true, id: 0 });
     await peerConnection.setLocalDescription();
     await waitForIceGatheringComplete(peerConnection);
-    const ports = [
-      ...peerConnection.localDescription.sdp.matchAll(/^a=candidate:.* (\d+) typ host/gm),
-    ].map((match) => Number(match[1]));
+    const ports = hostSockets(peerConnection).map((socket) => socket.port);
     assert.notEqual(ports.length, 0);
     assert.deepEqual(new Set(ports), new Set([listener.port()]));
   }

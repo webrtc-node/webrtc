@@ -363,8 +363,10 @@ media-transceiver connection setup remain outside the selected scope.
 attribute are exposed. When gathering starts, the peer fires one
 `icecandidateerror` event for each configured `stuns:`, `turns:` or
 `turn:...?transport=tcp` URL, with `errorCode` 701, because this build cannot use
-them. libdatachannel does not report other failures, such as an unreachable
-server or rejected TURN credentials.
+them. A local socket bind failure also produces a 701 event during gathering.
+This is an extension with an empty URL and null address and port because there
+is no server or bound socket to identify. libdatachannel does not report other
+failures, such as an unreachable server or rejected TURN credentials.
 
 Impact: constructor, handler-attribute and unsupported-URL behavior are covered
 locally, while
@@ -388,9 +390,9 @@ Impact:
   `RTCPeerConnection`. Browsers can restart after `"failed"`.
 - `iceConnectionState` keeps its value during a restart instead of returning to
   `"checking"`.
-- Peers with `enableIceUdpMux` cannot run two generations on their port. They
-  complete the signaling, but keep the credentials and the path in use. A
-  restart cannot recover their connection.
+- Peers with `enableIceUdpMux` or a single-port `portRange` cannot run two
+  generations on their port. They complete the signaling, but keep the
+  credentials and the path in use. A restart cannot recover their connection.
 - A restart cannot move the connection to another peer. A remote description with
   a different DTLS fingerprint is rejected with an `OperationError`, and the
   connection stays with the current peer. Browsers start a new DTLS connection.

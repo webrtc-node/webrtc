@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { makeDOMException } from "./errors";
 import type {
   NativeFingerprint,
@@ -12,6 +13,8 @@ import { enforceRange } from "./webidl";
 export interface NonstandardPeerConfiguration {
   enableIceUdpMux?: boolean;
   iceUdpMuxPort?: number;
+  bindAddress?: string;
+  portRange?: { min: number; max: number };
   disableFingerprintVerification?: boolean;
   maxMessageSize?: number;
 }
@@ -91,6 +94,13 @@ export function assertPeerConnection(
   }
 }
 
+function icePort(value: unknown, name: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 65535) {
+    throw new TypeError(`${name} must be an integer from 1 to 65535`);
+  }
+  return value;
+}
+
 export function configurePeerConnection(peerConnection: unknown, options: unknown = {}): void {
   assertPeerConnection(peerConnection);
   peerConnection._assertNotClosed();
@@ -112,12 +122,34 @@ export function configurePeerConnection(peerConnection: unknown, options: unknow
     }
     next.enableIceUdpMux = input.enableIceUdpMux;
   }
-  if (input.iceUdpMuxPort !== undefined) {
-    const port = input.iceUdpMuxPort;
-    if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
-      throw new TypeError("iceUdpMuxPort must be an integer from 1 to 65535");
+  const { iceUdpMuxPort, bindAddress, portRange } = input;
+  if (iceUdpMuxPort !== undefined) next.iceUdpMuxPort = icePort(iceUdpMuxPort, "iceUdpMuxPort");
+  if (bindAddress !== undefined) {
+    if (typeof bindAddress !== "string" || !isIP(bindAddress)) {
+      throw new TypeError("bindAddress must be an IPv4 or IPv6 address");
     }
-    next.iceUdpMuxPort = port;
+    next.bindAddress = bindAddress;
+  }
+  if (portRange !== undefined) {
+    if (
+      !portRange ||
+      typeof portRange !== "object" ||
+      !("min" in portRange) ||
+      !("max" in portRange)
+    ) {
+      throw new TypeError("portRange must have min and max ports");
+    }
+    const min = icePort(portRange.min, "portRange.min");
+    const max = icePort(portRange.max, "portRange.max");
+    if (max < min) throw new TypeError("portRange.max must be at least portRange.min");
+    next.portRange = { min, max };
+  }
+  if (next.portRange && next.iceUdpMuxPort !== undefined) {
+    throw new TypeError("portRange and iceUdpMuxPort cannot be combined");
+  }
+  // libjuice reuses a mux socket by port alone. Only its listener controls the address.
+  if (next.enableIceUdpMux && next.bindAddress !== undefined) {
+    throw new TypeError("With enableIceUdpMux, bind the address on IceUdpMuxListener instead");
   }
   if (Object.hasOwn(input, "disableFingerprintVerification")) {
     if (typeof input.disableFingerprintVerification !== "boolean") {

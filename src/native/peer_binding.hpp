@@ -150,7 +150,20 @@ rtc::Configuration ParseConfiguration(const Napi::CallbackInfo &info) {
 	}
 	if (input.Has("enableIceUdpMux") && input.Get("enableIceUdpMux").IsBoolean())
 		config.enableIceUdpMux = input.Get("enableIceUdpMux").ToBoolean().Value();
-	if (config.enableIceUdpMux) {
+	if (input.Has("bindAddress") && input.Get("bindAddress").IsString())
+		config.bindAddress = input.Get("bindAddress").As<Napi::String>().Utf8Value();
+
+	// An explicit range takes precedence over the implicit listener selection.
+	if (input.Has("portRange") && input.Get("portRange").IsObject()) {
+		auto range = input.Get("portRange").As<Napi::Object>();
+		auto min = range.Get("min").As<Napi::Number>().DoubleValue();
+		auto max = range.Get("max").As<Napi::Number>().DoubleValue();
+		if (!(min >= 1 && min <= max && max <= 65535) || min != std::floor(min) ||
+		    max != std::floor(max))
+			throw std::invalid_argument("Invalid ICE port range");
+		config.portRangeBegin = static_cast<uint16_t>(min);
+		config.portRangeEnd = static_cast<uint16_t>(max);
+	} else if (config.enableIceUdpMux) {
 		std::optional<uint16_t> port;
 		if (input.Has("iceUdpMuxPort") && input.Get("iceUdpMuxPort").IsNumber())
 			port = static_cast<uint16_t>(input.Get("iceUdpMuxPort").ToNumber().Uint32Value());

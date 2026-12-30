@@ -157,6 +157,14 @@ export type DeferredIceEvent =
       endDispatched?: boolean;
     };
 
+// Unlike a transport failure, this event belongs to the gathering generation
+// and must be discarded if its offer is rolled back.
+const gatheringFailure = {
+  target: "peerconnection",
+  type: "iceconnectionstatechange",
+  state: "failed",
+} as const;
+
 const peerEvents = [
   "connectionstatechange",
   "datachannel",
@@ -2083,10 +2091,11 @@ export class RTCPeerConnection extends SimpleEventTarget {
     await nextTask();
   }
 
-  // Native ICE restarts next to the connected generation. A multiplexed UDP
-  // port cannot carry both, so there the restart only exists in signaling.
+  // Native ICE restarts alongside the connected generation and needs a second port.
   _supportsNativeIceRestart() {
-    return !this._nonstandardConfiguration.enableIceUdpMux && this._isDataNegotiated();
+    const { enableIceUdpMux, portRange } = this._nonstandardConfiguration;
+    if (enableIceUdpMux || (portRange && portRange.min === portRange.max)) return false;
+    return this._isDataNegotiated();
   }
 
   _keepIceGeneration() {
@@ -2158,8 +2167,12 @@ export class RTCPeerConnection extends SimpleEventTarget {
   }
 
   _ignoreStaleIceEvents(nativeSignalingState: string) {
+    this._candidateGatheringFailed = false;
     this._deferredIceEvents = this._deferredIceEvents.filter(
-      ({ type }) => type !== "localcandidate" && type !== "icegatheringstatechange",
+      (event) =>
+        event !== gatheringFailure &&
+        event.type !== "localcandidate" &&
+        event.type !== "icegatheringstatechange",
     );
     this._staleIceEventsUntil = nativeSignalingState;
   }
@@ -2394,14 +2407,18 @@ export class RTCPeerConnection extends SimpleEventTarget {
       try {
         this._native.gatherLocalCandidates();
       } catch {
-        // Without a local socket, native gathering starts but never reports its end.
-        if (this._closed || this._native.iceGatheringState !== "gathering") return;
+        // A failed bind can throw before native gathering leaves "new".
+        if (this._closed || !this._native.localDescription() || this._candidateGatheringFailed)
+          return;
         this._candidateGatheringFailed = true;
         this._deferredIceEvents.push(
           { target: "peerconnection", type: "icegatheringstatechange", state: "gathering" },
           { target: "peerconnection", type: "icegatheringstatechange", state: "complete" },
-          { target: "peerconnection", type: "iceconnectionstatechange", state: "failed" },
         );
+        // A restart uses a second socket. The selected pair can still carry data.
+        if (!this._native.selectedCandidatePair()) {
+          this._deferredIceEvents.push(gatheringFailure);
+        }
         this._scheduleDeferredIceEventFlush();
       }
     });
@@ -2533,7 +2550,17 @@ export class RTCPeerConnection extends SimpleEventTarget {
         }
         this._iceGatheringState = event.state;
         this._dispatchIceGatheringStateChange();
-        if (event.state === "gathering") this._reportUnsupportedIceServers();
+        if (event.state === "gathering") {
+          this._reportUnsupportedIceServers();
+          if (this._candidateGatheringFailed && !this._closed) {
+            const init = {
+              url: "",
+              errorCode: 701,
+              errorText: "Failed to bind a local UDP socket for ICE",
+            };
+            this.dispatchEvent(new RTCPeerConnectionIceErrorEvent("icecandidateerror", init));
+          }
+        }
         if (event.state === "complete") {
           this.dispatchEvent(new RTCPeerConnectionIceEvent("icecandidate", { candidate: null }));
           this._scheduleIceCompletion();

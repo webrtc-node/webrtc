@@ -62,6 +62,8 @@ export interface NativePeerConnectionConfiguration {
   iceTransportPolicy?: "all" | "relay";
   enableIceUdpMux?: boolean;
   iceUdpMuxPort?: number;
+  bindAddress?: string;
+  portRange?: { min: number; max: number };
   disableFingerprintVerification?: boolean;
   maxMessageSize?: number | null;
   certificatePem?: string;
