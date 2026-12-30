@@ -65,7 +65,6 @@ export function rollbackLocalDescription(pc: RTCPeerConnection) {
 export function rollbackCandidateGathering(pc: RTCPeerConnection, nativeBacked: boolean) {
   pc._iceGatheringState = "new";
   if (!nativeBacked) return;
-  pc._candidateGatheringFailed = false;
   pc._lastCreatedOfferRolledBack = true;
   pc._ignoreStaleIceEvents("stable");
   pc._applyNativeIceConfiguration();

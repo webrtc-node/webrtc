@@ -217,6 +217,10 @@ nonstandard.configurePeerConnection(pc, {
   disableFingerprintVerification: false,
   maxMessageSize: 262144,
 });
+nonstandard.configurePeerConnection(new RTCPeerConnection(), {
+  bindAddress: "127.0.0.1",
+  portRange: { min: 5000, max: 5010 },
+});
 nonstandard.setLocalIceCredentials(pc, {
   iceUfrag: "typedUfrag",
   icePwd: "typedPasswordCredential12",

@@ -41,7 +41,9 @@ discarded after close.
 
 Call `configurePeerConnection()` before an operation such as
 `createDataChannel()`, `createOffer()`, or `setRemoteDescription()` initializes
-the native peer connection.
+the native peer connection. Repeated calls merge options. You can replace a
+value, but omitting it does not clear it. Once you set `portRange`, switching to
+`iceUdpMuxPort` requires a new peer connection.
 
 ```js
 const { RTCPeerConnection, nonstandard } = require("@webrtc-node/webrtc");
@@ -53,14 +55,55 @@ nonstandard.configurePeerConnection(pc, {
 });
 ```
 
-When `enableIceUdpMux` is true and an `IceUdpMuxListener` is active, the native
-peer connection is constrained to the listener's UDP port so libdatachannel
-joins the same mux socket. Without an active listener, libdatachannel chooses a
-port from its default ICE range.
+### Local ICE sockets
 
-With several listeners, the oldest open one is used. Set `iceUdpMuxPort` to the
-`port()` of another listener to use that one. A server needs this for peers that
-reach any listener but the oldest.
+Use `bindAddress` to bind a dedicated socket to a local IPv4 or IPv6 address.
+Hostnames are rejected. Set `portRange` to limit local UDP ports. Both endpoints
+must be integers from 1 to 65535, inclusive, with `min <= max`. The range applies
+to local sockets, not ports allocated by a NAT or a TURN server.
+
+```js
+nonstandard.configurePeerConnection(pc, {
+  bindAddress: "127.0.0.1",
+  portRange: { min: 5000, max: 5010 },
+});
+```
+
+Equal endpoints select a single port. A fixed port has the same
+[restart limitation](divergences.md#ice-restart) as UDP mux.
+
+For a range shared by dedicated sockets, count one port per active peer plus
+one spare port per concurrent ICE restart across all peers. For example, 20
+active peers need 25 available ports if five may restart together, or 40 if
+all may restart together.
+
+Binding happens asynchronously. Listen for `icecandidateerror` before calling
+`setLocalDescription()`. If no local socket can bind, gathering finishes with
+error code 701 and an empty URL. An initial connection fails. During a restart,
+the existing pair keeps carrying data. Free a port and negotiate another
+restart to move to a new pair.
+
+### Sharing a UDP socket
+
+With `enableIceUdpMux`, an explicit `portRange` takes precedence over automatic
+listener selection. A peer can share a socket already in that range. Do not mix
+`portRange` and `iceUdpMuxPort`. Since libjuice selects shared sockets by port,
+`bindAddress` is rejected on multiplexed peers. Bind the listener instead and
+select its port explicitly. Keep the listener open for the lifetime of the peers.
+
+```js
+const listener = new nonstandard.IceUdpMuxListener(0, "127.0.0.1");
+nonstandard.configurePeerConnection(pc, {
+  enableIceUdpMux: true,
+  iceUdpMuxPort: listener.port(),
+});
+```
+
+If neither option is set, multiplexed peers join the oldest open listener.
+Without a listener, libdatachannel chooses a port from its default ICE range.
+Use distinct ports for listeners on different interfaces.
+
+### Message size and fingerprint verification
 
 `maxMessageSize` must be a positive integer. It also limits the message that opens a
 channel, which has 12 bytes and the UTF-8 label and protocol. `createDataChannel()`
