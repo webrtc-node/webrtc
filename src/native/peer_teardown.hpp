@@ -16,7 +16,7 @@ constexpr auto PEER_CLOSE_TIMEOUT = std::chrono::seconds(5);
 constexpr auto PEER_CLOSE_HANDOFF_GRACE = std::chrono::milliseconds(50);
 // Browsers drop the messages of a new channel when the connection ends before the page
 // knows the channel. Messages can follow right after the channel opens, so give the
-// remote peer this long.
+// remote peer this long, unless it already sent a message on the channel.
 constexpr auto CHANNEL_ANNOUNCEMENT_TIME = std::chrono::milliseconds(50);
 
 void CloseDataChannelForTeardown(const std::shared_ptr<rtc::DataChannel> &dataChannel) {

@@ -121,3 +121,53 @@ test("a connection closed right after a channel opened stays up for a moment", a
   // later. Without that wait, everything takes less than 50 ms.
   assert.ok(elapsed > 60, `the connection ended after ${elapsed.toFixed()} ms`);
 });
+
+/** Opens a channel and waits until the remote peer has answered on it. */
+async function openAnswered(offerer, answerer, label) {
+  answerer.ondatachannel = ({ channel }) => {
+    if (channel.label === label) channel.send("known");
+  };
+  const channel = offerer.createDataChannel(label);
+  await once(channel, "message");
+  return channel;
+}
+
+/** Closes the offerer and waits for the DTLS alert that ends the connection. */
+function closeAndWaitForAlert(link, offerer) {
+  return new Promise((resolve) => {
+    link.onpacket = (from, packet) => {
+      if (from === "offerer" && packet[0] === 21) resolve(performance.now());
+    };
+    offerer.close();
+  });
+}
+
+test("a connection closes at once when the peer has answered on its new channel", {
+  timeout: 20_000,
+}, async (t) => {
+  const times = [];
+  // A busy machine can slow down single attempts, but none can beat the wait.
+  for (let i = 0; i < 5; i++) {
+    const { link, offerer, answerer } = await connect(t);
+    await delay(60); // The first channel has no answer.
+    const started = performance.now();
+    await openAnswered(offerer, answerer, "second");
+    times.push((await closeAndWaitForAlert(link, offerer)) - started);
+  }
+  assert.ok(
+    Math.min(...times) < 49,
+    `closed after ${times.map((time) => time.toFixed(1)).join(", ")} ms`,
+  );
+});
+
+test("an answer on one channel does not shorten the wait for another", {
+  timeout: 20_000,
+}, async (t) => {
+  const { link, offerer, answerer } = await connect(t);
+  await delay(60);
+  await openAnswered(offerer, answerer, "second");
+  const started = performance.now();
+  await once(offerer.createDataChannel("third"), "open");
+  const elapsed = (await closeAndWaitForAlert(link, offerer)) - started;
+  assert.ok(elapsed >= 49, `closed after ${elapsed.toFixed(1)} ms`);
+});

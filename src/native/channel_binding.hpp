@@ -156,6 +156,8 @@ struct ChannelBinding : public std::enable_shared_from_this<ChannelBinding> {
 
 	// When the channel opened, or the epoch of the clock before that
 	std::atomic<std::chrono::steady_clock::time_point> openedAt{};
+	// A message from the remote peer proves that its application knows the channel
+	std::atomic<bool> receivedMessage{false};
 	const uint32_t id;
 	std::shared_ptr<rtc::DataChannel> dataChannel;
 	std::shared_ptr<EventDispatcher> dispatcher;
@@ -336,6 +338,7 @@ private:
 	}
 
 	void EmitMessage(rtc::message_variant data) {
+		receivedMessage.store(true, std::memory_order_relaxed);
 		std::lock_guard<std::mutex> lock(callbacksMutex);
 		if (callbacksActive)
 			dispatcher->EmitMessage({id, std::move(data)});

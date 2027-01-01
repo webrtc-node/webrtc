@@ -6,6 +6,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Closing a peer connection no longer waits up to 50 ms after a channel opened when
+  the remote peer already sent a message on that channel. A process that called
+  `process.exit()` a few milliseconds after `close()` could end before the remote peer
+  learned about it. This started in 1.0.0. `process.exit()` can still cut off a close;
+  let the process end by itself when the remote peer must see it.
+
 ## [1.1.0] - 2026-12-30
 
 ### Added
