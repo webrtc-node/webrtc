@@ -13,6 +13,16 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `process.exit()` a few milliseconds after `close()` could end before the remote peer
   learned about it. This started in 1.0.0. `process.exit()` can still cut off a close;
   let the process end by itself when the remote peer must see it.
+- A negotiated channel can take the `id` of a channel that just closed. Before, the
+  new channel lost messages and closed again. If the earlier channel closed before the
+  peers connected, the new one never opened.
+- Connections recover faster when the network fails during the DTLS handshake. With
+  15% packet loss and a 2-second outage, the slowest tenth took about 5 seconds instead
+  of 8, and no connection timed out.
+- No `icecandidate` event carries a candidate of a rolled-back offer when two rollbacks
+  follow each other closely.
+- Answering no longer fails with `InvalidStateError` after a second ICE restart was
+  rolled back while the first one was still connecting.
 
 ## [1.1.0] - 2026-12-30
 
