@@ -28,9 +28,14 @@ export function closeChannel(channel: RTCDataChannel) {
       const close = () => {
         if (channel._readyState === "closed") return;
         channel._native.close();
-        setTimeout(() => {
-          if (channel._readyState === "closing") channel._handleClose();
-        }, 0);
+        // The send worker closes the native channel. Until then it still holds the id,
+        // which a new channel can take as soon as this one is closed.
+        const finish = () => {
+          if (channel._readyState !== "closing") return;
+          if (channel._native.isClosed || Date.now() >= deadline) channel._handleClose();
+          else setTimeout(finish, 0);
+        };
+        setTimeout(finish, 0);
       };
       if (shouldDrainBeforeClose) {
         closeNativeAfterBufferedSends(channel, deadline, close);

@@ -36,7 +36,8 @@ environment to lower that level.
 `OperationError`. Watch `bufferedAmount` and wait for `bufferedamountlow` well
 before that. The limit includes what SCTP still has to send, so it also holds when
 the network stalls. The queue charges 64 bytes per message in addition to its
-payload. Actual memory use depends on the payload type and the number of messages.
+payload. Small messages use more memory than that: a queue full of one-byte messages
+took about 150 MiB, and one full of 1 KiB messages about 75 MiB.
 A Blob read also delays later sends on that channel. Bound bursts by message count
 as well as bytes because empty messages do not increase `bufferedAmount`.
 

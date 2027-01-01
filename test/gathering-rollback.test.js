@@ -166,3 +166,34 @@ test("a rollback during gathering discards it, and the next offer gathers again"
   assert.equal(pc.log[0], "gathering");
   assert.equal(pc.iceGatheringState, "gathering");
 });
+
+// Native reports events from another thread, so they can arrive after both rollbacks.
+test("late candidates of two rolled-back offers are not signaled", {
+  timeout: 15000,
+}, async (t) => {
+  const pc = peer(t);
+  pc.createDataChannel("rollback");
+  const held = [];
+  pc._handleNativeEvent = (event) => held.push(event);
+  pc._handleNativeEventBatch = (events) => held.push(...events);
+  for (let round = 0; round < 2; round++) {
+    const from = held.length;
+    await pc.setLocalDescription();
+    while (!held.slice(from).some((event) => event.type === "localcandidate")) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    await pc.setLocalDescription({ type: "rollback" });
+  }
+  while (held.filter((event) => event.state === "stable").length < 2) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  delete pc._handleNativeEvent;
+  delete pc._handleNativeEventBatch;
+  for (const event of held) pc._handleNativeEvent(event);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(pc.candidates, []);
+
+  await pc.setLocalDescription();
+  await gathered(pc);
+  assert.ok(pc.candidates.length > 0);
+});

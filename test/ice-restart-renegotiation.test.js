@@ -96,3 +96,33 @@ for (const both of [false, true]) {
     await exchangeMessages(channels);
   });
 }
+
+test("an offer after the rollback of a second restart keeps the negotiated credentials", {
+  timeout: 15_000,
+}, async (t) => {
+  const withoutCandidates = ({ type, sdp }) => ({
+    type,
+    sdp: sdp.replace(/a=(candidate:.*|end-of-candidates)\r\n/g, ""),
+  });
+  const { peers } = await connect(t);
+  const [offerer, answerer] = peers;
+  // Without candidates, the restart is negotiated but does not connect.
+  for (const peer of peers) peer.addIceCandidate = async () => {};
+  offerer.restartIce();
+  await offerer.setLocalDescription();
+  await answerer.setRemoteDescription(withoutCandidates(offerer.localDescription));
+  await answerer.setLocalDescription();
+  await offerer.setRemoteDescription(withoutCandidates(answerer.localDescription));
+  const agreed = ufrag(answerer.localDescription);
+
+  answerer.restartIce();
+  await answerer.setLocalDescription();
+  await answerer.setLocalDescription({ type: "rollback" });
+  await offerer.setLocalDescription();
+  await answerer.setRemoteDescription(withoutCandidates(offerer.localDescription));
+  const answer = await answerer.createAnswer();
+  assert.equal(ufrag(answer), agreed);
+  await answerer.setLocalDescription(answer);
+  await offerer.setRemoteDescription(withoutCandidates(answerer.localDescription));
+  assert.equal(offerer.signalingState, "stable");
+});

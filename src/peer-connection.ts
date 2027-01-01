@@ -275,8 +275,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
     remoteCandidates: NormalizedCandidateInit[];
     remoteCandidatesForwarded: number;
   } | null;
-  // Queued candidates of the replaced generation precede this native event.
-  _staleIceEventsUntil: string | null;
+  // Queued candidates of replaced generations precede these native signaling states.
+  _staleIceEventsUntil: string[];
   _jsOnlyIceRestartOfferPending: boolean;
   _jsOnlyIceRestartRemoteOffer: boolean;
   _pendingRemoteCandidatesForNative: NormalizedCandidateInit[];
@@ -376,7 +376,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._iceRestartPending = false;
     this._nativeRemoteIceCredentials = null;
     this._previousIceGeneration = null;
-    this._staleIceEventsUntil = null;
+    this._staleIceEventsUntil = [];
     this._pendingIceRestartCredentials = null;
     this._jsOnlyIceRestartOfferPending = false;
     this._jsOnlyIceRestartRemoteOffer = false;
@@ -721,7 +721,13 @@ export class RTCPeerConnection extends SimpleEventTarget {
         this._lastCreatedAnswer = this._createAnswerWithoutData();
         return this._lastCreatedAnswer.toJSON();
       }
-      const answer = this._createNativeAnswer().toJSON();
+      // Native does not know an offer that keeps the ICE generation. It can have gone back to
+      // older credentials when a restart was rolled back before the last one connected.
+      const answer = (
+        this._currentLocalDescription && this._shouldApplyDataOnlyLocalAnswer(null)
+          ? this._alignLocalDescription(this._currentLocalDescription)
+          : this._createNativeAnswer()
+      ).toJSON();
       this._lastCreatedAnswer = new RTCSessionDescription(answer);
       return answer;
     } catch (error) {
@@ -1943,7 +1949,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._remoteCandidatesForwardedToNative = 0;
     this._nativeRemoteIceCredentials = null;
     this._previousIceGeneration = null;
-    this._staleIceEventsUntil = null;
+    this._staleIceEventsUntil = [];
     this._suppressNextNativeSignalingState = null;
     this._candidateGatheringFailed = false;
     this._lastCreatedOffer = null;
@@ -2174,7 +2180,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         event.type !== "localcandidate" &&
         event.type !== "icegatheringstatechange",
     );
-    this._staleIceEventsUntil = nativeSignalingState;
+    this._staleIceEventsUntil.push(nativeSignalingState);
   }
 
   // Returns whether the description starts a new local ICE generation.
@@ -2467,10 +2473,10 @@ export class RTCPeerConnection extends SimpleEventTarget {
       }
       return;
     }
-    if (this._staleIceEventsUntil !== null && !this._processingDeferredIceEvent) {
+    if (this._staleIceEventsUntil.length > 0 && !this._processingDeferredIceEvent) {
       if (event.type === "localcandidate" || event.type === "icegatheringstatechange") return;
-      if (event.type === "signalingstatechange" && event.state === this._staleIceEventsUntil)
-        this._staleIceEventsUntil = null;
+      if (event.type === "signalingstatechange" && event.state === this._staleIceEventsUntil[0])
+        this._staleIceEventsUntil.shift();
     }
     if (
       !this._processingDeferredIceEvent &&
