@@ -23,6 +23,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   follow each other closely.
 - Answering no longer fails with `InvalidStateError` after a second ICE restart was
   rolled back while the first one was still connecting.
+- Rolling back an ICE restart no longer breaks an earlier one that is still
+  connecting.
+- Remote descriptions with many media sections no longer block the event loop.
+- The number of stream resets that wait for missing data is limited.
 
 ## [1.1.0] - 2026-12-30
 
