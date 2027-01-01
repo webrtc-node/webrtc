@@ -6,6 +6,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.1] - 2027-01-02
+
 ### Fixed
 
 - Closing a peer connection no longer waits up to 50 ms after a channel opened when
@@ -35,6 +37,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   restart is rolled back.
 - Remote descriptions with many media sections no longer block the event loop.
 - The number of stream resets that wait for missing data is limited.
+
+### Changed
+
+- Update the pinned libdatachannel revision to `804cf6e` and usrsctp to `94b294e`.
 
 ## [1.1.0] - 2026-12-30
 
@@ -714,6 +720,7 @@ for (const candidate of pendingCandidates) {
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[1.1.1]: https://github.com/webrtc-node/webrtc/releases/tag/v1.1.1
 [1.1.0]: https://github.com/webrtc-node/webrtc/releases/tag/v1.1.0
 [1.0.3]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.3
 [1.0.2]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.2
