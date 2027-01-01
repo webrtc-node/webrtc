@@ -1,6 +1,5 @@
 name: WPT conformance gap
 description: Track a WebRTC/WPT behavior gap or intentional divergence.
-title: "[wpt] "
 labels: ["wpt", "conformance"]
 body:
   - type: input

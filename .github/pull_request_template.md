@@ -1,36 +1,21 @@
 ## Summary
 
-Describe the behavior change and why it belongs in the data-channel-first
-milestone.
+Describe the change and why it is needed. Link the issue if there is one.
 
 ## Verification
 
-Check commands that were run, and mark unrelated items as not applicable in the
-PR body.
+List the checks that you ran. `npm run verify -- --changed` selects the ones
+that match your change.
 
-- [ ] `npm run check`
-- [ ] `npm run native:check`
-- [ ] `npm run build`
-- [ ] `npm test`
-- [ ] `npm run api:check`
-- [ ] `npm run types:check`
-- [ ] `npm run e2e:chrome`
-- [ ] `npm run wpt:selection:check`
-- [ ] `npm run wpt:smoke`
-- [ ] `npm run wpt:smoke:check`
-- [ ] `npm run wpt:test` / `npm run wpt:check:strict`
+- [ ] `npm run check` passes
+- [ ] Tests cover the change, or it needs none
 
-## WPT impact
+## Compatibility
 
-State whether this changes `wpt-manifest.json`, selected WPT results, or
-`docs/divergences.md`.
+Remove the lines that don't apply.
 
-## Browser interoperability
-
-State whether Chrome E2E behavior or coverage changes.
-
-## Notes
-
-Mention any libdatachannel pin, WPT pin, native lifetime, or callback-threading
-impact. For workflow or release changes, describe permission and publication
-impact.
+- Public API or `index.d.ts`:
+- WPT results, `wpt-manifest.json` or `docs/divergences.md`:
+- Behavior with browsers (`npm run e2e:chrome`):
+- Native dependencies, object lifetime or callback threads:
+- Workflow permissions or publishing:

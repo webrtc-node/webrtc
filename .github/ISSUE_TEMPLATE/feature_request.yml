@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest an API or an improvement for peer connections or data channels.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: Audio, video and other media APIs are outside the scope of this package.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what makes it hard today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: Describe the behavior or API you would like. Link the W3C specification if it covers it.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Mention workarounds or other packages that you tried.
