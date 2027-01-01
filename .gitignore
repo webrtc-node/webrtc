@@ -15,3 +15,5 @@ ci-artifacts/
 coverage/
 .nyc_output/
 dist/
+docs/.vitepress/cache/
+docs/.vitepress/dist/

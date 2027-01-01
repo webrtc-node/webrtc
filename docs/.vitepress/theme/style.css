@@ -1,0 +1,253 @@
+/* The green of the logo, darkened or lightened where text needs the contrast. */
+:root {
+  --vp-c-brand-1: #1f7235;
+  --vp-c-brand-2: #27803e;
+  --vp-c-brand-3: #277a3c;
+  --vp-c-brand-soft: rgb(47 143 70 / 12%);
+  --vp-c-bg-alt: #f5f8f6;
+  --vp-c-bg-soft: #f5f8f6;
+  --vp-code-block-bg: #f5f8f6;
+  --vp-c-divider: #dfe6e1;
+  --vp-c-gutter: #dfe6e1;
+  --vp-c-text-2: #4d5a52;
+}
+
+.dark {
+  --vp-c-brand-1: #7ad692;
+  --vp-c-brand-2: #5fc27a;
+  --vp-c-brand-3: #277a3c;
+  --vp-c-brand-soft: rgb(95 194 122 / 14%);
+  --vp-c-bg: #101a15;
+  --vp-c-bg-alt: #0c1410;
+  --vp-c-bg-elv: #16221c;
+  --vp-c-bg-soft: #16221c;
+  --vp-code-block-bg: #0c1410;
+  --vp-c-divider: #26342c;
+  --vp-c-gutter: #26342c;
+  --vp-c-text-2: #a9b8af;
+}
+
+.vp-doc h1 {
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.vp-doc h2 {
+  letter-spacing: -0.015em;
+}
+
+.vp-doc div[class*="language-"],
+.vp-doc .vp-code-group .tabs {
+  border: 1px solid var(--vp-c-divider);
+}
+
+.vp-doc .vp-code-group .tabs {
+  border-bottom: 0;
+}
+
+.vp-doc .vp-code-group .tabs + .blocks > div {
+  border-top-width: 0;
+}
+
+/* Tables: rules between rows only, and wide ones scroll on their own. */
+.vp-doc table {
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.vp-doc tr,
+.vp-doc tr:nth-child(2n) {
+  background: none;
+}
+
+.vp-doc th,
+.vp-doc td {
+  border: 0;
+  padding: 10px 24px 10px 0;
+  vertical-align: top;
+}
+
+.vp-doc th {
+  background: none;
+  color: var(--vp-c-text-1);
+}
+
+/* Show long headings in full instead of cutting them off. */
+.VPDocAsideOutline .outline-link {
+  overflow: visible;
+  padding-block: 5px;
+  line-height: 1.45;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+/* Home page */
+.home {
+  --home-gap: clamp(64px, 9vw, 112px);
+}
+
+.home :is(h1, h2, h3, p) {
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.home-hero {
+  display: grid;
+  gap: 48px;
+  align-items: center;
+  padding-block: clamp(40px, 7vw, 88px) var(--home-gap);
+}
+
+.home-hero > *,
+.home-split > * {
+  min-width: 0;
+}
+
+.home .home-hero h1 {
+  font-size: clamp(38px, 5.4vw, 60px);
+  line-height: 1.06;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.home .home-lead {
+  margin-top: 20px;
+  max-width: 34em;
+  color: var(--vp-c-text-2);
+  font-size: 18px;
+  line-height: 1.6;
+}
+
+.home-install div[class*="language-"] {
+  margin: 28px 0 0;
+  border-radius: 8px;
+}
+
+.home .home-links ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home .home-links li {
+  margin: 0;
+  border-bottom: 1px solid var(--vp-c-divider);
+  padding: 14px 0;
+  color: var(--vp-c-text-2);
+  font-size: 15px;
+}
+
+.home .home-links li:first-child {
+  padding-top: 0;
+}
+
+.home .home-links a {
+  display: block;
+  font-size: 16px;
+  text-decoration: none;
+}
+
+.home .home-actions p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.home .home-actions a {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  padding: 9px 18px;
+  color: var(--vp-c-text-1);
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    border-color 0.2s,
+    background-color 0.2s;
+}
+
+.home .home-actions a:hover {
+  border-color: var(--vp-c-brand-1);
+}
+
+.home .home-actions a:first-child {
+  border-color: transparent;
+  background: var(--vp-c-brand-3);
+  color: #fff;
+}
+
+.home .home-actions a:first-child:hover {
+  background: #1f6632;
+}
+
+.home-hero .vp-code-group {
+  margin: 0;
+}
+
+.home-hero .vp-code-group pre code {
+  font-size: 13.5px;
+}
+
+.home-section {
+  border-top: 1px solid var(--vp-c-divider);
+  padding-block: clamp(48px, 6vw, 72px);
+}
+
+.home .home-section h2 {
+  font-size: clamp(24px, 3vw, 30px);
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.home-facts {
+  display: grid;
+  gap: 32px 48px;
+  margin-top: 36px;
+}
+
+.home .home-facts h3 {
+  font-size: 17px;
+}
+
+.home .home-facts p {
+  margin-top: 6px;
+  color: var(--vp-c-text-2);
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+.home .home-section h2 + p {
+  margin-top: 12px;
+  max-width: 42em;
+  color: var(--vp-c-text-2);
+}
+
+.home-split {
+  display: grid;
+  gap: 24px 64px;
+}
+
+.home-split table {
+  display: table;
+  width: 100%;
+  margin: 0;
+}
+
+@media (min-width: 640px) {
+  .home-facts {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (min-width: 960px) {
+  .home-hero {
+    grid-template-columns: 1fr 1.05fr;
+    gap: 64px;
+  }
+
+  .home-split {
+    grid-template-columns: 1fr 1.6fr;
+  }
+}

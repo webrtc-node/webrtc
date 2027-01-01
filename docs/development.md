@@ -335,3 +335,20 @@ into clean directories, install dependencies, build the addon and create and
 close a peer connection. Node 20 on Bullseye enforces engine requirements
 with install scripts disabled. Node 24 on Ubuntu uses a normal install.
 These checks catch missing files in `package.json#files`.
+
+## Documentation site
+
+[VitePress](https://vitepress.dev/) builds `docs/` into
+[webrtc-node.github.io/webrtc](https://webrtc-node.github.io/webrtc/). A merge to
+`main` publishes it. To preview a change:
+
+```sh
+cd docs
+npm ci
+npm run dev
+```
+
+The pages must also read well on GitHub, so use plain Markdown in them. Only the
+home page, `docs/index.md`, uses VitePress features. A new page needs a description
+and a sidebar entry in `docs/.vitepress/config.mts`. Links to files outside `docs/`
+must be full GitHub URLs.
