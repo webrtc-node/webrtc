@@ -100,6 +100,7 @@ export function commitRemoteDescription(
 }
 
 export function rollbackRemoteDescription(pc: RTCPeerConnection) {
+  pc._jsOnlyIceRestartRemoteOffer = false;
   pc._pendingRemoteDescription = null;
   pc._remoteDescription = pc._currentRemoteDescription;
 }

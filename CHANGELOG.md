@@ -25,6 +25,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   rolled back while the first one was still connecting.
 - Rolling back an ICE restart no longer breaks an earlier one that is still
   connecting.
+- Sending speeds up again within a few round trips after a short network outage. Before,
+  it could crawl for several seconds, and closing a channel then took just as long.
+- Keep the data channels when a peer with a fixed or shared UDP port restarts ICE after
+  an early `createOffer()` call.
+- Do not report `failed` when an ICE restart finds no free port while the first
+  connection is still starting.
+- Keep negotiating with a fixed or shared UDP port after an offer that follows an ICE
+  restart is rolled back.
 - Remote descriptions with many media sections no longer block the event loop.
 - The number of stream resets that wait for missing data is limited.
 

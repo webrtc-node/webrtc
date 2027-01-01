@@ -287,6 +287,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _iceEventIdleCallbacks: Array<() => void>;
   _nativeCandidateGatheringScheduled: boolean;
   _candidateGatheringFailed: boolean;
+  _iceRestarted: boolean;
   // The last created offer has the credentials of a discarded ICE generation.
   _lastCreatedOfferRolledBack: boolean;
   // Native gathers once per peer. Its events are replayed for an offer or
@@ -372,6 +373,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._lastCreatedAnswer = null;
     this._nativeCandidateGatheringScheduled = false;
     this._candidateGatheringFailed = false;
+    this._iceRestarted = false;
     this._lastCreatedOfferRolledBack = false;
     this._iceRestartPending = false;
     this._nativeRemoteIceCredentials = null;
@@ -938,8 +940,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
         const useJsOnlyIceRestart =
           hadIceRestartRequest && !nativeIceRestart && !this._canApplyNativeIceCredentials();
         if (useJsOnlyIceRestart) {
+          // An earlier createOffer() result can lack a data section added since.
           const localDescription = new RTCSessionDescription(
-            normalized || this._lastCreatedOffer || this._createNativeOffer(),
+            normalized || this._createNativeOffer(),
           );
           this._localDescription = markJsOnlyIceRestart(localDescription);
           this._jsOnlyIceRestartOfferPending = true;
@@ -1156,10 +1159,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
         await nextTask();
         return;
       }
-      if (
-        normalized.type === "answer" &&
-        (jsOnlyIceRestartDescription || this._jsOnlyIceRestartOfferPending)
-      ) {
+      if (normalized.type === "answer" && this._jsOnlyIceRestartOfferPending) {
         const previousState = this._signalingState;
         addRenegotiatedRemoteCandidates(this, normalized);
         const remoteDescription = normalized;
@@ -1952,6 +1952,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._staleIceEventsUntil = [];
     this._suppressNextNativeSignalingState = null;
     this._candidateGatheringFailed = false;
+    this._iceRestarted = false;
     this._lastCreatedOffer = null;
     this._lastCreatedOfferRolledBack = false;
     this._lastCreatedAnswer = null;
@@ -2220,6 +2221,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   }
 
   _startIceGeneration(nativeSignalingState: string) {
+    this._iceRestarted = true;
     this._localIceCandidates = [];
     this._ignoreStaleIceEvents(nativeSignalingState);
     this._applyNativeIceConfiguration();
@@ -2421,8 +2423,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
           { target: "peerconnection", type: "icegatheringstatechange", state: "gathering" },
           { target: "peerconnection", type: "icegatheringstatechange", state: "complete" },
         );
-        // A restart uses a second socket. The selected pair can still carry data.
-        if (!this._native.selectedCandidatePair()) {
+        // A restart uses a second socket. The first one can still connect or carry data.
+        if (!this._iceRestarted) {
           this._deferredIceEvents.push(gatheringFailure);
         }
         this._scheduleDeferredIceEventFlush();
