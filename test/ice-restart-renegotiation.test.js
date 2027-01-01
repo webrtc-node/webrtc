@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const { RTCPeerConnection } = require("..");
 const {
   connectedPeers,
   exchange,
@@ -126,3 +127,85 @@ test("an offer after the rollback of a second restart keeps the negotiated crede
   await offerer.setRemoteDescription(withoutCandidates(answerer.localDescription));
   assert.equal(offerer.signalingState, "stable");
 });
+
+// Peers whose candidates wait until the test delivers them, so that no restart can connect before.
+async function connectHoldingCandidates(t) {
+  const peers = [new RTCPeerConnection(), new RTCPeerConnection()];
+  t.after(() => {
+    for (const peer of peers) peer.close();
+  });
+  let held = null;
+  for (const [from, to] of [peers, peers.toReversed()]) {
+    from.addEventListener("icecandidate", ({ candidate }) => {
+      if (!candidate) return;
+      const deliver = () => to.addIceCandidate(candidate).catch(() => {});
+      if (held) held.push(deliver);
+      else deliver();
+    });
+  }
+  const channels = negotiated(peers);
+  await exchange(...peers);
+  await opened(channels);
+  await Promise.all(peers.map(gathered));
+  held = [];
+  const release = () => {
+    for (const deliver of held) deliver();
+    held = null;
+  };
+  return { peers, channels, release };
+}
+
+const withoutCandidates = ({ type, sdp }) => ({
+  type,
+  sdp: sdp.replace(/^a=(?:candidate:|end-of-candidates).*\r\n/gm, ""),
+});
+
+const rolledBack = {
+  "a local ICE restart": async ([local]) => {
+    local.restartIce();
+    await local.setLocalDescription();
+    await local.setLocalDescription({ type: "rollback" });
+  },
+  "a remote ICE restart": async ([local, remote]) => {
+    remote.restartIce();
+    await remote.setLocalDescription();
+    await local.setRemoteDescription(withoutCandidates(remote.localDescription));
+    await Promise.all([
+      local.setRemoteDescription({ type: "rollback" }),
+      remote.setLocalDescription({ type: "rollback" }),
+    ]);
+  },
+  "a remote offer": async ([local, remote]) => {
+    remote.createDataChannel("another");
+    await remote.setLocalDescription();
+    await local.setRemoteDescription(withoutCandidates(remote.localDescription));
+    await Promise.all([
+      local.setRemoteDescription({ type: "rollback" }),
+      remote.setLocalDescription({ type: "rollback" }),
+    ]);
+  },
+};
+
+for (const [name, roll] of Object.entries(rolledBack)) {
+  test(`${name} that is rolled back does not end a negotiated ICE restart`, {
+    timeout: 15_000,
+  }, async (t) => {
+    const { peers, channels, release } = await connectHoldingCandidates(t);
+    const [local, remote] = peers;
+    local.restartIce();
+    await local.setLocalDescription();
+    await remote.setRemoteDescription(withoutCandidates(local.localDescription));
+    await remote.setLocalDescription();
+    await local.setRemoteDescription(withoutCandidates(remote.localDescription));
+    const generation = ufrag(local.localDescription);
+
+    await roll(peers);
+    await roll(peers.toReversed());
+    release();
+
+    assert.equal(ufrag(local.localDescription), generation);
+    await usesSignaledGeneration(peers);
+    await usesSignaledGeneration(peers.toReversed());
+    await exchangeMessages(channels);
+  });
+}
