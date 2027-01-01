@@ -128,6 +128,38 @@ test("an offer after the rollback of a second restart keeps the negotiated crede
   assert.equal(offerer.signalingState, "stable");
 });
 
+test("a rolled-back ICE restart reports the candidates of the restart that it interrupted", {
+  timeout: 15_000,
+}, async (t) => {
+  const { peers } = await connect(t);
+  const [local, remote] = peers;
+  local.restartIce();
+  // As if JavaScript was busy from here until after the rollback.
+  const events = [];
+  local._handleNativeEvent = (event) => events.push(event);
+  await exchange(local, remote);
+  const generation = ufrag(local.localDescription);
+  while (!events.some(({ state }) => state === "complete"))
+    await new Promise((resolve) => setImmediate(resolve));
+  local.restartIce();
+  await local.setLocalDescription();
+  await local.setLocalDescription({ type: "rollback" });
+
+  const reported = [];
+  const done = new Promise((resolve) => {
+    local.addEventListener("icecandidate", ({ candidate }) => {
+      if (candidate) reported.push(candidate);
+      else resolve();
+    });
+  });
+  delete local._handleNativeEvent;
+  for (const event of events) local._handleNativeEvent(event);
+  await done;
+  assert.ok(reported.some(({ candidate }) => candidate));
+  for (const { usernameFragment } of reported) assert.equal(usernameFragment, generation);
+  assert.match(local.localDescription.sdp, /^a=candidate:/m);
+});
+
 // Peers whose candidates wait until the test delivers them, so that no restart can connect before.
 async function connectHoldingCandidates(t) {
   const peers = [new RTCPeerConnection(), new RTCPeerConnection()];

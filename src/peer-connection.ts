@@ -271,6 +271,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _previousIceGeneration: {
     localCandidates: RTCIceCandidate[];
     gatheringState: RTCIceGatheringState;
+    gatheringStateOutdated: boolean;
     remoteCredentials: IceCredentials | null;
     remoteCandidates: NormalizedCandidateInit[];
     remoteCandidatesForwarded: number;
@@ -288,6 +289,8 @@ export class RTCPeerConnection extends SimpleEventTarget {
   _nativeCandidateGatheringScheduled: boolean;
   _candidateGatheringFailed: boolean;
   _iceRestarted: boolean;
+  // Until a new ICE generation reports a state, _iceGatheringState is the one of the last.
+  _iceGatheringStateOutdated: boolean;
   // The last created offer has the credentials of a discarded ICE generation.
   _lastCreatedOfferRolledBack: boolean;
   // Native gathers once per peer. Its events are replayed for an offer or
@@ -374,6 +377,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._nativeCandidateGatheringScheduled = false;
     this._candidateGatheringFailed = false;
     this._iceRestarted = false;
+    this._iceGatheringStateOutdated = false;
     this._lastCreatedOfferRolledBack = false;
     this._iceRestartPending = false;
     this._nativeRemoteIceCredentials = null;
@@ -1953,6 +1957,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._suppressNextNativeSignalingState = null;
     this._candidateGatheringFailed = false;
     this._iceRestarted = false;
+    this._iceGatheringStateOutdated = false;
     this._lastCreatedOffer = null;
     this._lastCreatedOfferRolledBack = false;
     this._lastCreatedAnswer = null;
@@ -2109,6 +2114,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
     this._previousIceGeneration = {
       localCandidates: this._localIceCandidates,
       gatheringState: this._iceGatheringState,
+      gatheringStateOutdated: this._iceGatheringStateOutdated,
       remoteCredentials: this._nativeRemoteIceCredentials,
       remoteCandidates: this._remoteIceCandidates,
       remoteCandidatesForwarded: this._remoteCandidatesForwardedToNative,
@@ -2129,7 +2135,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
     }
     this._ignoreStaleIceEvents("stable");
     this._iceGatheringState = previous.gatheringState;
-    if (previous.gatheringState !== "complete") this._replayIceGathering(this._native);
+    this._iceGatheringStateOutdated = previous.gatheringStateOutdated;
+    if (previous.gatheringState !== "complete" || previous.gatheringStateOutdated)
+      this._replayIceGathering(this._native);
   }
 
   // The answered offer describes the generation that stays in use.
@@ -2222,6 +2230,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
 
   _startIceGeneration(nativeSignalingState: string) {
     this._iceRestarted = true;
+    this._iceGatheringStateOutdated = true;
     this._localIceCandidates = [];
     this._ignoreStaleIceEvents(nativeSignalingState);
     this._applyNativeIceConfiguration();
@@ -2557,6 +2566,7 @@ export class RTCPeerConnection extends SimpleEventTarget {
           break;
         }
         this._iceGatheringState = event.state;
+        this._iceGatheringStateOutdated = false;
         this._dispatchIceGatheringStateChange();
         if (event.state === "gathering") {
           this._reportUnsupportedIceServers();

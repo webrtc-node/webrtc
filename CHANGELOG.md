@@ -24,7 +24,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Answering no longer fails with `InvalidStateError` after a second ICE restart was
   rolled back while the first one was still connecting.
 - Rolling back an ICE restart no longer breaks an earlier one that is still
-  connecting.
+  connecting. Its candidates are reported even if they arrive in the meantime.
 - Sending speeds up again within a few round trips after a short network outage. Before,
   it could crawl for several seconds, and closing a channel then took just as long.
 - Keep the data channels when a peer with a fixed or shared UDP port restarts ICE after
