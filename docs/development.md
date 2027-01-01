@@ -38,7 +38,7 @@ Node tests separately exercise payload conversion and real transport delivery.
 ### Native dependency pins
 
 CMake and `wpt-manifest.json` pin the same repository and full commit.
-The [libdatachannel build](https://github.com/webrtc-node/libdatachannel/commit/724d78c5a4675294880025a10e18363c0fb23957)
+The [libdatachannel build](https://github.com/webrtc-node/libdatachannel/commit/804cf6eb2904f2fdcdcb21f9950245c60324ed06)
 starts at [v0.25.0](https://github.com/paullouisageneau/libdatachannel/releases/tag/v0.25.0).
 Its `deps/libjuice` submodule starts at [v1.7.6](https://github.com/paullouisageneau/libjuice/releases/tag/v1.7.6).
 The only changes on top of those releases are listed below.
@@ -55,8 +55,18 @@ The only changes on top of those releases are listed below.
 The current ICE changes also include the following patches.
 
 - [libjuice changes](https://github.com/webrtc-node/libjuice/compare/2b70fb6d16ae6430226478bd6f8de0fbfa5dec61...7116d7d0acc0414ed39055b6ee4e54ee90ceb2c3) include Jasmin Sehic's [relay policy patch](https://github.com/paullouisageneau/libjuice/pull/363) at `356ee79`. The remaining commits handle server updates before gathering, checklist pacing, early checks, selected pair notifications, reports of an unresponsive peer, sending and receiving datagrams in batches, and unreachable addresses ([#394](https://github.com/paullouisageneau/libjuice/pull/394)). Retire each change when a release provides equivalent behavior and passes relay, TURN, nomination and candidate exchange tests.
-- [usrsctp changes](https://github.com/webrtc-node/usrsctp/compare/6a768c4618ca2442cfda21064075f84ff94c1863...483df45dd9b47ecc204a080f82643b85176ee787) keep the references of a timer that restarts and stops before its handler runs, report the receiver window while an association shuts down, make a tick visit only the timers that are due, keep a retransmission timer running while data is unacknowledged, retransmit lost data once per round trip, let streams take turns, add CUBIC congestion control, keep local path data out of heartbeats ([#775](https://github.com/sctplab/usrsctp/pull/775)), and limit the messages that a nonblocking send can queue. Retire them when libdatachannel pins a usrsctp with equivalent changes.
-- [libdatachannel changes](https://github.com/webrtc-node/libdatachannel/compare/04cb44035381344fa80fc7a85214baa75f4f2bb7...724d78c5a4675294880025a10e18363c0fb23957) carry the libjuice pin, configuration updates, candidate metadata, selection snapshots, initial answer handling, ordered ICE agent setup, unresponsive peer reports, receive flow control, packet batches, channels that open without waiting for the acknowledgement, DTLS statistics, a count of the messages that wait to be sent and faster parsing of `rid` attributes ([#1705](https://github.com/paullouisageneau/libdatachannel/pull/1705)). Retire these overrides when upstream exposes equivalent transport events and configuration controls, passes full SDP and trickle tests and pins a suitable libjuice release.
+- [usrsctp changes](https://github.com/webrtc-node/usrsctp/compare/6a768c4618ca2442cfda21064075f84ff94c1863...94b294e98e0bbccf6a250de86357fb69bdb92d12) keep the references of a timer that restarts and stops before its handler runs, report the receiver window while an association shuts down, make a tick visit only the timers that are due, keep a retransmission timer running while data is unacknowledged, retransmit lost data once per round trip, let streams take turns, add CUBIC congestion control, keep local path data out of heartbeats ([#775](https://github.com/sctplab/usrsctp/pull/775)), limit the messages that a nonblocking send can queue, limit the stream resets that wait for data, and recover faster after a retransmission timeout. Retire them when libdatachannel pins a usrsctp with equivalent changes.
+- [libdatachannel changes](https://github.com/webrtc-node/libdatachannel/compare/04cb44035381344fa80fc7a85214baa75f4f2bb7...804cf6eb2904f2fdcdcb21f9950245c60324ed06) carry the libjuice pin, configuration updates, candidate metadata, selection snapshots, initial answer handling, ordered ICE agent setup, unresponsive peer reports, receive flow control, packet batches, channels that open without waiting for the acknowledgement, DTLS statistics, a count of the messages that wait to be sent, reuse of the stream of a closed channel, ICE restarts that survive the rollback of a later one, more frequent DTLS retransmissions, faster parsing of `rid` attributes ([#1705](https://github.com/paullouisageneau/libdatachannel/pull/1705)), a single DTLS handshake timer ([#1713](https://github.com/paullouisageneau/libdatachannel/pull/1713)) and a clean OpenSSL error queue after reading certificates ([#1708](https://github.com/paullouisageneau/libdatachannel/pull/1708)). Retire these overrides when upstream exposes equivalent transport events and configuration controls, passes full SDP and trickle tests and pins a suitable libjuice release.
+
+libdatachannel v0.25.1 and libjuice v1.7.7 were reviewed for the fixes that apply to
+data channels, and the pins carry all of them. Two changes are left out on purpose.
+v0.25.1 pins a usrsctp whose timers no longer run slow
+([#774](https://github.com/sctplab/usrsctp/pull/774)). usrsctp has not merged that change.
+It caused needless timeouts after a loss with round trips of 80 to 100 ms. The pinned
+usrsctp now keeps the retransmission timeout above the round trip time, but the change
+showed no gain in tests, so it can wait for upstream. The ICE-TCP fix of libjuice v1.7.7
+([#389](https://github.com/paullouisageneau/libjuice/pull/389)) concerns a transport that
+this package does not enable.
 
 During a dependency update, fast-forward the fork's default branch from upstream
 and fetch the release tags. In each fork, run

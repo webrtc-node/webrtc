@@ -5,6 +5,13 @@ const { once } = require("node:events");
 const test = require("node:test");
 const { setImmediate: nextImmediate } = require("node:timers/promises");
 const { RTCPeerConnection } = require("..");
+const {
+  connectedPeers,
+  exchange,
+  exchangeMessages,
+  negotiated,
+  opened,
+} = require("./fixtures/peers");
 
 async function connect(t) {
   const local = new RTCPeerConnection();
@@ -74,4 +81,41 @@ test("closing a channel the remote peer closed keeps the messages of its success
     assert.deepEqual(received, expected);
     reused++;
   }
+});
+
+// The remote peer resets the stream only after its own channel closed, so that reset
+// arrives when the next channel already uses the id.
+test("a negotiated channel can take the id of a channel that just closed", {
+  timeout: 30_000,
+}, async (t) => {
+  const peers = connectedPeers(t);
+  let channels = negotiated(peers, 5);
+  await exchange(...peers);
+  await opened(channels);
+  for (let round = 0; round < 40; round++) {
+    const next = channels.map(async (channel, index) => {
+      await once(channel, "close");
+      return peers[index].createDataChannel("next", { negotiated: true, id: 5 });
+    });
+    channels[0].close();
+    if (round % 2) channels[1].close();
+    channels = await Promise.all(next);
+    await opened(channels);
+    await exchangeMessages(channels);
+    await nextImmediate();
+    for (const channel of channels) assert.equal(channel.readyState, "open", `round ${round}`);
+  }
+});
+
+test("a negotiated channel replaces one that closed before the peers connected", {
+  timeout: 30_000,
+}, async (t) => {
+  const peers = connectedPeers(t);
+  const [first] = negotiated([peers[0]], 5);
+  first.close();
+  await once(first, "close");
+  const channels = negotiated(peers, 5);
+  await exchange(...peers);
+  await opened(channels);
+  await exchangeMessages(channels);
 });

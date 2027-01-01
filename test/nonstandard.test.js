@@ -699,6 +699,119 @@ for (const role of ["offerer", "answerer"]) {
   });
 }
 
+test("a restart without a free port leaves the first connection attempt running", {
+  timeout: 15000,
+}, async (t) => {
+  const { portRange } = await twoPortRange(t);
+  const pc = new RTCPeerConnection();
+  const other = new RTCPeerConnection();
+  t.after(() => {
+    pc.close();
+    other.close();
+  });
+  const bindAddress = "127.0.0.1";
+  nonstandard.configurePeerConnection(pc, { bindAddress, portRange });
+  nonstandard.configurePeerConnection(other, { bindAddress });
+  const channels = negotiated([pc, other]);
+  const withoutCandidates = ({ type, sdp }) => ({
+    type,
+    sdp: sdp.replace(/a=(candidate|end-of-candidates).*\r\n/g, ""),
+  });
+  await pc.setLocalDescription();
+  await gathered(pc);
+  const candidates = pc.localDescription.sdp.match(/^a=candidate:.*$/gm);
+  const sdpMid = /a=mid:(\S+)/.exec(pc.localDescription.sdp)[1];
+  await other.setRemoteDescription(withoutCandidates(pc.localDescription));
+  await other.setLocalDescription();
+  await pc.setRemoteDescription(withoutCandidates(other.localDescription));
+
+  const states = [];
+  pc.onconnectionstatechange = () => states.push(pc.connectionState);
+  const error = once(pc, "icecandidateerror");
+  pc.restartIce();
+  await pc.setLocalDescription();
+  await error;
+  await gathered(pc);
+  for (const line of candidates)
+    await other.addIceCandidate({ candidate: line.slice(2).trim(), sdpMid });
+  await opened(channels);
+  await exchangeMessages(channels);
+  assert.equal(states.includes("failed"), false, states.join());
+});
+
+test("a restart offer of a fixed port includes a data section added after createOffer()", {
+  timeout: 15000,
+}, async (t) => {
+  const peers = connectedPeers(t);
+  const [pc, other] = peers;
+  const port = await unusedUdpPort();
+  nonstandard.configurePeerConnection(pc, { portRange: { min: port, max: port } });
+  await exchange(pc, other);
+  await pc.createOffer();
+  const channels = negotiated(peers);
+  pc.restartIce();
+  await exchange(other, pc);
+  await opened(channels);
+  await exchange(pc, other);
+  assert.match(pc.localDescription.sdp, /^m=application [1-9]/m);
+  await exchangeMessages(channels);
+  assert.equal(other.connectionState, "connected");
+});
+
+test("a fixed port peer keeps negotiating after a rolled-back offer that follows a restart", {
+  timeout: 15000,
+}, async (t) => {
+  const peers = connectedPeers(t);
+  const [pc, other] = peers;
+  const port = await unusedUdpPort();
+  nonstandard.configurePeerConnection(pc, { portRange: { min: port, max: port } });
+  const channels = negotiated(peers);
+  // Plain copies, as after signaling between two processes.
+  const received = ({ type, sdp }) => ({ type, sdp });
+  async function negotiate(offerer, answerer) {
+    await offerer.setLocalDescription();
+    await answerer.setRemoteDescription(received(offerer.localDescription));
+    await answerer.setLocalDescription();
+    await offerer.setRemoteDescription(received(answerer.localDescription));
+  }
+  await negotiate(other, pc);
+  await opened(channels);
+  other.restartIce();
+  await negotiate(other, pc);
+
+  await other.setLocalDescription();
+  await pc.setRemoteDescription(received(other.localDescription));
+  await pc.setRemoteDescription({ type: "rollback" });
+  await other.setLocalDescription({ type: "rollback" });
+
+  await negotiate(pc, other);
+  await negotiate(other, pc);
+  await negotiate(pc, other);
+  await exchangeMessages(channels);
+});
+
+test("a second refused restart accepts a provisional answer", { timeout: 15000 }, async (t) => {
+  const peers = connectedPeers(t);
+  const [pc, other] = peers;
+  const port = await unusedUdpPort();
+  nonstandard.configurePeerConnection(pc, { portRange: { min: port, max: port } });
+  const channels = negotiated(peers);
+  await exchange(other, pc);
+  await opened(channels);
+  await gathered(other);
+  other.restartIce();
+  await exchange(other, pc);
+
+  other.restartIce();
+  await other.setLocalDescription();
+  await pc.setRemoteDescription(other.localDescription);
+  await pc.setLocalDescription({ type: "pranswer" });
+  await other.setRemoteDescription(pc.localDescription);
+  await pc.setLocalDescription();
+  await other.setRemoteDescription(pc.localDescription);
+  await exchangeMessages(channels);
+});
+
 test("a mux port range takes precedence over the oldest listener", async (t) => {
   const first = new nonstandard.IceUdpMuxListener(0);
   t.after(() => first.close());

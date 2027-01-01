@@ -6,6 +6,42 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.1] - 2027-01-02
+
+### Fixed
+
+- Closing a peer connection no longer waits up to 50 ms after a channel opened when
+  the remote peer already sent a message on that channel. A process that called
+  `process.exit()` a few milliseconds after `close()` could end before the remote peer
+  learned about it. This started in 1.0.0. `process.exit()` can still cut off a close;
+  let the process end by itself when the remote peer must see it.
+- A negotiated channel can take the `id` of a channel that just closed. Before, the
+  new channel lost messages and closed again. If the earlier channel closed before the
+  peers connected, the new one never opened.
+- Connections recover faster when the network fails during the DTLS handshake. With
+  15% packet loss and a 2-second outage, the slowest tenth took about 5 seconds instead
+  of 8, and no connection timed out.
+- No `icecandidate` event carries a candidate of a rolled-back offer when two rollbacks
+  follow each other closely.
+- Answering no longer fails with `InvalidStateError` after a second ICE restart was
+  rolled back while the first one was still connecting.
+- Rolling back an ICE restart no longer breaks an earlier one that is still
+  connecting. Its candidates are reported even if they arrive in the meantime.
+- Sending speeds up again within a few round trips after a short network outage. Before,
+  it could crawl for several seconds, and closing a channel then took just as long.
+- Keep the data channels when a peer with a fixed or shared UDP port restarts ICE after
+  an early `createOffer()` call.
+- Do not report `failed` when an ICE restart finds no free port while the first
+  connection is still starting.
+- Keep negotiating with a fixed or shared UDP port after an offer that follows an ICE
+  restart is rolled back.
+- Remote descriptions with many media sections no longer block the event loop.
+- The number of stream resets that wait for missing data is limited.
+
+### Changed
+
+- Update the pinned libdatachannel revision to `804cf6e` and usrsctp to `94b294e`.
+
 ## [1.1.0] - 2026-12-30
 
 ### Added
@@ -684,6 +720,7 @@ for (const candidate of pendingCandidates) {
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[1.1.1]: https://github.com/webrtc-node/webrtc/releases/tag/v1.1.1
 [1.1.0]: https://github.com/webrtc-node/webrtc/releases/tag/v1.1.0
 [1.0.3]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.3
 [1.0.2]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.2
