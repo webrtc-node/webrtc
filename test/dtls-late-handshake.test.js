@@ -55,3 +55,18 @@ test("packets that overtake the end of the handshake do not delay messages", {
   const elapsed = performance.now() - start;
   assert.ok(elapsed < 2000, `20 round trips took ${Math.round(elapsed)} ms`);
 });
+
+test("the handshake goes on soon after a network outage", { timeout: 30000 }, async (t) => {
+  const path = await udpPath(t);
+  // Both sides have repeated their first packets several times by then, at growing intervals.
+  const outage = 4200;
+  let start = null;
+  path.lose = (data) => {
+    if (data[0] < CHANGE_CIPHER_SPEC || data[0] > APPLICATION_DATA) return false;
+    start ??= performance.now();
+    return performance.now() - start < outage;
+  };
+  await opened(await connect(t, path));
+  const elapsed = performance.now() - start - outage;
+  assert.ok(elapsed < 2700, `the handshake took ${Math.round(elapsed)} ms after the outage`);
+});
