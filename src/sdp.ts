@@ -175,9 +175,10 @@ export function dataTransportSection(parsed: ParsedSdp): SdpMediaSection | undef
   return bundleCarrier(parsed) ?? parsed.mediaSections.find(isDataSection);
 }
 
-function sharesDataTransport(parsed: ParsedSdp, section: SdpMediaSection): boolean {
+function dataTransportMatcher(parsed: ParsedSdp): (section: SdpMediaSection) => boolean {
   const data = parsed.mediaSections.find(isDataSection);
-  return section === data || (section.iceUfrag !== null && section.iceUfrag === data?.iceUfrag);
+  return (section) =>
+    section === data || (section.iceUfrag !== null && section.iceUfrag === data?.iceUfrag);
 }
 
 const TRANSPORT_ATTRIBUTES = ["a=ice-ufrag:", "a=ice-pwd:", "a=fingerprint:", "a=setup:"];
@@ -210,8 +211,9 @@ export function dataOnlyDescription(
     section.lines = [...section.lines, ...transportLines(carrier)];
   }
   // The other sections of the bundle can hold the candidates of the transport.
+  const sharesDataTransport = dataTransportMatcher(parsed);
   const candidates = mediaSections
-    .filter((entry) => entry !== data && sharesDataTransport(parsed, entry))
+    .filter((entry) => entry !== data && sharesDataTransport(entry))
     .flatMap((entry) => entry.lines.filter(isIceCandidateLine));
   if (candidates.length > 0) {
     const all = new Set([...section.lines.filter(isIceCandidateLine), ...candidates]);
@@ -253,8 +255,9 @@ export function alignMediaSections(
     return description;
   }
   if (data) {
+    const taken = new Set(expected.map((entry) => entry.mid));
     let mid = known ? known.mid : data.mid;
-    for (let next = 0; !known && expected.some((entry) => entry.mid === mid); next += 1) {
+    for (let next = 0; !known && taken.has(mid); next += 1) {
       mid = String(next);
     }
     data = withMid(data, mid);
@@ -298,7 +301,7 @@ export function alignMediaSections(
 export function isDataTransportCandidate(parsed: ParsedSdp, candidate: CandidateInitLike): boolean {
   const targets = selectSections(parsed, candidate);
   if (targets.length === 0) return true;
-  return targets.some((section) => sharesDataTransport(parsed, section));
+  return targets.some(dataTransportMatcher(parsed));
 }
 
 export function hasTrickleIceOption(description: MaybeDescription): boolean {
@@ -625,6 +628,29 @@ export function splitSdpLines(sdp: unknown): string[] {
     .filter((line) => line !== "");
 }
 
+// A bundled section may leave its credentials to the first one of the bundle.
+function inheritBundleCredentials(
+  sessionLines: readonly string[],
+  mediaSections: readonly SdpMediaSection[],
+): void {
+  const sections = new Map<string, SdpMediaSection>();
+  for (const section of mediaSections) {
+    if (section.mid !== null && !sections.has(section.mid)) sections.set(section.mid, section);
+  }
+  for (const line of sessionLines) {
+    if (!line.startsWith("a=group:BUNDLE ")) continue;
+    const [first, ...mids] = line.slice("a=group:BUNDLE ".length).split(" ");
+    const carrier = sections.get(first);
+    if (!carrier) continue;
+    for (const mid of mids) {
+      const section = sections.get(mid);
+      if (!section || section.iceUfrag !== null || section.icePwd !== null) continue;
+      section.iceUfrag = carrier.iceUfrag;
+      section.icePwd = carrier.icePwd;
+    }
+  }
+}
+
 export function parseSdpMediaSections(sdp: unknown): ParsedSdp {
   const sessionLines: string[] = [];
   const mediaSections: SdpMediaSection[] = [];
@@ -650,18 +676,7 @@ export function parseSdpMediaSections(sdp: unknown): ParsedSdp {
     if (section.iceUfrag === null) section.iceUfrag = sessionIceUfrag;
     if (section.icePwd === null) section.icePwd = sessionIcePwd;
   }
-  // A bundled section may leave its credentials to the first one of the bundle.
-  for (const line of sessionLines) {
-    if (!line.startsWith("a=group:BUNDLE ")) continue;
-    const [first, ...mids] = line.slice("a=group:BUNDLE ".length).split(" ");
-    const carrier = mediaSections.find((section) => section.mid === first);
-    for (const section of mediaSections) {
-      if (!carrier || section.mid === null || !mids.includes(section.mid)) continue;
-      if (section.iceUfrag !== null || section.icePwd !== null) continue;
-      section.iceUfrag = carrier.iceUfrag;
-      section.icePwd = carrier.icePwd;
-    }
-  }
+  inheritBundleCredentials(sessionLines, mediaSections);
   return { sessionLines, mediaSections };
 }
 
@@ -724,8 +739,9 @@ function isDecimal(value: string, max: number): boolean {
 // Candidates in the sections that native does not use stay unchecked.
 export function assertValidDescriptionCandidates(description: SdpDescriptionLike): void {
   const parsed = parseSdpMediaSections(description.sdp);
+  const sharesDataTransport = dataTransportMatcher(parsed);
   for (const section of parsed.mediaSections) {
-    if (!sharesDataTransport(parsed, section)) continue;
+    if (!sharesDataTransport(section)) continue;
     for (const line of section.lines) {
       if (!line.startsWith("a=candidate:") || validateCandidateSyntax(line.slice("a=".length))) {
         continue;
@@ -879,8 +895,9 @@ export function limitIceCandidateLinesInDescription(
   limit: number,
 ) {
   const candidates = new Set<string>();
-  const filtered = filterDescriptionLines(description, (line, section, parsed) => {
-    if (!line.startsWith("a=candidate:") || !sharesDataTransport(parsed, section)) return true;
+  const sharesDataTransport = dataTransportMatcher(parseSdpMediaSections(description.sdp));
+  const filtered = filterDescriptionLines(description, (line, section) => {
+    if (!line.startsWith("a=candidate:") || !sharesDataTransport(section)) return true;
     const key = trimCandidate(line);
     if (candidates.size >= limit || candidates.has(key)) return false;
     candidates.add(key);
@@ -891,13 +908,13 @@ export function limitIceCandidateLinesInDescription(
 
 function filterDescriptionLines<D extends MaybeDescription>(
   description: D,
-  keep: (line: string, section: SdpMediaSection, parsed: ParsedSdp) => boolean,
+  keep: (line: string, section: SdpMediaSection) => boolean,
 ): D | RTCSessionDescription {
   if (!description?.sdp || isNoMediaSdp(description)) return description;
   const parsed = parseSdpMediaSections(description.sdp);
   let changed = false;
   for (const section of parsed.mediaSections) {
-    const lines = section.lines.filter((line) => keep(line, section, parsed));
+    const lines = section.lines.filter((line) => keep(line, section));
     if (lines.length === section.lines.length) continue;
     section.lines = lines;
     changed = true;

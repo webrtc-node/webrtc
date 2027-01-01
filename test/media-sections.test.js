@@ -272,3 +272,29 @@ test("a restart uses the candidates that the answer lists in the audio section",
   }
   assert.equal(channel.readyState, "open");
 });
+
+// Descriptions come from the remote peer, and reading one blocks the event loop.
+test("a description with thousands of media sections is read quickly", async (t) => {
+  const offerer = new RTCPeerConnection();
+  const pc = new RTCPeerConnection();
+  t.after(() => {
+    offerer.close();
+    pc.close();
+  });
+  offerer.createDataChannel("data");
+  const { session, media } = sections((await offerer.createOffer()).sdp);
+  const audio = Array.from({ length: 2000 }, (_, i) => [
+    "m=audio 0 UDP/TLS/RTP/SAVPF 0",
+    `a=mid:audio${i}`,
+  ]);
+  const groups = "\r\na=group:BUNDLE 0 other".repeat(4000);
+  const sdp = serialize({ session: session + groups, media: [...audio, ...media] });
+  const candidate = { candidate: "candidate:1 1 udp 1 192.0.2.1 9 typ host", sdpMid: "0" };
+
+  const started = performance.now();
+  await pc.setRemoteDescription({ type: "offer", sdp });
+  for (let i = 0; i < 10; i += 1) await pc.addIceCandidate(candidate);
+  const elapsed = performance.now() - started;
+
+  assert.ok(elapsed < 1500, `took ${Math.round(elapsed)} ms`);
+});
