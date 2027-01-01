@@ -73,9 +73,14 @@ Equal endpoints select a single port. A fixed port has the same
 [restart limitation](divergences.md#ice-restart) as UDP mux.
 
 For a range shared by dedicated sockets, count one port per active peer plus
-one spare port per concurrent ICE restart across all peers. For example, 20
-active peers need 25 available ports if five may restart together, or 40 if
-all may restart together.
+one port per ICE restart in any period of 15 seconds, across all peers. After a
+restart, the previous socket stays open that long to receive late data. For
+example, 20 active peers need 25 available ports if five may restart within 15
+seconds, or 40 if all may restart once in that time.
+
+`close()` releases the port in the background. This usually takes less
+than 50 milliseconds, and about five seconds if the other peer no longer responds.
+Leave spare ports for peers that replace closed ones.
 
 Binding happens asynchronously. Listen for `icecandidateerror` before calling
 `setLocalDescription()`. If no local socket can bind, gathering finishes with
