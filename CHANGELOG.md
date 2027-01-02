@@ -6,6 +6,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Messages sent right before `RTCPeerConnection.close()` are no longer dropped when many
+  other connections are sending at the same moment.
+
 ## [1.1.1] - 2027-01-02
 
 ### Fixed

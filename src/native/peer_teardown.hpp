@@ -13,7 +13,9 @@
 namespace {
 
 constexpr auto PEER_CLOSE_TIMEOUT = std::chrono::seconds(5);
-constexpr auto PEER_CLOSE_HANDOFF_GRACE = std::chrono::milliseconds(50);
+// The wait ends with the peer's last send. All peers share the send queue, and a full one
+// can take seconds to get there.
+constexpr auto PEER_CLOSE_HANDOFF_GRACE = std::chrono::seconds(10);
 // Browsers drop the messages of a new channel when the connection ends before the page
 // knows the channel. Messages can follow right after the channel opens, so give the
 // remote peer this long, unless it already sent a message on the channel.

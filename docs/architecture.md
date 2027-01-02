@@ -77,7 +77,7 @@ channel's string and binary payloads in FIFO order, serves busy channels in
 turn, and never calls JavaScript directly. Environment
 cleanup cancels unstarted work and joins the worker before closing the remaining
 native peers. Explicit peer close disables callbacks and new sends immediately.
-The peer's teardown gives already admitted sends up to 50 ms from close
+The peer's teardown gives already admitted sends up to 10 seconds from close
 to reach libdatachannel before continuing transport teardown. The shared worker
 keeps FIFO order and skips expired jobs. The peer's wait ends as soon as its
 own jobs finish or are discarded. GC and environment cleanup cancel unstarted
