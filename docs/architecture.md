@@ -75,13 +75,13 @@ waiting jobs and waits for the running ones.
 A lazy native send worker belongs to each environment. It processes each
 channel's string and binary payloads in FIFO order, serves busy channels in
 turn, and never calls JavaScript directly. Environment
-cleanup cancels unstarted work and joins the worker before closing the remaining
-native peers. Explicit peer close disables callbacks and new sends immediately.
+cleanup joins the worker after the teardowns, because peers that were closed
+before still hand off their last messages. Explicit peer close disables callbacks and new sends immediately.
 The peer's teardown gives already admitted sends up to 10 seconds from close
 to reach libdatachannel before continuing transport teardown. The shared worker
 keeps FIFO order and skips expired jobs. The peer's wait ends as soon as its
 own jobs finish or are discarded. GC and environment cleanup cancel unstarted
-work without granting a handoff window. Individual channel close is queued
+work of peers that are still open without granting a handoff window. Individual channel close is queued
 behind previously accepted sends, including empty messages.
 
 Native peer methods reject calls after shutdown, and failed peer construction
