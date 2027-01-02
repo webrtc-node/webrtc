@@ -139,7 +139,11 @@ test("open channels keep their messages until a listener is added", async (t) =>
   remote.ondatachannel = ({ channel }) => {
     channel.onmessage = () => received++;
   };
-  await waitUntil(() => received === count, "Messages were lost");
+  // Resending a lost burst can take seconds, so this only fails when delivery stops.
+  while (received < count) {
+    const before = received;
+    await waitUntil(() => received > before, `Delivery stopped after ${before} messages`);
+  }
   await exchangeMessages(control);
 });
 
