@@ -101,9 +101,16 @@ test("the browser example gives up on a browser that never connects", async (t) 
   const { line, post } = await startExample(
     t,
     `${STUCK_GATHERING}
+    // Runs out while the peer gathers. Closing it earlier leaves its promises pending, as in browsers.
     const schedule = setTimeout;
+    let giveUp;
     global.setTimeout = (callback, ms, ...args) =>
-      schedule(callback, ms === 30_000 ? 100 : ms, ...args);`,
+      ms === 30_000 ? void (giveUp = callback) : schedule(callback, ms, ...args);
+    const answer = RTCPeerConnection.prototype.setLocalDescription;
+    RTCPeerConnection.prototype.setLocalDescription = async function (...args) {
+      await answer.apply(this, args);
+      schedule(giveUp, 1);
+    };`,
   );
   const peer = createPeer(t);
   peer.createDataChannel("silent");
