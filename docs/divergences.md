@@ -257,7 +257,7 @@ Node processes to exercise the transport without that coordination.
 
 Explicit `RTCPeerConnection.close()` closes the peer and its channels
 synchronously in JavaScript. The native teardown thread can defer transport
-shutdown for up to 50 ms to give sends already admitted to the native queue a
+shutdown for up to 10 seconds to give sends already admitted to the native queue a
 chance to reach SCTP, as they did with synchronous native sends before 0.2.3.
 This is a best-effort handoff before the existing teardown. It does not wait for
 SCTP drain, acknowledgments, or remote delivery. Congestion, transport failure,

@@ -6,6 +6,20 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.2] - 2027-01-02
+
+### Fixed
+
+- Messages sent right before `RTCPeerConnection.close()` are no longer dropped when many
+  other connections are sending at the same moment.
+- With a shared UDP port, a remote peer that stopped without closing its connection can
+  connect again from the same address and port at once. Before, the new connection
+  waited about 30 seconds, until the old one timed out.
+
+### Changed
+
+- Update the pinned libdatachannel revision to `868ddcf` and libjuice to `4707fbc`.
+
 ## [1.1.1] - 2027-01-02
 
 ### Fixed
@@ -720,6 +734,7 @@ for (const candidate of pendingCandidates) {
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[1.1.2]: https://github.com/webrtc-node/webrtc/releases/tag/v1.1.2
 [1.1.1]: https://github.com/webrtc-node/webrtc/releases/tag/v1.1.1
 [1.1.0]: https://github.com/webrtc-node/webrtc/releases/tag/v1.1.0
 [1.0.3]: https://github.com/webrtc-node/webrtc/releases/tag/v1.0.3

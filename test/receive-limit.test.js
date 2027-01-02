@@ -9,6 +9,9 @@ const { Worker } = require("node:worker_threads");
 
 const MESSAGE_SIZE = 64 * 1024;
 const MESSAGE_COUNT = 2400; // 150 MiB
+// 16 MiB may wait in the native queue and 16 MiB in JavaScript, if that thread stalls at the
+// wrong moment, and a few more in the transport and in the sender's buffer.
+const MAX_AHEAD = 48 * 1024 * 1024;
 
 // The remote peer runs in a worker, so a busy receiver does not slow it down.
 function connect(t) {
@@ -74,10 +77,9 @@ test("a slow message handler holds back the sender without losing messages", asy
     while (performance.now() < until);
   };
   await delay(1500);
-  // 16 MiB may wait here, and a few more in the transport and in the sender's buffer.
   const ahead = (sent.messages - state.received) * MESSAGE_SIZE;
   assert.ok(state.received > 0);
-  assert.ok(ahead < 32 * 1024 * 1024, `The sender is ${ahead} bytes ahead`);
+  assert.ok(ahead < MAX_AHEAD, `The sender is ${ahead} bytes ahead`);
   slow = false;
   await waitForAll(state);
 });
@@ -89,7 +91,7 @@ test("messages for a channel without a listener are limited and kept", async (t)
   await delay(1500);
   assert.ok(sent.messages > 0);
   const ahead = sent.messages * MESSAGE_SIZE;
-  assert.ok(ahead < 32 * 1024 * 1024, `The sender is ${ahead} bytes ahead`);
+  assert.ok(ahead < MAX_AHEAD, `The sender is ${ahead} bytes ahead`);
 
   peer.ondatachannel = announce;
   const channel = await connected;
