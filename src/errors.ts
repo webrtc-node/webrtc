@@ -25,7 +25,10 @@ export interface RTCErrorInit {
   sentAlert?: number | null;
 }
 
-export class RTCError extends Error {
+// extendGlobalInterface() below makes every RTCError a DOMException.
+const DOMExceptionBase = Error as unknown as new (message?: string) => DOMException;
+
+export class RTCError extends DOMExceptionBase {
   // Set as read-only own properties in the constructor.
   // Always 0; RTCError is not a legacy DOMException code holder.
   declare readonly code: 0;
