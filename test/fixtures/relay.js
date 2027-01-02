@@ -9,7 +9,9 @@ const { once } = require("node:events");
 async function createRelay(t) {
   const relay = { connected: true, delay: 0, lose: () => false };
   let closed = false;
-  const sides = [dgram.createSocket("udp4"), dgram.createSocket("udp4")];
+  // The default buffer of Windows holds 64 KB, which is less than one burst of a large message.
+  const options = { type: "udp4", recvBufferSize: 1 << 20 };
+  const sides = [dgram.createSocket(options), dgram.createSocket(options)];
   sides.forEach((socket, index) => {
     socket.on("message", (data, { address, port }) => {
       socket.peer = { address, port };
