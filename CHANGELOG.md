@@ -10,6 +10,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Messages sent right before `RTCPeerConnection.close()` are no longer dropped when many
   other connections are sending at the same moment.
+- With a shared UDP port, a remote peer that stopped without closing its connection can
+  connect again from the same address and port at once. Before, the new connection
+  waited about 30 seconds, until the old one timed out.
 
 ## [1.1.1] - 2027-01-02
 
