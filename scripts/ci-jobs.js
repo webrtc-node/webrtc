@@ -8,7 +8,8 @@ function selectJobs(paths) {
     paths === null ||
     paths.some(
       (file) =>
-        file.startsWith(".github/workflows/") ||
+        // The documentation site has no effect on the package.
+        (file.startsWith(".github/workflows/") && file !== ".github/workflows/docs.yml") ||
         file.startsWith(".github/actions/") ||
         file === "scripts/ci-jobs.js" ||
         file.startsWith("src/") ||

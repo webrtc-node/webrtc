@@ -25,6 +25,8 @@ test("CI runs all jobs for an unknown base, workflow, build input or runtime cha
   assert.deepEqual(selectJobs(null), full);
   for (const file of [
     ".github/workflows/ci.yml",
+    ".github/workflows/release.yml",
+    ".github/workflows/docs.yml.yml",
     ".github/actions/setup-native-build/action.yml",
     ".github/vcpkg-triplets/arm64-windows-static.cmake",
     "scripts/ci-jobs.js",
@@ -40,6 +42,8 @@ test("CI runs all jobs for an unknown base, workflow, build input or runtime cha
 
 test("CI combines targeted jobs without expanding documentation-only changes", () => {
   assert.deepEqual(selectJobs(["README.md", "docs/development.md"]), docs);
+  assert.deepEqual(selectJobs([".github/workflows/docs.yml", "docs/index.md"]), docs);
+  assert.deepEqual(selectJobs([".github/workflows/docs.yml", ".github/workflows/ci.yml"]), full);
   assert.deepEqual(selectJobs(["scripts/wpt-sharding.js"]), { ...docs, "wpt-smoke": true });
   assert.deepEqual(selectJobs(["scripts/publish-npm.js", "wpt-manifest.json"]), {
     ...docs,
