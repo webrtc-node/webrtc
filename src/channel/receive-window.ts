@@ -17,12 +17,13 @@ function messageCost({ data }: MessagePayload) {
 // that no datachannel listener has seen count too, but are dropped before that.
 export class ReceiveWindow {
   private queuedCost = 0;
-  private paused = false;
+  paused = false;
 
   constructor(
     private readonly native: () => NativePeerConnection | null | undefined,
     // Drops closed channels without a listener, oldest first, until enough is free.
     private readonly dropUnclaimedChannels: (isEnough: () => boolean) => void,
+    private readonly resumeDelivery: () => void,
   ) {}
 
   add(channel: RTCDataChannel, events: MessagePayload[]) {
@@ -61,5 +62,6 @@ export class ReceiveWindow {
   private setPaused(paused: boolean) {
     this.paused = paused;
     this.native()?.setReceivePaused(paused);
+    if (paused) this.resumeDelivery();
   }
 }

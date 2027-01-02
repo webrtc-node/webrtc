@@ -147,6 +147,22 @@ test("open channels keep their messages until a listener is added", async (t) =>
   await exchangeMessages(control);
 });
 
+// The sender can't drain while the receiver is paused, so delivery must not wait for that.
+test("a late listener gets more than the transport can buffer", { timeout: 30_000 }, async (t) => {
+  const { peers } = await connect(t);
+  const [local, remote] = peers;
+  const sender = await openChannel(local, "open");
+  const payload = Buffer.alloc(64 * 1024);
+  const count = 640;
+  for (let i = 0; i < count; i++) sender.send(payload);
+  await waitUntil(() => remote._receiveWindow.paused, "The peer was not paused");
+  let received = 0;
+  remote.ondatachannel = ({ channel }) => {
+    channel.onmessage = () => received++;
+  };
+  await waitUntil(() => received === count, "Delivery stopped");
+});
+
 function announce(peer, channelId, label = "") {
   peer._handleNativeEvent({
     target: "peerconnection",
