@@ -6,6 +6,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.3] - 2027-01-02
+
 ### Added
 
 - The platform packages contain the licenses of the libraries that are linked into the
@@ -17,6 +19,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   send at most 10 packets at once after a pause. It now learns how many packets the
   path takes, up to 128, and sends fewer after a loss.
 - Servers with many connections use slightly less CPU time for each received packet.
+- Update the pinned libdatachannel revision to `40c70f4`, libjuice to `7176de0` and
+  usrsctp to `4ebdc9b`.
 
 ### Fixed
 
@@ -760,6 +764,7 @@ for (const candidate of pendingCandidates) {
 First stable release, with native message batching, reduced copies on the
 binary path, and the selected WPT profile as the conformance target.
 
+[1.1.3]: https://github.com/webrtc-node/webrtc/releases/tag/v1.1.3
 [1.1.2]: https://github.com/webrtc-node/webrtc/releases/tag/v1.1.2
 [1.1.1]: https://github.com/webrtc-node/webrtc/releases/tag/v1.1.1
 [1.1.0]: https://github.com/webrtc-node/webrtc/releases/tag/v1.1.0
