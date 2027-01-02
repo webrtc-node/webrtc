@@ -23,6 +23,17 @@ const rejection = (name) => (error) => {
   return true;
 };
 
+test("carriage returns alone do not separate SDP lines", async (t) => {
+  const [a, b] = peers(t, 2);
+  const sdp = await offer(a);
+  for (const broken of [sdp.replaceAll("\r\n", "\r"), sdp.replace("\r\na=mid", "\ra=mid")]) {
+    await assert.rejects(b.setRemoteDescription({ type: "offer", sdp: broken }), {
+      errorDetail: "sdp-syntax-error",
+    });
+  }
+  await b.setRemoteDescription({ type: "offer", sdp: sdp.replaceAll("\r\n", "\n") });
+});
+
 const brokenOffers = {
   "a user fragment with an invalid character": [/a=ice-ufrag:.*/, "a=ice-ufrag:ab$d"],
   "a short user fragment": [/a=ice-ufrag:.*/, "a=ice-ufrag:abc"],
