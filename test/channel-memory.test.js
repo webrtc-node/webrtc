@@ -29,7 +29,8 @@ test("closed channels are collected before their native memory piles up", async 
   peer.onicegatheringstatechange = () => {
     if (peer.iceGatheringState === "complete") child.send(peer.localDescription.toJSON());
   };
-  const signal = AbortSignal.timeout(60000);
+  // Takes up to 48 s on the macOS runners of GitHub.
+  const signal = AbortSignal.timeout(150000);
   const [offer] = await once(child, "message", { signal });
   await peer.setRemoteDescription(offer);
   await peer.setLocalDescription();
