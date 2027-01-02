@@ -1,6 +1,31 @@
 # Troubleshooting and upstream contributions
 
-## Build and load failures
+## The package does not load
+
+| Message                                           | Cause and fix                                                                                                                                                  |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `No native addon found for <platform>`            | The platform package is missing. Install without `--omit=optional` or `--no-optional`, and keep the package [external](installation.md#bundlers) in a bundler. |
+| `Found <package>, installed for another platform` | `node_modules` was copied from another system. Install [where the application runs](installation.md#containers).                                               |
+| `<package>@<version> does not match`              | The two packages have different versions. Delete `node_modules` and install again.                                                                             |
+| `version 'GLIBC_2.xx' not found`                  | The Linux system is older than the [requirements](installation.md#platform-requirements).                                                                      |
+| `Error loading shared library libstdc++.so.6`     | Alpine without the C++ library. Run `apk add libstdc++`.                                                                                                       |
+| `WEBRTC_NODE_NATIVE_PATH names <file>`            | The variable points to a file that does not exist. Correct or unset it.                                                                                        |
+
+## The connection does not open
+
+Go through [the common causes](webrtc-in-nodejs.md#why-a-connection-does-not-open)
+first. Then set `WEBRTC_NODE_LIBDATACHANNEL_LOG` to `error`, `warning`, `info`, `debug` or
+`verbose` before you start Node.js, to see what the native library does:
+
+```sh
+WEBRTC_NODE_LIBDATACHANNEL_LOG=debug node server.js
+```
+
+The log can contain addresses and credentials. Remove them before you share it.
+
+If a script does not exit, see [Process lifetime](installation.md#process-lifetime).
+
+## Build and load failures from source
 
 Start with `npm run doctor`. Install the locked dependencies with `npm ci`.
 Check CMake's source directory, generator and toolchain in
@@ -17,7 +42,7 @@ the target, build and run `npm run api:check` and `npm run prebuild:package`
 followed by `npm run prebuild:install` to distinguish a local build problem
 from a packaging problem.
 
-## Connection failures
+## Investigating connection failures
 
 1. Record the commit, OS, architecture, Node version and the first failing
    assertion. Preserve the original report. Failures can occur while a test

@@ -22,7 +22,7 @@ const descriptions: Record<string, string> = {
   "production.md":
     "Memory and CPU per connection, backpressure, limits and shutdown for servers with many WebRTC peers.",
   "nonstandard.md":
-    "ICE UDP mux on one port, certificate import and other extensions beyond the browser API.",
+    "ICE UDP mux on one port, port ranges, certificate import and other extensions beyond the browser API.",
   "divergences.md": "Every known difference between @webrtc-node/webrtc and browsers.",
   "compatibility.md": "What the version numbers of @webrtc-node/webrtc promise.",
   "upgrading.md": "Changes between versions that can affect your application.",

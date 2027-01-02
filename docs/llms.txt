@@ -22,6 +22,6 @@
 
 - [TypeScript declarations](https://raw.githubusercontent.com/webrtc-node/webrtc/main/index.d.ts): the whole public API
 - [Divergences](https://webrtc-node.github.io/webrtc/divergences.md): every known difference from browsers
-- [Nonstandard extensions](https://webrtc-node.github.io/webrtc/nonstandard.md): UDP mux on one port, certificate import, ICE credentials
+- [Nonstandard extensions](https://webrtc-node.github.io/webrtc/nonstandard.md): UDP mux on one port, bind address and port range, certificate import, ICE credentials
 - [Examples](https://github.com/webrtc-node/webrtc/tree/main/examples): peers in one process and two, browser to server, backpressure
 - [Changelog](https://raw.githubusercontent.com/webrtc-node/webrtc/main/CHANGELOG.md)

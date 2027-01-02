@@ -33,9 +33,12 @@ Libraries that expect the browser globals need them set before they load:
 ```js
 import * as webrtc from "@webrtc-node/webrtc";
 
-globalThis.RTCPeerConnection = webrtc.RTCPeerConnection;
-globalThis.RTCSessionDescription = webrtc.RTCSessionDescription;
-globalThis.RTCIceCandidate = webrtc.RTCIceCandidate;
+const { RTCPeerConnection, RTCSessionDescription, RTCIceCandidate } = webrtc;
+Object.assign(globalThis, {
+  RTCPeerConnection,
+  RTCSessionDescription,
+  RTCIceCandidate,
+});
 
 const { Peer } = await import("peerjs");
 ```
@@ -70,8 +73,15 @@ export async function answer(offer) {
       if (peer.iceGatheringState === "complete") resolve();
     };
   });
-  await peer.setRemoteDescription(offer);
-  await peer.setLocalDescription();
+  try {
+    await peer.setRemoteDescription(offer);
+    await peer.setLocalDescription();
+    // Without a data section nothing is gathered, and the wait below would not end.
+    if (!peer.sctp) throw new Error("The offer has no data channel");
+  } catch (error) {
+    peer.close();
+    throw error; // Answer the request with status 400.
+  }
   await gathered; // The answer now carries every candidate.
   return peer.localDescription;
 }
@@ -137,5 +147,6 @@ To serve all peers from one UDP port, use the
 - The channel was created after the offer. Call `createDataChannel()` first, or the
   offer has no data section.
 
-[Troubleshooting](troubleshooting.md) explains how to turn on native logging.
+[Troubleshooting](troubleshooting.md#the-connection-does-not-open) explains how to
+turn on native logging.
 [Running in production](production.md) covers limits, backpressure and shutdown.

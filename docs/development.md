@@ -5,6 +5,16 @@ lockfile and keep generated artifacts out of commits.
 
 ## Setup
 
+You need Node.js 20 or newer, Git, CMake 3.21 or newer, a C++17 compiler and the
+OpenSSL headers and libraries.
+
+| System           | Install                                                                                                                                  |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Debian or Ubuntu | `sudo apt-get install build-essential cmake git libssl-dev`                                                                              |
+| Alpine           | `apk add build-base cmake git linux-headers openssl-dev`                                                                                 |
+| macOS            | `xcode-select --install`, `brew install cmake openssl@3`, then `export OPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"`                    |
+| Windows          | Visual Studio 2022 or newer, or its Build Tools, with the "Desktop development with C++" workload, and OpenSSL from vcpkg as shown below |
+
 ```sh
 npm ci
 npm run native:check
@@ -16,6 +26,19 @@ thread-safe callback dispatch. The build invokes CMake directly with the
 headers and Windows import definitions from `node-api-headers` and links
 `LibDataChannel::LibDataChannelStatic`. Run `npm run clean` when switching
 from an older build that cached a different CMake generator.
+
+On Windows, [vcpkg](https://learn.microsoft.com/vcpkg/get_started/get-started) installs
+the OpenSSL version that `vcpkg.json` pins. Run this in PowerShell from the checkout,
+with the folder of your vcpkg in `VCPKG_ROOT`. Use `arm64-windows-static` on ARM64.
+
+```powershell
+$env:VCPKG_OVERLAY_TRIPLETS = "$PWD\.github\vcpkg-triplets"
+$env:VCPKG_TARGET_TRIPLET = "x64-windows-static"
+$env:VCPKG_INSTALLED_DIR = "$PWD\vcpkg_installed"
+$env:CMAKE_TOOLCHAIN_FILE = "$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake"
+& "$env:VCPKG_ROOT\vcpkg.exe" install --triplet $env:VCPKG_TARGET_TRIPLET --x-install-root=$env:VCPKG_INSTALLED_DIR
+npm run build
+```
 
 The facade is TypeScript in `src/`, compiled to CommonJS in `dist/`, which is
 what the package entry points, tests, and examples load. `npm run build`

@@ -26,6 +26,7 @@ announced.
 Remote peers send SDP, ICE candidates, DTLS, and SCTP data that this package
 processes. Transport parsing and cryptography are handled by
 [libdatachannel](https://github.com/paullouisageneau/libdatachannel),
+[libjuice](https://github.com/paullouisageneau/libjuice),
 [usrsctp](https://github.com/sctplab/usrsctp), and OpenSSL, which are pinned in
 `CMakeLists.txt` and statically linked into the prebuilds. Vulnerabilities in
 those projects are in scope when they affect this package; we update the pinned
@@ -37,4 +38,4 @@ versions and publish a release.
 - Native lifetime tests for close and teardown races, garbage collection,
   failed construction, and Worker termination.
 - Releases are published from CI with npm provenance. Prebuilt binaries are
-  verified with SHA-256 checksums and target checks before installation.
+  verified with SHA-256 checksums and target checks before they are published.
