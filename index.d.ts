@@ -286,7 +286,7 @@ export class RTCPeerConnectionIceErrorEvent extends Event {
   readonly errorText: string;
 }
 
-export class RTCError extends Error {
+export class RTCError extends DOMException {
   constructor(
     init: {
       errorDetail: string;

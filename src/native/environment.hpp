@@ -57,8 +57,9 @@ void CleanupNative(EnvironmentState *state) {
 void CleanupEnvironment(EnvironmentState *state) {
 	state->certificatePool.Stop();
 	state->certificateJobs->Stop();
-	state->sendQueue->Stop();
 	CleanupNative(state);
+	// After the teardowns, because closing peers hand off their last messages here.
+	state->sendQueue->Stop();
 	state->dataChannelConstructor.Reset();
 	std::lock_guard lock(environmentMutex);
 	if (--environmentCount == 0)

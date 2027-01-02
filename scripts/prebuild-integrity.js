@@ -8,6 +8,8 @@ const { gunzipSync } = require("node:zlib");
 const tar = require("tar-stream");
 
 const moduleName = "webrtc_node.node";
+// The licenses of the libraries that are linked into the addon.
+const noticesName = "THIRD_PARTY_LICENSES";
 const maxArchiveBytes = 64 * 1024 * 1024;
 const maxAddonBytes = 128 * 1024 * 1024;
 // Matches CMAKE_OSX_DEPLOYMENT_TARGET in CMakeLists.txt.
@@ -287,6 +289,7 @@ module.exports = {
   installArchive,
   maxArchiveBytes,
   moduleName,
+  noticesName,
   parseChecksumFile,
   sha256,
   validateArchiveFile,

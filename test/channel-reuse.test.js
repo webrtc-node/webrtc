@@ -120,3 +120,34 @@ test("a negotiated channel replaces one that closed before the peers connected",
   await opened(channels);
   await exchangeMessages(channels);
 });
+
+// Nothing answers the stream reset of a channel that the remote peer never had.
+test("a negotiated channel can take an id that only one peer used before", {
+  timeout: 30_000,
+}, async (t) => {
+  const peers = connectedPeers(t);
+  const base = negotiated(peers);
+  await exchange(...peers);
+  await opened(base);
+
+  for (const id of [5, 6]) {
+    const [alone] = negotiated([peers[0]], id);
+    await opened([alone]);
+    alone.close();
+    await once(alone, "close");
+    // The reset arrives before these, so it can't close the next channel.
+    await exchangeMessages(base);
+    const channels = negotiated(peers, id);
+    await opened(channels);
+    const received = [];
+    channels[0].onmessage = ({ data }) => received.push(data);
+    const expected = Array.from({ length: 50 }, (_, index) => String(index));
+    for (const data of expected) channels[1].send(data);
+    await exchangeMessages([channels[0], channels[1]]);
+    while (received.length < expected.length + 1) await once(channels[0], "message");
+    assert.deepEqual(received, [...expected, "message"]);
+    // The id is free again on both sides.
+    channels[1].close();
+    await once(channels[0], "close");
+  }
+});

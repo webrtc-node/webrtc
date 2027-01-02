@@ -1,6 +1,6 @@
 {
   "libdatachannelRepository": "https://github.com/webrtc-node/libdatachannel.git",
-  "libdatachannelCommit": "868ddcf47fda43c782e715e2b41d29fb1b28828e",
+  "libdatachannelCommit": "40c70f4a7b9f24b391d1405e9351635d762498a6",
   "wptCommit": "3a047195e4f0495c684b970a61523c9f66ccafad",
   "expectedSelectedSubtests": 687,
   "selectedSubtestsSha256": "bb5e06daab3398f88e8cc98fca65a7b86d964097649d144b5d659b9104c2dc8e",

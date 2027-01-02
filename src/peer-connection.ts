@@ -232,6 +232,9 @@ export class RTCPeerConnection extends SimpleEventTarget {
   readonly _receiveWindow = new ReceiveWindow(
     () => this._native,
     (isEnough) => this._dropUnclaimedDataChannels(isEnough),
+    () => {
+      for (const channel of this._channels.values()) channel._scheduleMessageEventFlush();
+    },
   );
   _operationsPending: number;
   _dataChannelIdRefreshNeeded: boolean;

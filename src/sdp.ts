@@ -90,12 +90,12 @@ export function isNoMediaSdp(description: MaybeDescription): boolean {
 }
 
 export function sdpSyntaxErrorLine(sdp: unknown): number | null {
-  const lines = String(sdp ?? "").split(/\r\n|\n|\r/);
+  const lines = String(sdp ?? "").split(/\r?\n/);
   if (lines[0] !== "v=0") return 1;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     if (line === "" && index === lines.length - 1) continue;
-    if (!/^[a-z]=/.test(line)) return index + 1;
+    if (!/^[a-z]=[^\r]*$/.test(line)) return index + 1;
   }
   return null;
 }

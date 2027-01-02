@@ -18,7 +18,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 if (args[0] === "pack") {
   const { name } = JSON.parse(fs.readFileSync(path.join(args[1], "package.json"), "utf8"));
-  const files = ["webrtc_node.node", "dist/index.js", "index.d.ts"]
+  const files = ["webrtc_node.node", "THIRD_PARTY_LICENSES", "dist/index.js", "index.d.ts"]
     .filter((file) => fs.existsSync(path.join(args[1], file)))
     .map((file) => ({ path: file, size: fs.statSync(path.join(args[1], file)).size }));
   console.log(JSON.stringify([{ name, files, shasum: "local" }]));
@@ -72,7 +72,7 @@ async function publish(t, change = () => {}) {
           cpu: [cpu],
           ...(libc ? { libc: [libc] } : {}),
           main: "webrtc_node.node",
-          files: ["webrtc_node.node"],
+          files: ["webrtc_node.node", "THIRD_PARTY_LICENSES"],
         },
       ]),
     ),
@@ -80,7 +80,10 @@ async function publish(t, change = () => {}) {
       "dist/index.js": "main",
       "index.d.ts": "types",
       ...Object.fromEntries(
-        targets.map((target) => [`npm-packages/${target}/webrtc_node.node`, "addon"]),
+        targets.flatMap((target) => [
+          [`npm-packages/${target}/webrtc_node.node`, "addon"],
+          [`npm-packages/${target}/THIRD_PARTY_LICENSES`, "licenses"],
+        ]),
       ),
     },
   };
@@ -88,7 +91,10 @@ async function publish(t, change = () => {}) {
   write("scripts/publish-npm.js", fs.readFileSync(script));
   write("bin/npm", FAKE_NPM, { mode: 0o755 });
   write("dist/native/target.js", `module.exports = require(${JSON.stringify(targetModule)});`);
-  write("scripts/prebuild-integrity.js", 'exports.moduleName = "webrtc_node.node";');
+  write(
+    "scripts/prebuild-integrity.js",
+    'Object.assign(exports, { moduleName: "webrtc_node.node", noticesName: "THIRD_PARTY_LICENSES" });',
+  );
   for (const [file, contents] of Object.entries(release.contents)) write(file, contents);
   write("package.json", JSON.stringify(release.main));
   for (const [target, manifest] of Object.entries(release.platforms)) {
@@ -139,6 +145,7 @@ const incomplete = {
     ({ platforms, contents }) => {
       delete platforms[target];
       delete contents[`npm-packages/${target}/webrtc_node.node`];
+      delete contents[`npm-packages/${target}/THIRD_PARTY_LICENSES`];
     },
     /missing platform packages/,
   ],
@@ -176,6 +183,10 @@ const incomplete = {
     },
     /would be published without webrtc_node\.node/,
   ],
+  "a platform package without the licenses of its libraries": [
+    ({ contents }) => delete contents[`npm-packages/${target}/THIRD_PARTY_LICENSES`],
+    /would be published without THIRD_PARTY_LICENSES/,
+  ],
   "a main package that was not built": [
     ({ contents }) => delete contents["dist/index.js"],
     /webrtc would be published without dist\/index\.js/,
@@ -204,3 +215,17 @@ for (const [name, [change, message]] of Object.entries(incomplete)) {
     assert.deepEqual(published, []);
   });
 }
+
+test("the license file names every library that the addon contains", () => {
+  const root = path.resolve(__dirname, "../..");
+  const notices = fs.readFileSync(path.join(root, "THIRD_PARTY_LICENSES"), "utf8");
+  const pins = fs.readFileSync(path.join(root, "src/native/verify-libdatachannel.cmake"), "utf8");
+  const submodules = /REQUIRED_SUBMODULES ([^)]+)\)/.exec(pins)[1].split(/\s+/);
+  const names = [
+    "libdatachannel",
+    ...submodules.map((directory) => path.posix.basename(directory)),
+    "node-addon-api",
+    "OpenSSL",
+  ];
+  for (const name of names) assert.match(notices, new RegExp(`^${name} - https://`, "m"));
+});

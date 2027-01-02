@@ -28,6 +28,10 @@ export async function addIceCandidate(pc: RTCPeerConnection, normalized: Normali
   try {
     await nextTask();
     if (pc._closed) return new Promise<never>(() => {});
+    if (isForReplacedGeneration(pc, normalized)) {
+      addCandidateToCurrentDescription(pc, normalized);
+      return;
+    }
     const remoteDescription = appendRemoteCandidateToDescription(pc._remoteDescription, normalized);
     if (normalized.candidate === "") {
       refreshCurrentOrPendingRemoteDescription(pc, remoteDescription);
@@ -53,6 +57,38 @@ export async function addIceCandidate(pc: RTCPeerConnection, normalized: Normali
   } catch (error) {
     throw mapNativeError(error, "OperationError");
   }
+}
+
+// While a remote restart is pending, candidates of the negotiated generation can still arrive.
+function isForReplacedGeneration(pc: RTCPeerConnection, { usernameFragment }: CandidateInitLike) {
+  const uses = (description: SessionDescriptionType | null) =>
+    parseSdpMediaSections(description?.sdp).mediaSections.some(
+      ({ iceUfrag }) => iceUfrag === usernameFragment,
+    );
+  return (
+    usernameFragment !== null &&
+    pc._pendingRemoteDescription !== null &&
+    !uses(pc._pendingRemoteDescription) &&
+    uses(pc._currentRemoteDescription)
+  );
+}
+
+function addCandidateToCurrentDescription(pc: RTCPeerConnection, candidate: CandidateInitLike) {
+  const description = pc._currentRemoteDescription;
+  pc._currentRemoteDescription = appendRemoteCandidateToDescription(description, candidate);
+  const parsed = parseSdpMediaSections(description?.sdp);
+  if (
+    candidate.candidate === "" ||
+    !isDataTransportCandidate(parsed, candidate) ||
+    !nativeUsesRemoteGeneration(pc, description)
+  ) {
+    return;
+  }
+  const accepted = resolveRemoteCandidate(parsed, candidate);
+  if (isKnownRemoteCandidate(pc, accepted) || remoteCandidateBudgetReached(pc)) return;
+  addNativeRemoteCandidate(pc, accepted);
+  rememberRemoteIceCandidate(pc, accepted);
+  pc._iceTransport()?._rememberSignaledAddress(accepted);
 }
 
 // Candidates past the limit are accepted but not used, as in browsers.

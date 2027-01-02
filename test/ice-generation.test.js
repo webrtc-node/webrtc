@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { RTCPeerConnection } = require("..");
 
+const { connectedPeers, exchange, negotiated, opened, ufrag } = require("./fixtures/peers");
 const { waitFor } = require("./fixtures/remote-datachannel");
 
 function peer(t) {
@@ -233,4 +234,24 @@ test("local candidates identify the media section and generation before final nu
     assert.equal(candidate.sdpMid, "0");
     assert.equal(candidate.usernameFragment, usernameFragment);
   }
+});
+
+test("candidates of the negotiated generation are accepted while a restart is pending", async (t) => {
+  const peers = connectedPeers(t);
+  const channels = negotiated(peers);
+  await exchange(...peers);
+  await opened(channels);
+  const [local, remote] = peers;
+  const previous = ufrag(remote.localDescription);
+  remote.restartIce();
+  await local.setRemoteDescription(await remote.createOffer());
+
+  const candidate = "candidate:1 1 udp 1 192.0.2.1 9 typ host";
+  await local.addIceCandidate({ candidate, sdpMid: "0", usernameFragment: previous });
+  assert.match(local.currentRemoteDescription.sdp, /192\.0\.2\.1/);
+  assert.doesNotMatch(local.pendingRemoteDescription.sdp, /192\.0\.2\.1/);
+  await assert.rejects(
+    local.addIceCandidate({ candidate, sdpMid: "0", usernameFragment: "unknown" }),
+    { name: "OperationError" },
+  );
 });

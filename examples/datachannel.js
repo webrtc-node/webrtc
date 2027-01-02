@@ -34,7 +34,7 @@ async function main() {
 
   try {
     await new Promise((resolve, reject) => {
-      // Native callbacks alone do not keep the Node.js event loop running.
+      // Without this, a connection that never opens would end the script with success.
       timeout = setTimeout(
         () => reject(new Error("Timed out waiting for data-channel echo")),
         10000,

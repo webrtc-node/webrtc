@@ -16,7 +16,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { parseArgs } = require("node:util");
 const { PREBUILT_TARGETS, platformPackageName } = require("../dist/native/target");
-const { moduleName } = require("./prebuild-integrity");
+const { moduleName, noticesName } = require("./prebuild-integrity");
 
 const root = path.resolve(__dirname, "..");
 const { values } = parseArgs({
@@ -117,10 +117,16 @@ function platformPackages() {
         `${target} contains ${manifest.name}@${manifest.version}, not ${name}@${version}`,
       );
     }
-    const expected = { main: moduleName, files: [moduleName], os: [os], cpu: [cpu] };
+    const files = [moduleName, noticesName];
+    const expected = { main: moduleName, files, os: [os], cpu: [cpu] };
     if (libc) expected.libc = [libc];
-    const { main, files, os: osList, cpu: cpuList, libc: libcList } = manifest;
-    const actual = { main, files, os: osList, cpu: cpuList, libc: libcList };
+    const actual = {
+      main: manifest.main,
+      files: manifest.files,
+      os: manifest.os,
+      cpu: manifest.cpu,
+      libc: manifest.libc,
+    };
     if (JSON.stringify(actual) !== JSON.stringify(expected)) {
       throw new Error(`${target} describes another platform or addon: ${JSON.stringify(actual)}`);
     }

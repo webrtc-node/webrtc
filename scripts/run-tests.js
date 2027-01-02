@@ -35,7 +35,8 @@ if (require.main === module) {
     [
       "--test",
       "--test-reporter=tap",
-      "--test-timeout=60000",
+      // Node.js 20 and 22 apply this to a whole file, newer versions to each test.
+      "--test-timeout=180000",
       ...process.argv.slice(3),
       ...files.map((file) => path.join(root, file)),
     ],

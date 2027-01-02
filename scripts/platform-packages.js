@@ -14,7 +14,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { parseArgs } = require("node:util");
 const { PREBUILT_TARGETS, platformPackageName } = require("../dist/native/target");
-const { moduleName, validateArchiveFile } = require("./prebuild-integrity");
+const { moduleName, noticesName, validateArchiveFile } = require("./prebuild-integrity");
 
 const root = path.resolve(__dirname, "..");
 const packageJsonPath = path.join(root, "package.json");
@@ -46,7 +46,7 @@ function platformManifest({ target, os, cpu, libc }) {
     cpu: [cpu],
     ...(libc ? { libc: [libc] } : {}),
     main: moduleName,
-    files: [moduleName],
+    files: [moduleName, noticesName],
     engines: packageJson.engines,
   };
 }
@@ -73,7 +73,9 @@ async function pack() {
     fs.mkdirSync(directory, { recursive: true });
     fs.copyFileSync(addonPath, path.join(directory, moduleName));
     fs.rmSync(path.dirname(addonPath), { recursive: true, force: true });
-    fs.copyFileSync(path.join(root, "LICENSE"), path.join(directory, "LICENSE"));
+    for (const file of ["LICENSE", noticesName]) {
+      fs.copyFileSync(path.join(root, file), path.join(directory, file));
+    }
     fs.writeFileSync(
       path.join(directory, "package.json"),
       `${JSON.stringify(platformManifest(entry), null, 2)}\n`,

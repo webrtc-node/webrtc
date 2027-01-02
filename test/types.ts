@@ -198,6 +198,8 @@ channel.onerror = (received: RTCErrorEvent) => {
 
 const error = new RTCError({ errorDetail: "data-channel-failure" }, "failed");
 const errorEvent = new RTCErrorEvent("error", { error });
+const domError: DOMException = error;
+void domError;
 const udpMux = new nonstandard.IceUdpMuxListener(5000, "127.0.0.1");
 const udpMuxPort: number = udpMux.port();
 const udpMuxAddress: string | undefined = udpMux.address();
