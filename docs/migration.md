@@ -52,32 +52,34 @@ implemented" there, work here.
 Its own `PeerConnection` class differs from the browser API, so this move rewrites
 the connection code.
 
-| node-datachannel                                | @webrtc-node/webrtc                                          |
-| ----------------------------------------------- | ------------------------------------------------------------ |
-| `new PeerConnection("name", config)`            | `new RTCPeerConnection(config)`                              |
-| `iceServers: ["stun:host:3478"]`                | `iceServers: [{ urls: "stun:host:3478" }]`                   |
-| `onLocalDescription(cb)`                        | `await pc.setLocalDescription()`, then `pc.localDescription` |
-| `onLocalCandidate(cb)`                          | `icecandidate` event                                         |
-| `setRemoteDescription(sdp, type)`               | `await pc.setRemoteDescription({ type, sdp })`               |
-| `addRemoteCandidate(candidate, mid)`            | `await pc.addIceCandidate({ candidate, sdpMid: mid })`       |
-| `onStateChange(cb)`                             | `connectionstatechange` event                                |
-| `onDataChannel(cb)`                             | `datachannel` event                                          |
-| `createDataChannel(label, { unordered: true })` | `createDataChannel(label, { ordered: false })`               |
-| `sendMessage()`, `sendMessageBinary()`          | `send()`                                                     |
-| `onOpen()`, `onMessage()`, `onClosed()`         | `open`, `message` and `close` events                         |
-| `getLabel()`, `getId()`                         | `label`, `id`                                                |
-| `setBufferedAmountLowThreshold()`               | `bufferedAmountLowThreshold`                                 |
-| `onBufferedAmountLow()`                         | `bufferedamountlow` event                                    |
-| `IceUdpMuxListener`, `enableIceUdpMux`          | [`nonstandard`](nonstandard.md) helpers                      |
-| `initLogger("Debug")`                           | `WEBRTC_NODE_LIBDATACHANNEL_LOG=debug` in the environment    |
-| `cleanup()`                                     | Not needed. Close each peer                                  |
+| node-datachannel                                | @webrtc-node/webrtc                                                              |
+| ----------------------------------------------- | -------------------------------------------------------------------------------- |
+| `new PeerConnection("name", config)`            | `new RTCPeerConnection(config)`                                                  |
+| `iceServers: ["stun:host:3478"]`                | `iceServers: [{ urls: "stun:host:3478" }]`                                       |
+| `onLocalDescription(cb)`                        | `await pc.setLocalDescription()`, then `pc.localDescription`                     |
+| `onLocalCandidate(cb)`                          | `icecandidate` event                                                             |
+| `setRemoteDescription(sdp, type)`               | `await pc.setRemoteDescription({ type, sdp })`                                   |
+| `addRemoteCandidate(candidate, mid)`            | `await pc.addIceCandidate({ candidate, sdpMid: mid })`                           |
+| `onStateChange(cb)`                             | `connectionstatechange` event                                                    |
+| `onDataChannel(cb)`                             | `datachannel` event                                                              |
+| `createDataChannel(label, { unordered: true })` | `createDataChannel(label, { ordered: false })`                                   |
+| `sendMessage()`, `sendMessageBinary()`          | `send()`                                                                         |
+| `onOpen()`, `onMessage()`, `onClosed()`         | `open`, `message` and `close` events                                             |
+| `getLabel()`, `getId()`                         | `label`, `id`                                                                    |
+| `setBufferedAmountLowThreshold()`               | `bufferedAmountLowThreshold`                                                     |
+| `onBufferedAmountLow()`                         | `bufferedamountlow` event                                                        |
+| `IceUdpMuxListener`, `enableIceUdpMux`          | [`nonstandard`](nonstandard.md) helpers                                          |
+| `bindAddress`                                   | `bindAddress` in [`configurePeerConnection()`](nonstandard.md#local-ice-sockets) |
+| `portRangeBegin`, `portRangeEnd`                | `portRange: { min, max }` in the same call                                       |
+| `initLogger("Debug")`                           | `WEBRTC_NODE_LIBDATACHANNEL_LOG=debug` in the environment                        |
+| `cleanup()`                                     | Not needed. Close each peer                                                      |
 
 - Offers and answers are not sent on their own. Call `setLocalDescription()` after
   creating a channel, and again after receiving an offer.
 - Binary messages arrive as an `ArrayBuffer` instead of a `Buffer`. Use
   `Buffer.from(data)`.
-- There is no replacement for media tracks, the WebSocket client and server,
-  `portRangeBegin`, `bindAddress` or `proxyServer`.
+- There is no replacement for media tracks, the WebSocket client and server, or
+  `proxyServer`.
 
 ## From webrtc-polyfill
 
