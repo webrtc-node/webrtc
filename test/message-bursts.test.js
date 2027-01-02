@@ -33,27 +33,38 @@ async function connect(t, oneWayDelay) {
     await once(remote, "message");
     return performance.now() - started;
   };
-  return { relay, send };
+  // Returns how many packets the sender has sent.
+  const countPackets = async () => {
+    const stats = [...(await caller.getStats()).values()];
+    return stats.find(({ type }) => type === "transport").packetsSent;
+  };
+  return { relay, send, countPackets };
 }
 
 test("a large message after a pause arrives without extra round trips", {
-  timeout: 30_000,
+  timeout: 60_000,
 }, async (t) => {
-  const { send } = await connect(t, 100);
-  // The connection learns how many packets the path takes at once.
-  for (let i = 0; i < 6; i++) {
-    await send();
-    await delay(250);
+  // One way takes 100 ms. Waiting for a single acknowledgement makes it 300 ms. A busy machine can
+  // delay any message, so the fastest of the last four counts. If it loses or holds back a packet,
+  // the connection must send less at once for a while. Only then, another connection gets a chance.
+  const attempts = [];
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const { send, countPackets } = await connect(t, 100);
+    const times = [];
+    const packets = [];
+    // The connection learns how many packets the path takes at once.
+    for (let i = 0; i < 10; i++) {
+      const before = await countPackets();
+      times.push(Math.round(await send()));
+      await delay(250);
+      packets.push((await countPackets()) - before);
+    }
+    attempts.push(`arrived after ${times.join(", ")} ms with ${packets.join(", ")} packets`);
+    if (Math.min(...times.slice(-4)) < 250) return;
+    const sentAgain = packets.some((count) => count > Math.min(...packets));
+    assert.ok(sentAgain, attempts.join("; "));
   }
-  const times = [];
-  for (let i = 0; i < 4; i++) {
-    times.push(await send());
-    await delay(250);
-  }
-  // One way takes 100 ms. Waiting for a single acknowledgement makes it 300 ms. A busy machine
-  // can delay any message, so the fastest one counts.
-  const fastest = Math.min(...times);
-  assert.ok(fastest < 250, `arrived after ${times.map(Math.round).join(", ")} ms`);
+  assert.fail(attempts.join("; "));
 });
 
 test("a path that drops large bursts gets smaller ones", { timeout: 30_000 }, async (t) => {
